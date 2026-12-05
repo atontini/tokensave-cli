@@ -71,8 +71,13 @@ docs/            Design docs and guides
 features, bug fixes, business logic and their regression tests. Put new work
 there by default. Update the CLI's pinned dependency and integration when
 needed, with tests in both repositories for changes that cross the boundary.
-This repository owns the CLI, MCP transport, agent integrations, hooks,
-accounting, upgrades, telemetry and packaging. See [the integration guide](docs/TOKENSAVE-CORE.md).
+[TokenSave MCP](https://github.com/tokensave-dev/tokensave-mcp) owns the MCP
+server, the agent hook decisions, the cross-project registry and the
+vulnerability report, which it shares with the agent plugins. It depends on
+core, and the CLI depends on both. Fix MCP and hook behavior there, then
+update the CLI's pinned dependency. This repository owns the CLI commands,
+agent integration installation, git hooks, accounting, upgrades, telemetry
+and packaging. See [the integration guide](docs/TOKENSAVE-CORE.md).
 
 ## Feature Flags
 
@@ -526,11 +531,12 @@ These rules apply to every contributor, human or AI agent:
 - Do not execute `gh issue close` without explicit permission.
 - Do not include "Fixes #N" or "Closes #N" in PR descriptions.
 - Use "Refs #N" to link pull requests to issues without closing them.
-- Track an issue that covers both this repository and
-  [tokensave-core](https://github.com/tokensave-dev/tokensave-core) here only:
-  the tokensave-cli issue is the single source of truth. Link it from the core
-  pull request as `Refs tokensave-dev/tokensave-cli#N` instead of opening a
-  duplicate issue in tokensave-core.
+- Track an issue that covers this repository and
+  [tokensave-core](https://github.com/tokensave-dev/tokensave-core) or
+  [tokensave-mcp](https://github.com/tokensave-dev/tokensave-mcp) here only:
+  the tokensave-cli issue is the single source of truth. Link it from the other
+  repository's pull request as `Refs tokensave-dev/tokensave-cli#N` instead of
+  opening a duplicate issue there.
 - Leave issue closure to the repository maintainer.
 
 ## Reporting Issues
