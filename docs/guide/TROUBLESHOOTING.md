@@ -78,7 +78,7 @@ that exists but cannot be read counts as a provider error and takes the
 native-search fallback.
 
 `native_fallback` and `search_fallback` events show the native-search fallback
-(#1258). A `tokensave_search` that fails, cannot run or finds nothing lets one
+(#1258). A `tokensave_search`, or a pattern of `tokensave_search_batch` (#1336), that fails, cannot run or finds nothing lets one
 native search for the same query through. Three transient provider errors in a
 row, or one persistent error, start a cooldown during which native search is
 allowed for every query. After the cooldown, tokensave is tried again. The
