@@ -1706,7 +1706,10 @@ pub async fn hook_post_checkout(prev_head: Option<&str>, branch_flag: Option<&st
             }
             track_current_branch_if_enabled(&project_path).await;
         }
-        CheckoutAction::TrackOnly => track_current_branch_if_enabled(&project_path).await,
+        CheckoutAction::TrackOnly => {
+            track_current_branch_if_enabled(&project_path).await;
+            sync_after_checkout(&project_path).await;
+        }
         CheckoutAction::Nothing => hook_debug(&project_path, || {
             "post-checkout: file checkout, nothing to do".to_string()
         }),
@@ -1715,6 +1718,39 @@ pub async fn hook_post_checkout(prev_head: Option<&str>, branch_flag: Option<&st
 
 /// Tracks the current branch when `auto_track` allows it, swallowing every
 /// failure. Shared by both arms of [`hook_post_checkout`].
+/// Brings the checked-out branch's index up to date after a branch switch
+/// (#1337).
+///
+/// A branch switch used to only track the branch, leaving the sync to the MCP
+/// server's automatic check. That check refuses more than
+/// `max_auto_sync_files` changed files (#396), so after a large switch the
+/// index stayed partial until someone ran `tokensave sync` by hand. The hook
+/// now starts the same hook sync `post-commit` runs: unbounded, like an
+/// explicit sync, but limited to one per project, and refused by core when
+/// the checkout would write into another branch's index (#865).
+///
+/// The hook waits for the sync: git already runs the hook in the background,
+/// so waiting blocks nothing, and no sync is left running without a parent.
+async fn sync_after_checkout(project_path: &Path) {
+    // Never create an index here: a pathless hook sync may initialize the
+    // repository (#876), and `post-checkout` must not do that on a switch.
+    if !TokenSave::is_initialized(project_path) {
+        hook_debug(project_path, || {
+            "post-checkout: no index, sync skipped".to_string()
+        });
+        return;
+    }
+    let root = project_path.to_path_buf();
+    let outcome = tokio::task::spawn_blocking(move || tokensave::hook_sync::run_hook_sync(&root))
+        .await
+        .map_err(std::io::Error::other)
+        .and_then(|status| status);
+    hook_debug(project_path, || match outcome {
+        Ok(status) => format!("post-checkout: hook sync of the checked-out branch ended: {status}"),
+        Err(e) => format!("post-checkout: could not run a hook sync: {e}"),
+    });
+}
+
 async fn track_current_branch_if_enabled(project_path: &Path) {
     let config = tokensave::config::load_config(project_path).unwrap_or_default();
     if !tokensave::config::env_bool_override("TOKENSAVE_AUTO_TRACK", config.auto_track) {
