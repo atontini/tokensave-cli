@@ -412,6 +412,94 @@ mod mcp {
             .expect("backdate");
     }
 
+    /// Records the running version as the one that built the index, as
+    /// `tokensave init` does. Without it the server's first tool call starts a
+    /// full version reindex, which takes the sync lock and indexes every file
+    /// regardless of the automatic-sync limit.
+    fn record_index_version(root: &std::path::Path) {
+        let mut config = tokensave::config::load_config(root).expect("config");
+        config.last_indexed_version = env!("CARGO_PKG_VERSION").to_string();
+        tokensave::config::save_config(root, &config).expect("save config");
+    }
+
+    fn git(root: &std::path::Path, args: &[&str]) {
+        let output = std::process::Command::new("git")
+            .args(args)
+            .current_dir(root)
+            .env("GIT_AUTHOR_NAME", "TokenSave Test")
+            .env("GIT_AUTHOR_EMAIL", "tokensave@example.com")
+            .env("GIT_COMMITTER_NAME", "TokenSave Test")
+            .env("GIT_COMMITTER_EMAIL", "tokensave@example.com")
+            .output()
+            .expect("run git");
+        assert!(
+            output.status.success(),
+            "git {} failed: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    /// The gap is measured on the startup handle. Once the checkout moves to
+    /// another branch, the server serves that branch's index, which the
+    /// branch runtime refreshes itself, so the startup handle's gap must not
+    /// be reported against it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_gap_is_not_reported_against_another_branch() {
+        let dir = TempDir::new().expect("project dir");
+        let root = dir.path();
+        git(root, &["init", "-q", "-b", "main"]);
+        std::fs::write(root.join(".gitignore"), ".tokensave/\n").expect("gitignore");
+        write_files(root, "seed", 1);
+        git(root, &["add", "-A"]);
+        git(root, &["commit", "-qm", "main"]);
+        let cg = TokenSave::init(root).await.expect("init");
+        cg.sync().await.expect("sync");
+        drop(cg);
+        record_index_version(root);
+        let mut config = tokensave::config::load_config(root).expect("config");
+        config.auto_track = true;
+        config.max_auto_sync_files = 4;
+        tokensave::config::save_config(root, &config).expect("save config");
+
+        // Ten untracked files on `main`: the startup catch-up refuses them.
+        write_files(root, "added", 10);
+        let cg = TokenSave::open(root).await.expect("open");
+        let server = McpServer::new(cg, None).await;
+        assert!(
+            server
+                .wait_for_startup_catch_up(Duration::from_secs(30))
+                .await
+        );
+        let search = call(&server, 1, "tokensave_search", json!({"query": "seed0"})).await;
+        assert!(
+            text(&search).contains("index is incomplete"),
+            "{}",
+            text(&search)
+        );
+
+        // Move to a new branch with one committed change and no stray files.
+        for i in 0..10 {
+            std::fs::remove_file(root.join(format!("added{i}.rs"))).expect("remove");
+        }
+        git(root, &["switch", "-qc", "feature"]);
+        write_files(root, "feature", 1);
+        git(root, &["add", "-A"]);
+        git(root, &["commit", "-qm", "feature"]);
+
+        let search = call(&server, 2, "tokensave_search", json!({"query": "feature0"})).await;
+        assert!(
+            !text(&search).contains("index is incomplete"),
+            "main's gap reported on 'feature': {}",
+            text(&search)
+        );
+        assert!(search["result"]["_meta"].get("completeness").is_none());
+        let status = call(&server, 3, "tokensave_status", json!({})).await;
+        let payload = status_payload(&status);
+        assert_eq!(payload["active_branch"], json!("feature"), "{payload}");
+        assert!(payload.get("index_complete").is_none(), "{payload}");
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_refused_automatic_sync_is_reported_until_the_index_is_complete() {
         let dir = TempDir::new().expect("project dir");
@@ -420,6 +508,7 @@ mod mcp {
         let cg = TokenSave::init(root).await.expect("init");
         cg.sync().await.expect("sync");
         drop(cg);
+        record_index_version(root);
 
         let mut cg = TokenSave::open(root).await.expect("open");
         cg.set_max_auto_sync_files(4);

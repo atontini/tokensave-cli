@@ -3759,8 +3759,17 @@ impl McpServer {
 
         eprintln!("[tokensave] dispatch: {diagnostic_tool}");
 
+        let lease_switched = runtime_lease.as_ref().is_some_and(BranchLease::is_switched);
         let server_stats = if selected.is_none() && tool_name == "tokensave_status" {
-            Some(self.server_stats_json().await)
+            let mut stats = self.server_stats_json().await;
+            // The recorded gap was measured on the startup handle. A switched
+            // lease serves another branch's index, which it refreshes itself.
+            if lease_switched {
+                if let Some(obj) = stats.as_object_mut() {
+                    obj.remove(super::index_completeness::SERVER_STATS_GAP_KEY);
+                }
+            }
+            Some(stats)
         } else {
             None
         };
@@ -4014,7 +4023,9 @@ impl McpServer {
                 // Warn while the last automatic check found more changed
                 // files than an automatic sync takes on (#1337): the graph
                 // below is partial, and silence would present it as whole.
-                if let Some(gap) = self.completeness.current() {
+                // The gap belongs to the startup handle, so it is shown only
+                // while that handle is served.
+                if let Some(gap) = self.completeness.current().filter(|_| !lease_switched) {
                     if let Some(obj) = result.value.as_object_mut() {
                         let meta = obj.entry("_meta").or_insert_with(|| json!({}));
                         if let Some(meta_obj) = meta.as_object_mut() {
