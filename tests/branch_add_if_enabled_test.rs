@@ -348,8 +348,10 @@ fn hook_debug_log_is_bounded() {
     let root = tmp.path();
     let log_path = tokensave::config::get_tokensave_dir(root).join("hook-debug.log");
 
-    // Below the cap the log appends: the seeded marker survives.
-    std::fs::write(&log_path, vec![b'x'; 256 * 1024 - 1]).unwrap();
+    // Below the cap the log appends: the seeded marker survives. A branch
+    // checkout writes two entries (tracking, then the sync, #1337), so the
+    // seed leaves room for both rather than sitting one byte under the cap.
+    std::fs::write(&log_path, vec![b'x'; 256 * 1024 - 4096]).unwrap();
     let out = tokensave_with_env(root, BRANCH_CHECKOUT, &[("TOKENSAVE_HOOK_DEBUG", "1")]);
     assert!(out.status.success());
     let log = std::fs::read_to_string(&log_path).unwrap();

@@ -36,7 +36,17 @@ pub(super) async fn handle_status(
     if let Some(routes) = cg.db().rails_route_status().await? {
         output["rails_routes"] = routes;
     }
-    if let Some(ss) = server_stats {
+    if let Some(mut ss) = server_stats {
+        // An incomplete index is a property of the graph, not of the server,
+        // so its fields go to the top level where agents look first (#1337).
+        if let Some(gap) = ss
+            .as_object_mut()
+            .and_then(|stats| stats.remove(crate::mcp::index_completeness::SERVER_STATS_GAP_KEY))
+        {
+            if let (Some(out), Some(fields)) = (output.as_object_mut(), gap.as_object()) {
+                out.extend(fields.clone());
+            }
+        }
         output["server"] = ss;
     }
 
