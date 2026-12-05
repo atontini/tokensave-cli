@@ -27,7 +27,7 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  TOKENSAVE_RELEASE_URL: https://github.com/tokensave-dev/tokensave
+  TOKENSAVE_RELEASE_URL: https://github.com/tokensave-dev/tokensave-cli
 
 jobs:
   setup:
