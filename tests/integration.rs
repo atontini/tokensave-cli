@@ -125,6 +125,7 @@ mod hook_include_glob_test;
 mod hook_pi_test;
 mod hooks_test;
 mod html_css_extraction_test;
+mod index_completeness_test;
 mod index_consistency_test;
 mod index_scope_test;
 mod init_already_initialized_test;

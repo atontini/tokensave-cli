@@ -56,6 +56,8 @@ pub use tokensave_core::go_import;
 pub use tokensave_core::graph;
 pub use tokensave_core::grep_annotate;
 pub use tokensave_core::hardware;
+/// Git hook-triggered syncs: launching one and handing a missed request on (#1337).
+pub mod hook_sync;
 pub mod hooks;
 pub mod index_scope;
 pub use tokensave_core::integrity;
