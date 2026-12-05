@@ -574,6 +574,9 @@ pub struct McpServer {
     /// The watcher's counters, reported by `tokensave_status`. Reports
     /// `state: off` while no watcher was started.
     fs_watch_stats: Arc<super::fs_watch::WatchStats>,
+    /// The index gap the last automatic staleness check found, reported by
+    /// `tokensave_status` and on each tool response (#1337).
+    completeness: super::index_completeness::CompletenessState,
     /// Number of global-ledger persistence tasks spawned by this server.
     #[cfg(feature = "test-transport")]
     accounting_tasks_started: AtomicUsize,
@@ -945,6 +948,7 @@ impl McpServer {
             selected_age_warnings_at: std::sync::Mutex::new(HashMap::new()),
             fs_watch: std::sync::Mutex::new(None),
             fs_watch_stats: Arc::new(super::fs_watch::WatchStats::default()),
+            completeness: super::index_completeness::CompletenessState::default(),
             #[cfg(feature = "test-transport")]
             accounting_tasks_started: AtomicUsize::new(0),
             #[cfg(feature = "test-transport")]
@@ -1445,7 +1449,9 @@ impl McpServer {
             self.startup_catch_up_done.store(true, Ordering::Release);
             return;
         };
-        let stale = match cg.find_stale_files_bounded().await {
+        let scope = cg.find_stale_files_bounded().await;
+        self.completeness.record_scope(&scope);
+        let stale = match scope {
             crate::tokensave::AutoSyncScope::Sync(stale) => stale,
             scope => {
                 eprintln!("[tokensave] {}", auto_sync_refusal(&scope));
@@ -1609,7 +1615,9 @@ impl McpServer {
             return;
         };
         crate::branch::collect_if_enabled(cg.project_root(), &[cg.db_path()]).await;
-        let stale = match cg.find_stale_files_bounded().await {
+        let scope = cg.find_stale_files_bounded().await;
+        self.completeness.record_scope(&scope);
+        let stale = match scope {
             crate::tokensave::AutoSyncScope::Sync(stale) => stale,
             scope => {
                 eprintln!("[tokensave] {}", auto_sync_refusal(&scope));
@@ -4003,6 +4011,28 @@ impl McpServer {
                     }
                 }
 
+                // Warn while the last automatic check found more changed
+                // files than an automatic sync takes on (#1337): the graph
+                // below is partial, and silence would present it as whole.
+                if let Some(gap) = self.completeness.current() {
+                    if let Some(obj) = result.value.as_object_mut() {
+                        let meta = obj.entry("_meta").or_insert_with(|| json!({}));
+                        if let Some(meta_obj) = meta.as_object_mut() {
+                            meta_obj.insert(
+                                super::index_completeness::RESULT_META_KEY.to_string(),
+                                gap.result_meta(),
+                            );
+                        }
+                    }
+                    if let Some(content) = result
+                        .value
+                        .get_mut("content")
+                        .and_then(|c| c.as_array_mut())
+                    {
+                        content.insert(0, json!({"type": "text", "text": gap.warning()}));
+                    }
+                }
+
                 // Warn if serving from a fallback (ancestor) branch DB.
                 if let Some(warning) = cg.fallback_warning() {
                     let warning = format!("WARNING: {warning}");
@@ -4332,6 +4362,9 @@ impl McpServer {
         });
         if self.cg.is_some() {
             stats["filesystem_watch"] = self.filesystem_watch_status();
+        }
+        if let Some(gap) = self.completeness.current() {
+            stats[super::index_completeness::SERVER_STATS_GAP_KEY] = gap.status_fields();
         }
 
         if let Some(ref gdb) = self.global_db {
