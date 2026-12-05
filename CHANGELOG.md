@@ -7,6 +7,10 @@ and this project uses [maintenance-based versioning](TOKENSAVE-VERSIONING.md), n
 
 ## [Unreleased]
 
+### Added
+
+- Add a pinned Pi real-model routing evaluation runner with matched guidance baseline/enabled sessions, prompt/tool traces, model-backed compaction and explicit human-review requirements; real-model results remain pending an available provider (Refs #832).
+
 ### Fixed
 
 - **Scheduled maintenance workflows run again after the repository move (Refs #1319).** The release drift check, the scheduled security advisory scan, wiki publishing and the star-history refresh were guarded by the former repository name `tokensave-dev/tokensave`, so they were skipped on every run since the move to `tokensave-dev/tokensave-cli`. The release workflow also wrote Homebrew and Scoop URLs under the former name; they worked only through GitHub's redirect and now name the repository directly.
@@ -449,10 +453,6 @@ Patch release cut from 7.17.0 with only this fix cherry-picked; the entries unde
 ### Added
 
 - Add a read-only assessment of independently reviewed Pi native-read traces, preserving verification/recovery and deferring enforcement without real-model evidence (Refs #834).
-
-### Added
-
-- Add a pinned Pi real-model routing evaluation runner with matched guidance baseline/enabled sessions, prompt/tool traces, model-backed compaction and explicit human-review requirements; real-model results remain pending an available provider (Refs #832).
 
 ### Documentation
 
