@@ -7,6 +7,10 @@ and this project uses [maintenance-based versioning](TOKENSAVE-VERSIONING.md), n
 
 ## [Unreleased]
 
+### Fixed
+
+- **Scheduled maintenance workflows run again after the repository move (Refs #1319).** The release drift check, the scheduled security advisory scan, wiki publishing and the star-history refresh were guarded by the former repository name `tokensave-dev/tokensave`, so they were skipped on every run since the move to `tokensave-dev/tokensave-cli`. The release workflow also wrote Homebrew and Scoop URLs under the former name; they worked only through GitHub's redirect and now name the repository directly.
+
 ## [8.0.0-rc.2] - 2026-12-05
 
 Second release candidate for 8.0.0, built on `tokensave-core` 0.1.3. Like
