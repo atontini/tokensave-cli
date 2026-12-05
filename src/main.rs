@@ -959,7 +959,9 @@ async fn run(cli: Cli) -> tokensave::errors::Result<()> {
             tokensave::cancel::install_signal_handlers();
             let explicit_path = path.is_some();
             let git_hook_sync = !explicit_path
-                && std::env::var("TOKENSAVE_GIT_HOOK").is_ok_and(|value| value == "1");
+                && std::env::var(tokensave::hook_sync::constants::GIT_HOOK_ENV).is_ok_and(
+                    |value| value == tokensave::hook_sync::constants::GIT_HOOK_ENV_ENABLED,
+                );
             commands::warn_borrowed_worktree_index(explicit_path);
             let project_path = if git_hook_sync {
                 tokensave::config::resolve_git_hook_sync_root()
@@ -1000,13 +1002,29 @@ async fn run(cli: Cli) -> tokensave::errors::Result<()> {
             // writer lock is acquired inside `sync`, after `TokenSave::open`;
             // on a very large index many losing processes could otherwise all
             // spend hours loading the same database before one reaches it.
-            let _auto_sync_lock = if git_hook_sync && !auto_initialize {
+            //
+            // A loser leaves a rerun request before exiting, then tries once
+            // more: the winner may have released the lock between the two
+            // steps, in which case the request would otherwise wait for the
+            // next hook (#1337). The winner takes the request when it finishes
+            // and starts one more pass for the changes it may have missed.
+            let auto_sync_lock = if git_hook_sync && !auto_initialize {
+                let is_busy = |error: &tokensave::errors::TokenSaveError| {
+                    matches!(error, tokensave::errors::TokenSaveError::AutoSyncLock { message }
+                        if message.starts_with("another hook-triggered sync"))
+                };
                 match tokensave::tokensave::try_acquire_auto_sync_lock(&project_path) {
                     Ok(lock) => Some(lock),
-                    Err(tokensave::errors::TokenSaveError::AutoSyncLock { message })
-                        if message.starts_with("another hook-triggered sync") =>
-                    {
-                        return Ok(());
+                    Err(error) if is_busy(&error) => {
+                        tokensave::hook_sync::request_rerun(&project_path);
+                        match tokensave::tokensave::try_acquire_auto_sync_lock(&project_path) {
+                            Ok(lock) => {
+                                tokensave::hook_sync::take_rerun_request(&project_path);
+                                Some(lock)
+                            }
+                            Err(error) if is_busy(&error) => return Ok(()),
+                            Err(error) => return Err(error),
+                        }
                     }
                     Err(error) => return Err(error),
                 }
@@ -1115,6 +1133,19 @@ async fn run(cli: Cli) -> tokensave::errors::Result<()> {
             }
             if let Some(profiler) = profiler {
                 profiler.shutdown();
+            }
+
+            // Hand a rerun request left during this pass to a new hook sync
+            // (#1337). Release the slot first so the new pass can take it.
+            if let Some(lock) = auto_sync_lock {
+                drop(lock);
+                // Waited for, like every hook sync: this process already runs
+                // in the background, so the chain never blocks git.
+                if tokensave::hook_sync::take_rerun_request(&project_path) {
+                    if let Err(error) = tokensave::hook_sync::run_hook_sync(&project_path) {
+                        eprintln!("warning: could not run the follow-up hook sync: {error}");
+                    }
+                }
             }
 
             // Print update notice from parallel check (suppressed for 15 min)

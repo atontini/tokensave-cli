@@ -27,7 +27,13 @@ if [ "$PREV_HEAD" = "0000000000000000000000000000000000000000" ]; then
         tokensave branch add --if-enabled &>/dev/null
     ) &
 elif [ "$IS_BRANCH_CHECKOUT" = "1" ]; then
-    # An ordinary branch checkout: track the branch, don't re-index. A no-op
-    # when the branch is already tracked or is the default branch.
-    tokensave branch add --if-enabled &>/dev/null &
+    # An ordinary branch checkout: track the branch (a no-op when it is already
+    # tracked or is the default branch), then bring its index up to date. The
+    # sync is the same one post-commit runs; without it, a switch with more
+    # changed files than `max_auto_sync_files` left the index partial (#1337).
+    (
+        tokensave branch add --if-enabled &>/dev/null
+        # A checkout never creates an index, so auto_init is off for this sync.
+        TOKENSAVE_AUTO_INIT=0 TOKENSAVE_GIT_HOOK=1 tokensave sync &>/dev/null
+    ) &
 fi
