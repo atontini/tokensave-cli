@@ -9,6 +9,8 @@ and this project uses [maintenance-based versioning](TOKENSAVE-VERSIONING.md), n
 
 ### Fixed
 
+- **The search-hook opt-out is no longer advertised for every command (Refs #1338).** Redirect messages and the generated agent rules now say that `TOKENSAVE_DISABLE_GREP_HOOK=1` applies only to the redirected `grep`, `rg` or `git grep` command, and offer the file-type form (`--include='*.md'`) for logs, docs and config first. When an agent puts the prefix on a command that runs no search (`ls`, `git log`, `pnpm test`), the Claude and Codex hooks let it run and add a note that the prefix has no effect there. Run `tokensave install` to refresh the generated rules.
+
 - **A large branch switch no longer leaves a silently partial index (Refs #1337).** The `post-checkout` hook only tracked the branch, and the MCP server's automatic sync refuses more than `max_auto_sync_files` (2,000) changed files, so after a switch past that limit the index stayed partial and tools answered from it as if it were complete. The hook now runs the same background sync as `post-commit` after every branch checkout. A hook sync that starts while another one runs leaves a request, and the running sync makes one more pass, so quick successive checkouts or commits are not dropped. While an automatic sync is refused, `tokensave_status` reports `index_complete: false`, `unindexed_changes` and an `index_warning`, and each tool response starts with the warning and carries `_meta.completeness`. Hooks written by earlier versions call the binary and get the fix without reinstalling; copies of `scripts/post-checkout` installed by hand need to be copied again.
 
 ## [8.0.0-rc.2] - 2026-12-05
