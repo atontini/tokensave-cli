@@ -450,6 +450,10 @@ Patch release cut from 7.17.0 with only this fix cherry-picked; the entries unde
 
 - Add a read-only assessment of independently reviewed Pi native-read traces, preserving verification/recovery and deferring enforcement without real-model evidence (Refs #834).
 
+### Added
+
+- Add a pinned Pi real-model routing evaluation runner with matched guidance baseline/enabled sessions, prompt/tool traces, model-backed compaction and explicit human-review requirements; real-model results remain pending an available provider (Refs #832).
+
 ### Documentation
 
 - Require agents to verify linked PR states before closing an issue and summarize merged improvements with the actual destination branch, validation, and remaining work; synchronize this rule across master and beta (Refs #803).
