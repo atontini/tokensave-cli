@@ -3459,6 +3459,7 @@ dependencies = [
  "thiserror 2.0.18",
  "tokensave-core",
  "tokensave-large-treesitters",
+ "tokensave-mcp",
  "tokio",
  "tokio-util",
  "toml",
@@ -3571,6 +3572,33 @@ dependencies = [
  "tree-sitter-python",
  "tree-sitter-rust",
  "tree-sitter-typescript",
+]
+
+[[package]]
+name = "tokensave-mcp"
+version = "0.1.0"
+source = "git+https://github.com/tokensave-dev/tokensave-mcp?rev=1ece9e2be182ad37db739d070a529f7974985ba8#1ece9e2be182ad37db739d070a529f7974985ba8"
+dependencies = [
+ "dekobon-tree-sitter-groovy",
+ "gix",
+ "glob",
+ "hex",
+ "kqueue",
+ "libc",
+ "libsql",
+ "mio",
+ "notify",
+ "rayon",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tokensave-core",
+ "tokio",
+ "tokio-util",
+ "toml",
+ "tree-sitter",
+ "yaml-rust2",
 ]
 
 [[package]]

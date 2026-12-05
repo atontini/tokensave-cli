@@ -7,6 +7,10 @@ and this project uses [maintenance-based versioning](TOKENSAVE-VERSIONING.md), n
 
 ## [Unreleased]
 
+### Changed
+
+- **The MCP server and agent hooks move into the [`tokensave-mcp`](https://github.com/tokensave-dev/tokensave-mcp) crate.** The MCP server, the tool definitions and handlers, the agent hook decisions, the cross-project registry (`global_db`) and the vulnerability report now live in their own repository, a crate the native agent plugins can link so they embed TokenSave instead of calling the CLI. The CLI depends on it and re-exports them under their old paths (`tokensave::mcp`, `tokensave::hooks`, `tokensave::global_db`, `tokensave::vulnerability`); behaviour is unchanged. Telemetry, release checks, online OSV lookups, the `tokensave monitor` feed and Caveman detection stay in the CLI and reach the shared code through `tokensave_mcp::host_services`; a host that installs no services is offline. The `Stop` session receipt moves to `tokensave::accounting::receipt`. `tokensave-mcp` is versioned independently and must be published to crates.io before the CLI.
+
 ### Fixed
 
 - **Scheduled maintenance workflows run again after the repository move (Refs #1319).** The release drift check, the scheduled security advisory scan, wiki publishing and the star-history refresh were guarded by the former repository name `tokensave-dev/tokensave`, so they were skipped on every run since the move to `tokensave-dev/tokensave-cli`. The release workflow also wrote Homebrew and Scoop URLs under the former name; they worked only through GitHub's redirect and now name the repository directly.

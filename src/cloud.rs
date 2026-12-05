@@ -587,25 +587,8 @@ fn unreachable(error: impl std::fmt::Display) -> VersionCheckError {
 pub use tokensave_core::host::{bump_kind, is_beta, parse_version, BumpKind};
 
 /// Returns true when a project must be fully reindexed on the first MCP call.
-///
-/// Reindexing is schema-driven (#1319): it runs when the project database
-/// schema is older than this build's (`schema_outdated`), or when the project
-/// records no parseable `last_indexed_version` (created before the marker
-/// existed), so the latest columns are backfilled. A release-version bump,
-/// including a major one such as 7.x to 8.0.0, does not force a reindex when
-/// the schema is compatible.
-///
-/// # Examples
-///
-/// ```
-/// use tokensave::cloud::index_needs_rebuild;
-/// assert!(!index_needs_rebuild("7.19.0", false));
-/// assert!(index_needs_rebuild("7.19.0", true));
-/// assert!(index_needs_rebuild("", false));
-/// ```
-pub fn index_needs_rebuild(last_indexed_version: &str, schema_outdated: bool) -> bool {
-    schema_outdated || parse_version(last_indexed_version).is_none()
-}
+/// Defined in `tokensave-mcp`, which runs the reindex.
+pub use tokensave_mcp::index_needs_rebuild;
 
 /// Returns true when moving from `from` to `to` changes the major or minor
 /// version, in either direction, or switches between a prerelease and a

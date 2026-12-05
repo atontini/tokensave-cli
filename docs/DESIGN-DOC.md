@@ -309,8 +309,8 @@ see the README tool tables or `tokensave tool` for the full list):
 | Sessions        | session_start, session_end, record_decision              |
 | Status          | status                                                   |
 
-Each tool is defined in `src/mcp/tools/definitions.rs` with a JSON Schema for its
-parameters. `handle_tool_call` (in `src/mcp/tools/handlers/`) deserializes the
+Each tool is defined in `src/mcp/tools/definitions.rs` of the `tokensave-mcp` crate with a JSON Schema for its
+parameters. `handle_tool_call` (in `src/mcp/tools/handlers/` of `tokensave-mcp`) deserializes the
 arguments, calls the appropriate `TokenSave` method, and formats the result.
 
 ## Agent Integration
