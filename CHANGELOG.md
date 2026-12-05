@@ -7,6 +7,10 @@ and this project uses [maintenance-based versioning](TOKENSAVE-VERSIONING.md), n
 
 ## [Unreleased]
 
+### Fixed
+
+- **A large branch switch no longer leaves a silently partial index (Refs #1337).** The `post-checkout` hook only tracked the branch, and the MCP server's automatic sync refuses more than `max_auto_sync_files` (2,000) changed files, so after a switch past that limit the index stayed partial and tools answered from it as if it were complete. The hook now runs the same background sync as `post-commit` after every branch checkout. A hook sync that starts while another one runs leaves a request, and the running sync makes one more pass, so quick successive checkouts or commits are not dropped. While an automatic sync is refused, `tokensave_status` reports `index_complete: false`, `unindexed_changes` and an `index_warning`, and each tool response starts with the warning and carries `_meta.completeness`. Hooks written by earlier versions call the binary and get the fix without reinstalling; copies of `scripts/post-checkout` installed by hand need to be copied again.
+
 ## [8.0.0-rc.2] - 2026-12-05
 
 Second release candidate for 8.0.0, built on `tokensave-core` 0.1.3. Like
