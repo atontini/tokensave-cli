@@ -17,6 +17,7 @@ pub mod metrics;
 pub mod parser;
 mod pi;
 pub mod pricing;
+pub mod receipt;
 
 /// Agents metered in native credit units rather than USD.
 ///

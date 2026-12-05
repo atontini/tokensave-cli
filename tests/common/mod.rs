@@ -25,6 +25,7 @@ use tokensave::types::{ExtractionResult, NodeKind};
 #[ctor::ctor(unsafe)]
 fn register_host_version() {
     tokensave::host::set_version(env!("CARGO_PKG_VERSION"));
+    tokensave::host_services::install();
 }
 
 /// Names of all extracted nodes of the given kind, in extraction order.

@@ -153,7 +153,7 @@ def footprint(binary, project, home, output, counters):
                'bytes': {key: len(text.encode()) for key, text in texts.items()},
                'tokens': {name: {key: count(text) for key, text in texts.items()}
                           for name, count in counters.items()}}
-        # The quantity guarded by DEFAULT_FOOTPRINT_BYTES in src/mcp/server.rs.
+        # The quantity guarded by DEFAULT_FOOTPRINT_BYTES in tokensave-mcp (src/mcp/server.rs).
         row['bytes']['tools_list_plus_instructions'] = (
             row['bytes']['tools_list_result'] + row['bytes']['instructions'])
         rows[toolset] = row
