@@ -74,10 +74,10 @@ Rules:
 - Do not add, copy or patch engine logic here, even as a temporary
   workaround. Fix it in tokensave-core and consume the fix through a new core
   release. Use core's public API from this repository.
-- This repository owns the CLI commands, MCP server, transport, tool
-  definitions and handlers, agent integrations, git hooks, accounting,
-  upgrades, telemetry, packaging and releases. Engine changes that these
-  need start in tokensave-core.
+- This repository owns the CLI commands, agent integrations, git hooks,
+  accounting, upgrades, telemetry, packaging and releases. The MCP server
+  moves to tokensave-mcp (see below). Engine changes that these need start
+  in tokensave-core.
 - For a change that crosses the boundary, land the core change with its
   tests first, publish the core crate, then update the exact version and
   lockfile here with the CLI integration tests. Open one pull request per
@@ -111,6 +111,67 @@ missing index.
   other project is not kept fresh by this session's hooks.
 - Return to this repository for the CLI side of a change that crosses the
   boundary. tokensave-core's `AGENTS.md` carries the reverse rule.
+
+## MCP and shared host work belongs in tokensave-mcp
+
+The MCP server and the host layer shared with the agent plugins move to
+[tokensave-mcp](https://github.com/tokensave-dev/tokensave-mcp), which this
+CLI consumes as an exact crates.io dependency, as it does tokensave-core. The
+native agent plugins in `tokensave-plugins` consume the same crate.
+Implement new features, bug fixes and regression tests for these elements in
+tokensave-mcp, not in this repository:
+
+- the MCP server: stdio transport, protocol handling, tool definitions and
+  handlers, `roots/list` project selection, the opt-in filesystem watcher and
+  other server-side session behavior;
+- agent hook decisions: search guidance, the native-search fallback and its
+  grants, and the per-agent hook responses;
+- the cross-project registry and savings ledger (`~/.tokensave/global.db`);
+- the dependency vulnerability reachability report;
+- the `HostServices` contract through which that layer reaches the network
+  or CLI-only features.
+
+Rules:
+
+- The layering is one-way: tokensave-core, then tokensave-mcp, then this
+  CLI. Engine logic needed by the MCP layer still belongs in tokensave-core
+  (see above). Do not add, copy or patch MCP or hook logic here, even as a
+  temporary workaround: fix it in tokensave-mcp and consume the fix through
+  a new release. Use tokensave-mcp's public API from this repository.
+- This repository keeps the `serve` command and its configuration, the
+  installation of agent integrations and their rules, permissions and hook
+  registration, git hooks, session receipts, and the `HostServices`
+  implementation: telemetry, release checks, online OSV lookups, the
+  `tokensave monitor` feed and Caveman detection. tokensave-mcp must stay
+  usable without that implementation: with no host services installed, it
+  makes no network access.
+- tokensave-mcp must not depend on this crate or assume that the CLI is its
+  only host. Expose what a host needs through its public API or the
+  `HostServices` contract and implement the host side here.
+- For a change that crosses the boundary, land the tokensave-mcp change with
+  its tests first, publish the crate, then update the exact version and
+  lockfile here with the CLI integration tests. A change that also needs the
+  engine lands in tokensave-core first. Open one pull request per repository
+  and link them to each other. To develop the repositories together, point
+  the dependency at a sibling checkout with a local `[patch]` that is never
+  committed.
+- Track an issue that covers more than one repository in this repository
+  only, as for tokensave-core. Reference it from the tokensave-mcp pull
+  request as `Refs tokensave-dev/tokensave-cli#N` and do not open a duplicate
+  issue there. tokensave-mcp's `AGENTS.md` carries the same rule.
+- Follow the fork workflow in every repository involved. When it is unclear
+  whether a change belongs here, in tokensave-mcp or in tokensave-core, ask
+  the maintainer before implementing it.
+
+### Work on tokensave-mcp from its own checkout
+
+Apply the [tokensave-core checkout rules](#work-on-tokensave-core-from-its-own-checkout)
+to tokensave-mcp: move the agent session to a local tokensave-mcp checkout
+(the contributor's fork) before exploring or editing MCP or hook code,
+initialize its index with `tokensave init` if needed, or pass the checkout's
+absolute path as `graph_root` and say that its index is not kept fresh by this
+session's hooks. Return to this repository for the CLI side of the change.
+tokensave-mcp's `AGENTS.md` carries the reverse rule.
 
 ## Keeping agent guidance current
 
