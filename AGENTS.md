@@ -153,8 +153,8 @@ Rules:
   lockfile here with the CLI integration tests. A change that also needs the
   engine lands in tokensave-core first. Open one pull request per repository
   and link them to each other. To develop the repositories together, point
-  the dependency at a sibling checkout with a local `[patch]` that is never
-  committed.
+  the dependency at a sibling checkout with a `[patch.crates-io]`, committed
+  only temporarily in an unmerged pull request.
 - Track an issue that covers more than one repository in this repository
   only, as for tokensave-core. Reference it from the tokensave-mcp pull
   request as `Refs tokensave-dev/tokensave-cli#N` and do not open a duplicate
