@@ -16,22 +16,16 @@ tokensave bench --max-nodes 5
   <img src="../../src/resources/bench-screenshot.png" alt="tokensave bench output" width="800">
 </p>
 
-**Measured against this repo (`tokensave` itself) using the shipped generic query set:**
+**Measured on four pinned open-source repositories** (TokenSave 7.19.1, 6 December 2026, 5 index builds each; full method, per-question results and the script in [`benchmarks/retrieval/`](../../benchmarks/retrieval/README.md)):
 
-| # | Query | Baseline | Context | Savings | Files | Nodes |
-|---|---|---:|---:|---:|---:|---:|
-| 1 | How is configuration loaded at startup? | 45.3k | 454 | 99% | 4 | 5 |
-| 2 | Where are command-line arguments parsed and dispatched? | 948 | 402 | 58% | 3 | 3 |
-| 3 | How is the main entry point organized? | 6.1k | 251 | 96% | 3 | 8 |
-| 4 | How are errors defined, wrapped, and propagated? | 3.5k | 819 | 77% | 2 | 3 |
-| 5 | Where is logging or diagnostic output emitted? | 8.6k | 514 | 94% | 6 | 14 |
-| 6 | How are tests organized and what test harness is used? | 3.5k | 818 | 77% | 2 | 3 |
-| 7 | How is data persisted to disk or to a database? | 11.9k | 330 | 97% | 3 | 6 |
-| 8 | How are async tasks or background work spawned? | 29.4k | 364 | 99% | 2 | 3 |
-| 9 | How does the build wire up dependencies and initialize state? | 10.9k | 1.4k | 88% | 4 | 5 |
-| 10 | How are public API surfaces exposed (HTTP endpoints, library exports, or CLI commands)? | 22.5k | 235 | 99% | 4 | 5 |
+| Repository | Without TokenSave | With TokenSave | Mean saving per question |
+|---|---:|---:|---:|
+| tokensave-cli `v7.19.1` (Rust) | 621,074 | 7,727 | 96.0% |
+| FastAPI `0.165.2` (Python) | 835,204 | 9,454 | 98.4% |
+| ripgrep `16.0.0` (Rust) | 643,554 | 6,757 | 98.5% |
+| Vue core `v3.5.47` (TypeScript) | 295,723 | 8,832 | 96.4% |
 
-**Aggregate:** 88% mean retrieval savings (142.8k → 5.5k tokens across 10 queries).
+Totals over the 10 default questions. "Without" is the full content of every file the context comes from; real agents sometimes read only part of a file, and this measurement does not run an agent or check answers (see the end-to-end benchmark below).
 
 The default query set targets patterns present in most application codebases (CLIs, daemons, services). Run it on your own project with `tokensave bench` to see your numbers, or write a tailored query file (`--queries my.toml`) for tighter recall.
 

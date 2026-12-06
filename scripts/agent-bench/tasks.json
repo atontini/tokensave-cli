@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "description": "Initial #948 task suite. Expected answers for the tokensave repository are valid only at the pinned ref.",
+  "description": "#948 task suite. Expected answers for the tokensave repository are valid only at the pinned ref. The implementers, diagnostics-drivers, request-flow and staleness tasks need facts spread across several files.",
   "repos": {
     "tokensave": {
       "source": "git",
@@ -100,6 +100,70 @@
         "answer_all": [
           "src.bench_backoff_probe\\.rs",
           "delay_ms|unchanged|the delay|input delay|original"
+        ],
+        "read_only": true
+      }
+    },
+    {
+      "id": "implementers",
+      "repo": "tokensave",
+      "category": "cross-file-search",
+      "prompt": "Which types in this repository implement the `AgentIntegration` trait (defined in src/agents/traits.rs)? Give the total number on the first line, then list every implementing type. Do not modify any file.",
+      "checks": {
+        "answer_all": [
+          "\\b21\\b",
+          "\\bAntigravityIntegration\\b",
+          "\\bKiroIntegration\\b",
+          "\\bPlankIntegration\\b",
+          "\\bVibeIntegration\\b",
+          "\\bZedIntegration\\b"
+        ],
+        "read_only": true
+      }
+    },
+    {
+      "id": "diagnostics-drivers",
+      "repo": "tokensave",
+      "category": "cross-file-search",
+      "prompt": "The diagnostics subsystem under src/diagnostics/ runs external type checkers. For each supported language, name the driver type and the external command it starts. Do not modify any file.",
+      "checks": {
+        "answer_all": [
+          "\\bPyrightDriver\\b",
+          "\\bCargoDriver\\b",
+          "\\bTscDriver\\b",
+          "\\bpyright\\b",
+          "\\bcargo\\b",
+          "\\btsc\\b"
+        ],
+        "read_only": true
+      }
+    },
+    {
+      "id": "request-flow",
+      "repo": "tokensave",
+      "category": "multi-hop",
+      "prompt": "Trace how the MCP server handles a JSON-RPC `tools/call` request. Name, in order: (1) the server method that matches the JSON-RPC method name, (2) the method that wraps the call with profiling, (3) the server method that handles the tool call, and (4) the function it dispatches to in the tool handlers module, with that function's file. Do not modify any file.",
+      "checks": {
+        "answer_all": [
+          "\\bhandle_request\\b",
+          "\\bprofiled_tools_call\\b",
+          "\\bhandle_tools_call\\b",
+          "\\bhandle_tool_call_with_session\\b",
+          "src.mcp.tools.handlers.mod\\.rs"
+        ],
+        "read_only": true
+      }
+    },
+    {
+      "id": "staleness",
+      "repo": "tokensave",
+      "category": "concept",
+      "prompt": "How does TokenSave decide that indexed files are stale and need to be synced again? Name the function or functions that make this decision, their file, and the file property they compare with the index. Do not modify any file.",
+      "checks": {
+        "answer_all": [
+          "\\bfind_stale_files\\b|\\bcheck_file_staleness\\b",
+          "src.tokensave.staleness\\.rs",
+          "mtime|modif(ication|ied)[ _-]?(time|at)|last[- ]modified|timestamp"
         ],
         "read_only": true
       }

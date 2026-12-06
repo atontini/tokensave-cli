@@ -141,6 +141,10 @@ arm with a beta `--tokensave` binary when that holds.
 | `multi-hop` | multi-hop retrieval | answer names `handle_profile_action`, `load`, `sanitized` |
 | `missing-symbol` | missing information | answer says `NOT FOUND` |
 | `unindexed-file` | stale or unindexed | a file written after indexing is found |
+| `implementers` | cross-file search | answer gives 21 and names five of the `AgentIntegration` implementers |
+| `diagnostics-drivers` | cross-file search | answer names `PyrightDriver`, `CargoDriver`, `TscDriver` and `pyright`, `cargo`, `tsc` |
+| `request-flow` | multi-hop retrieval | answer names `handle_request`, `profiled_tools_call`, `handle_tools_call`, `handle_tool_call_with_session` and `src/mcp/tools/handlers/mod.rs` |
+| `staleness` | concept | answer names `find_stale_files` or `check_file_staleness`, `src/tokensave/staleness.rs` and the modification time |
 | `bugfix` | patch | `python -m unittest discover -s tests` passes, `tests/` unchanged |
 
 Checks are independent of the agent: regular expressions over the final
