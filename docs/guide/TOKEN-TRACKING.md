@@ -59,6 +59,19 @@ cost summaries when in range, but is not assigned to a model or used to infer
 token counts. Cached Augment rows are hidden from status and summaries when the
 local session source is absent.
 
+Antigravity sessions (`~/.gemini/antigravity{,-cli,-ide}/brain/<conversation-id>/.system_generated/logs/transcript.jsonl`)
+provide per-turn measured `input_tokens`, `output_tokens`, `cache_read_tokens`,
+model name, and observed tool calls. TokenSave normalizes both default lazy
+`call_mcp_tool` invocations (`ServerName: "tokensave"`) and eager
+`mcp_tokensave_*` calls to `mcp__tokensave__<tool>`, classifies shell searches
+without storing command text, attributes conversations to their repository or
+worktree via a read-only lookup of `conversation_summaries.db`, and deduplicates
+turns incrementally by `(conversation_id, step_index)`. Because Antigravity
+transcripts do not carry billed USD, models absent from the pricing table report
+measured tokens with partial coverage and mark USD pricing unavailable rather
+than displaying `$0.00`. See [Antigravity benchmark findings](../ANTIGRAVITY-BENCHMARK.md)
+for measured adoption and token-usage comparisons.
+
 Legacy Codex snapshots may contain overcounts. A per-row usage revision allows
 validated source replay to correct them once, without guessing missing reasoning
 counts or deleting history. Older or inconsistent source checkpoints cannot

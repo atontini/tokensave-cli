@@ -1,0 +1,49 @@
+{
+  "schema": 1,
+  "fixture": "../agent-bench/fixtures/inventory",
+  "description": "Code-navigation tasks on the pinned inventory fixture for comparing Antigravity baseline, TokenSave steering, and TokenSave guardrails (#1286).",
+  "tasks": [
+    {
+      "id": "nav-callees-line-total",
+      "prompt": "Which functions or methods does `line_total` call directly, and in which files are they defined? Answer concisely without modifying any files.",
+      "checks": {
+        "answer_all": [
+          "times",
+          "percent_off",
+          "bulk_discount_percent",
+          "money\\.py",
+          "pricing\\.py"
+        ],
+        "read_only": true
+      }
+    },
+    {
+      "id": "nav-callers-stock-release",
+      "prompt": "Which method calls `Stock.release`, under what condition, and in which file is that caller defined? Answer concisely without modifying any files.",
+      "checks": {
+        "answer_all": [
+          "reserve",
+          "orders\\.py",
+          "exception|error|out.?of.?stock|fail|rollback"
+        ],
+        "read_only": true
+      }
+    },
+    {
+      "id": "nav-trace-order-total",
+      "prompt": "Trace the call chain from `Order.total` down to the cent-level discount calculation, naming each function or method and its file. Answer concisely without modifying any files.",
+      "checks": {
+        "answer_all": [
+          "OrderLine",
+          "line_total",
+          "bulk_discount_percent",
+          "percent_off",
+          "orders\\.py",
+          "pricing\\.py",
+          "money\\.py"
+        ],
+        "read_only": true
+      }
+    }
+  ]
+}
