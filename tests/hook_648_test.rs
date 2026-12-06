@@ -219,9 +219,11 @@ fn denial_names_the_symbol_from_each_shape() {
             .expect("definition lookup purpose");
         let arguments: serde_json::Value =
             serde_json::from_str(arguments).expect("copyable JSON arguments");
+        // The redirect names the hook's project (tokensave-dev/tokensave-cli#1352).
+        let graph_root = root.canonicalize().expect("canonical project root");
         assert_eq!(
             arguments,
-            serde_json::json!({ "query": symbol }),
+            serde_json::json!({ "query": symbol, "graph_root": graph_root }),
             "{command}"
         );
         assert_eq!(r.matches("tokensave_search ").count(), 1, "{command}: {r}");
