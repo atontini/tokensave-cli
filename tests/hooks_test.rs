@@ -2723,6 +2723,27 @@ fn test_antigravity_installed_hook_runs_through_cmd_with_special_path() {
 
 // --- #1328: advice for a target in another initialized project -------------
 
+/// `canonicalize` on Windows returns a verbatim path that starts with this.
+const WINDOWS_VERBATIM_PREFIX: &str = r"\\?\";
+
+/// A temporary directory whose path a Bash command can carry as is.
+///
+/// Windows runners can report the temp directory with 8.3 short names
+/// (`C:\Users\RUNNER~1\...`), and canonical Windows paths are verbatim
+/// (`\\?\C:\...`). The Bash advice skips any command containing `~` or `?`,
+/// so a test command built from either form gets no advice. Resolve the temp
+/// directory to its long form and drop the verbatim prefix.
+fn plain_tempdir() -> tempfile::TempDir {
+    let base = std::env::temp_dir()
+        .canonicalize()
+        .expect("canonical temp dir");
+    let base = base
+        .to_str()
+        .and_then(|path| path.strip_prefix(WINDOWS_VERBATIM_PREFIX))
+        .map_or_else(|| base.clone(), std::path::PathBuf::from);
+    tempfile::tempdir_in(base).expect("tempdir")
+}
+
 /// Give `root` a minimal index whose `nodes` table holds `names`, and a
 /// source file defining the first of them.
 fn index_nodes_at(root: &Path, names: &[&str]) {
@@ -2774,7 +2795,7 @@ fn scoped(parts: &[&str]) -> String {
 
 #[test]
 fn bash_advice_targets_the_project_that_owns_an_absolute_target() {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = plain_tempdir();
     let a = tmp.path().join("a");
     let b = tmp.path().join("b");
     index_nodes_at(&a, &["other"]);
@@ -2799,7 +2820,7 @@ fn bash_advice_targets_the_project_that_owns_an_absolute_target() {
 
 #[test]
 fn bash_advice_follows_a_linked_worktree() {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = plain_tempdir();
     let main = tmp.path().join("main");
     std::fs::create_dir_all(&main).expect("create main");
     let git = |dir: &Path, args: &[&str]| {
@@ -2852,7 +2873,7 @@ fn bash_advice_follows_a_linked_worktree() {
 
 #[test]
 fn bash_advice_uses_the_innermost_project_for_a_nested_worktree() {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = plain_tempdir();
     let outer = tmp.path().join("outer");
     let nested = outer.join(".worktrees").join("feature");
     index_nodes_at(&outer, &["verify"]);
@@ -2875,7 +2896,7 @@ fn bash_advice_uses_the_innermost_project_for_a_nested_worktree() {
 
 #[test]
 fn bash_advice_skips_uninitialized_targets_and_cd_shapes() {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = plain_tempdir();
     let a = tmp.path().join("a");
     index_nodes_at(&a, &["verify"]);
     let plain = tmp.path().join("plain").join("src");
