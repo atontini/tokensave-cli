@@ -2720,3 +2720,201 @@ fn test_antigravity_installed_hook_runs_through_cmd_with_special_path() {
         serde_json::from_slice(&output.stdout).expect("hook stdout contains only decision JSON");
     assert_eq!(response["decision"], "deny");
 }
+
+// --- #1328: advice for a target in another initialized project -------------
+
+/// `canonicalize` on Windows returns a verbatim path that starts with this.
+const WINDOWS_VERBATIM_PREFIX: &str = r"\\?\";
+
+/// A temporary directory whose path a Bash command can carry as is.
+///
+/// Windows runners can report the temp directory with 8.3 short names
+/// (`C:\Users\RUNNER~1\...`), and canonical Windows paths are verbatim
+/// (`\\?\C:\...`). The Bash advice skips any command containing `~` or `?`,
+/// so a test command built from either form gets no advice. Resolve the temp
+/// directory to its long form and drop the verbatim prefix.
+fn plain_tempdir() -> tempfile::TempDir {
+    let base = std::env::temp_dir()
+        .canonicalize()
+        .expect("canonical temp dir");
+    let base = base
+        .to_str()
+        .and_then(|path| path.strip_prefix(WINDOWS_VERBATIM_PREFIX))
+        .map_or_else(|| base.clone(), std::path::PathBuf::from);
+    tempfile::tempdir_in(base).expect("tempdir")
+}
+
+/// Give `root` a minimal index whose `nodes` table holds `names`, and a
+/// source file defining the first of them.
+fn index_nodes_at(root: &Path, names: &[&str]) {
+    let state = tokensave::config::get_tokensave_dir(root);
+    std::fs::create_dir_all(&state).expect("create state dir");
+    std::fs::create_dir_all(root.join("src")).expect("create src");
+    std::fs::write(root.join("src").join("auth.rs"), "fn verify() {}\n").expect("write source");
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .expect("runtime");
+    rt.block_on(async {
+        let db = libsql::Builder::new_local(state.join("tokensave.db"))
+            .build()
+            .await
+            .expect("create db");
+        let conn = db.connect().expect("connect");
+        conn.execute("CREATE TABLE nodes (name TEXT)", ())
+            .await
+            .expect("create table");
+        for name in names {
+            conn.execute(
+                "INSERT INTO nodes (name) VALUES (?)",
+                libsql::params![*name],
+            )
+            .await
+            .expect("insert");
+        }
+    });
+}
+
+/// The `tokensave_search` arguments a Claude Bash advice suggests.
+fn advised_search(result: &str) -> serde_json::Value {
+    let response: serde_json::Value = serde_json::from_str(result).expect("hook output");
+    let output = &response["hookSpecificOutput"];
+    assert!(output.get("permissionDecision").is_none(), "advice only");
+    let advice = output["additionalContext"].as_str().expect("search advice");
+    let (args, _) = advice
+        .split_once("tokensave_search ")
+        .expect("search call")
+        .1
+        .split_once(" when available.")
+        .expect("end of search call");
+    serde_json::from_str(args).expect("search args")
+}
+
+fn scoped(parts: &[&str]) -> String {
+    parts.join(std::path::MAIN_SEPARATOR_STR)
+}
+
+#[test]
+fn bash_advice_targets_the_project_that_owns_an_absolute_target() {
+    let tmp = plain_tempdir();
+    let a = tmp.path().join("a");
+    let b = tmp.path().join("b");
+    index_nodes_at(&a, &["other"]);
+    index_nodes_at(&b, &["verify"]);
+    let target = b.join("src").join("auth.rs");
+
+    let result = claude_bash_at(&a, &format!("grep -n verify {}", target.display()));
+    let args = advised_search(&result);
+    assert_eq!(args["query"], "verify");
+    assert_eq!(
+        args["graph_root"],
+        serde_json::json!(b.canonicalize().expect("canonical b"))
+    );
+    assert_eq!(
+        args["path_include"],
+        serde_json::json!([scoped(&["src", "auth.rs"])])
+    );
+
+    // A symbol only the session's own index holds is not advised for b.
+    assert!(claude_bash_at(&a, &format!("grep -n other {}", target.display())).is_empty());
+}
+
+#[test]
+fn bash_advice_follows_a_linked_worktree() {
+    let tmp = plain_tempdir();
+    let main = tmp.path().join("main");
+    std::fs::create_dir_all(&main).expect("create main");
+    let git = |dir: &Path, args: &[&str]| {
+        let status = std::process::Command::new("git")
+            .args([
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "-c",
+                "commit.gpgsign=false",
+            ])
+            .args(args)
+            .current_dir(dir)
+            .status()
+            .expect("run git");
+        assert!(status.success(), "git {args:?}");
+    };
+    git(&main, &["init", "-q", "-b", "main"]);
+    std::fs::write(main.join("README.md"), "x\n").expect("write readme");
+    git(&main, &["add", "README.md"]);
+    git(&main, &["commit", "-q", "-m", "init"]);
+    let linked = tmp.path().join("linked");
+    git(
+        &main,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "feature",
+            linked.to_str().expect("utf-8 path"),
+        ],
+    );
+    index_nodes_at(&main, &["other"]);
+    index_nodes_at(&linked, &["verify"]);
+
+    let target = linked.join("src").join("auth.rs");
+    let result = claude_bash_at(&main, &format!("grep -n verify {}", target.display()));
+    let args = advised_search(&result);
+    assert_eq!(
+        args["graph_root"],
+        serde_json::json!(linked.canonicalize().expect("canonical worktree"))
+    );
+    assert_eq!(
+        args["path_include"],
+        serde_json::json!([scoped(&["src", "auth.rs"])])
+    );
+}
+
+#[test]
+fn bash_advice_uses_the_innermost_project_for_a_nested_worktree() {
+    let tmp = plain_tempdir();
+    let outer = tmp.path().join("outer");
+    let nested = outer.join(".worktrees").join("feature");
+    index_nodes_at(&outer, &["verify"]);
+    index_nodes_at(&nested, &["verify"]);
+
+    let target = nested.join("src").join("auth.rs");
+    let args = advised_search(&claude_bash_at(
+        &outer,
+        &format!("grep -n verify {}", target.display()),
+    ));
+    assert_eq!(
+        args["graph_root"],
+        serde_json::json!(nested.canonicalize().expect("canonical nested"))
+    );
+    assert_eq!(
+        args["path_include"],
+        serde_json::json!([scoped(&["src", "auth.rs"])])
+    );
+}
+
+#[test]
+fn bash_advice_skips_uninitialized_targets_and_cd_shapes() {
+    let tmp = plain_tempdir();
+    let a = tmp.path().join("a");
+    index_nodes_at(&a, &["verify"]);
+    let plain = tmp.path().join("plain").join("src");
+    std::fs::create_dir_all(&plain).expect("create plain dir");
+    std::fs::write(plain.join("auth.rs"), "fn verify() {}\n").expect("write source");
+
+    let outside = plain.join("auth.rs");
+    assert!(claude_bash_at(&a, &format!("grep -n verify {}", outside.display())).is_empty());
+    for command in [
+        "cd . ; grep -n verify src/auth.rs",
+        "cd . && grep -n verify src/auth.rs",
+        "cd src && grep -n verify auth.rs",
+    ] {
+        assert!(claude_bash_at(&a, command).is_empty(), "{command}");
+    }
+    // The ordinary in-project shape still gets advice.
+    assert_eq!(
+        advised_search(&claude_bash_at(&a, "grep -n verify src/auth.rs"))["query"],
+        "verify"
+    );
+}

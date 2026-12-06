@@ -132,7 +132,7 @@ tokensave-core = { version = "=0.1.3", default-features = false, features = ["cl
 # MCP server, agent hooks and project registry, shared with the agent plugins.
 # Pinned to a reviewed commit until 0.1.0 is on crates.io; `cargo publish`
 # drops `git`/`rev` and uses the registry release, which must exist first.
-tokensave-mcp = { version = "=0.1.0", git = "https://github.com/tokensave-dev/tokensave-mcp", rev = "f3fb07c2cf23b508b3ef3ce1b903b10112208e28" }
+tokensave-mcp = { version = "=0.1.0", git = "https://github.com/tokensave-dev/tokensave-mcp", rev = "75181eded1b361cdd402abdc73f28d7bd40396c8" }
 # Only the local-file engine (`core`). libsql's default `replication`,
 # `remote`, `sync` and `tls` features pull in a hyper 0.14 / rustls 0.22 /
 # tonic network stack that tokensave never uses (it only calls
