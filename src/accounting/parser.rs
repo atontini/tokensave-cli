@@ -538,6 +538,15 @@ pub(crate) async fn ingest_from_home(gdb: &GlobalDb, home: &Path) -> IngestStats
     stats.turns_updated = stats.turns_updated.saturating_add(augment.rows_changed);
     stats.coverage.push(augment.coverage);
 
+    // Google Antigravity ingestion from ~/.gemini/antigravity{,-cli,-ide}/brain
+    let antigravity = crate::accounting::antigravity::ingest_home(gdb, home).await;
+    stats.turns_inserted += antigravity.turns_inserted;
+    stats.cost_usd += antigravity.cost_usd;
+    stats.tokens_consumed = stats
+        .tokens_consumed
+        .saturating_add(antigravity.tokens_consumed);
+    stats.coverage.push(antigravity.coverage);
+
     stats
 }
 

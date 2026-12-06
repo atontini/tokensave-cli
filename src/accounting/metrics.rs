@@ -381,6 +381,34 @@ pub fn format_coverage(coverage: &[SourceCoverage], by_agent: &[AgentCostSummary
     };
     parts.push(augment_text);
 
+    let agy_state = state_of("antigravity");
+    if agy_state != CoverageState::Absent {
+        let agy_usage = by_agent.iter().find(|a| a.agent == "antigravity");
+        let agy_tokens = agy_usage.map(|u| {
+            u.input_tokens
+                .saturating_add(u.output_tokens)
+                .saturating_add(u.cache_read_tokens)
+                .saturating_add(u.cache_write_tokens)
+        });
+        let agy_text = match (agy_usage, agy_tokens) {
+            (Some(u), Some(total)) if total > 0 && u.cost_usd > 0.0 => format!(
+                "Antigravity ${:.2}, {} tokens ({})",
+                u.cost_usd,
+                format_token_count(total),
+                coverage_word(agy_state)
+            ),
+            (Some(_), Some(total)) if total > 0 => format!(
+                "Antigravity {} tokens (measured tokens; USD pricing unavailable)",
+                format_token_count(total)
+            ),
+            _ => format!(
+                "Antigravity {}; no usage in range",
+                coverage_word(agy_state)
+            ),
+        };
+        parts.push(agy_text);
+    }
+
     format!("Coverage: {}", parts.join("; "))
 }
 
@@ -574,6 +602,28 @@ mod tests {
         let got = format_coverage(&coverage, &by_agent);
         let expected = "Coverage: Claude complete; Droid absent; Copilot absent; Codex $4.20, 1.5k tokens (estimated USD, session-start); Augment absent";
         assert_eq!(got, expected);
+    }
+
+    #[test]
+    fn format_coverage_renders_antigravity_unpriced_tokens_when_present() {
+        let coverage = vec![
+            SourceCoverage {
+                agent: "claude",
+                state: CoverageState::Absent,
+                sessions: 0,
+            },
+            SourceCoverage {
+                agent: "antigravity",
+                state: CoverageState::Partial,
+                sessions: 2,
+            },
+        ];
+        let by_agent = vec![make_usd_agent("antigravity", 1500, 500, 0.0)];
+        let got = format_coverage(&coverage, &by_agent);
+        assert!(
+            got.contains("Antigravity 2.0k tokens (measured tokens; USD pricing unavailable)"),
+            "{got}"
+        );
     }
 
     #[test]
