@@ -22,8 +22,11 @@
 //! clean up those `TokenSave`-owned legacy artifacts while preserving unrelated
 //! user configuration.
 
-use std::io;
+use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
@@ -37,6 +40,7 @@ use crate::agents::traits::{
 };
 use crate::agents::uninstall::{self, Removal, UninstallPlan};
 use crate::errors::{Result, TokenSaveError};
+use crate::tokensave::TokenSave;
 
 /// Named paths, JSON keys, and diagnostic labels for Antigravity (#1261, #1262, #1274).
 mod constants {
@@ -63,8 +67,17 @@ mod constants {
     pub const TOKENSAVE_COMMAND_POINTER: &str = "/mcpServers/tokensave/command";
     pub const COMMAND_KEY: &str = "command";
     pub const ARGS_KEY: &str = "args";
+    pub const ENV_KEY: &str = "env";
     pub const DISABLED_KEY: &str = "disabled";
     pub const SERVE_ARG: &str = "serve";
+
+    pub const LIVE_MCP_PROTOCOL_VERSION: &str = "2024-11-05";
+    pub const LIVE_MCP_CLIENT_NAME: &str = "tokensave-doctor";
+    pub const LIVE_MCP_CORE_TOOL: &str = "tokensave_callees";
+    pub const LIVE_MCP_STATUS_TOOL: &str = "tokensave_status";
+    pub const LIVE_MCP_TIMEOUT_SECS: u64 = 15;
+    pub const LIVE_MCP_SHUTDOWN_MS: u64 = 1500;
+    pub const LIVE_MCP_MAX_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 
     pub const PERMISSIONS_KEY: &str = "permissions";
     pub const ALLOW_KEY: &str = "allow";
@@ -391,6 +404,9 @@ impl AgentIntegration for AntigravityIntegration {
             doctor_check_cli_permissions(dc, &ctx.home, permissions_management_enabled(&ctx.home));
         }
         doctor_check_legacy_locations(dc, &ctx.home);
+        if dc.live_mcp && !dc.read_only {
+            doctor_check_live_mcp(dc, ctx);
+        }
         print_live_mcp_note(dc);
     }
 
@@ -404,6 +420,9 @@ impl AgentIntegration for AntigravityIntegration {
         };
         print_doctor_heading();
         let project_ok = report_project_registration(dc, ctx, &mcp_path, outcome);
+        if dc.live_mcp && !dc.read_only {
+            doctor_check_live_mcp(dc, ctx);
+        }
         print_live_mcp_note(dc);
         project_ok
     }
@@ -440,6 +459,11 @@ fn print_doctor_heading() {
 }
 
 fn print_live_mcp_note(dc: &DoctorCounters) {
+    if !dc.live_mcp && !dc.read_only {
+        dc.info(
+            "Static configuration checks only. Run `tokensave doctor --agent antigravity --live-mcp` to verify the stdio MCP handshake.",
+        );
+    }
     dc.info(
         "Live MCP checks require an Antigravity session. Use /mcp in the CLI or Manage MCP Servers in the IDE, then verify a tool call in the session.",
     );
@@ -1165,6 +1189,373 @@ fn doctor_check_legacy_locations(dc: &mut DoctorCounters, home: &Path) {
         | ConfigReadOutcome::NotObject
         | ConfigReadOutcome::Loaded(_) => {}
     }
+}
+
+// ---------------------------------------------------------------------------
+// Live stdio MCP handshake check (`doctor --live-mcp`, #1284)
+// ---------------------------------------------------------------------------
+
+struct StdioRegistration {
+    scope_label: &'static str,
+    config_path: PathBuf,
+    command: String,
+    args: Vec<String>,
+    env: Vec<(String, String)>,
+    disabled: bool,
+}
+
+/// Ensures a spawned MCP server child process is always terminated and reaped,
+/// including on timeout, error, or unwind.
+struct ChildGuard {
+    child: Child,
+}
+
+impl ChildGuard {
+    fn shutdown(mut self) {
+        let deadline = Instant::now() + Duration::from_millis(constants::LIVE_MCP_SHUTDOWN_MS);
+        while Instant::now() < deadline {
+            if matches!(self.child.try_wait(), Ok(Some(_))) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl Drop for ChildGuard {
+    fn drop(&mut self) {
+        if !matches!(self.child.try_wait(), Ok(Some(_))) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+}
+
+fn active_stdio_registration(
+    ctx: &HealthcheckContext,
+) -> std::result::Result<StdioRegistration, String> {
+    let candidates = [
+        ("workspace", project_mcp_config_path(&ctx.project_path)),
+        ("global", global_mcp_config_path(&ctx.home)),
+    ];
+    for (scope_label, path) in candidates {
+        if scope_label == "workspace" && ctx.project_path == ctx.home {
+            continue;
+        }
+        let ConfigReadOutcome::Loaded(settings) = inspect_mcp_config(&path) else {
+            continue;
+        };
+        let Some(server) = tokensave_server_object(&settings) else {
+            continue;
+        };
+        let command = server
+            .get(constants::COMMAND_KEY)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| {
+                format!(
+                    "Antigravity {scope_label} MCP entry in {} has no valid `{}`",
+                    path.display(),
+                    constants::COMMAND_KEY
+                )
+            })?
+            .to_string();
+        let args: Vec<String> = server
+            .get(constants::ARGS_KEY)
+            .and_then(Value::as_array)
+            .ok_or_else(|| {
+                format!(
+                    "Antigravity {scope_label} MCP entry in {} has no `{}` array",
+                    path.display(),
+                    constants::ARGS_KEY
+                )
+            })?
+            .iter()
+            .map(|v| {
+                v.as_str()
+                    .map(ToOwned::to_owned)
+                    .ok_or_else(|| format!("non-string argument in {}", path.display()))
+            })
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        let mut env = Vec::new();
+        if let Some(env_val) = server.get(constants::ENV_KEY) {
+            let Some(env_obj) = env_val.as_object() else {
+                return Err(format!(
+                    "expected `{}` to be an object in {}",
+                    constants::ENV_KEY,
+                    path.display()
+                ));
+            };
+            for (k, v) in env_obj {
+                let Some(val) = v.as_str() else {
+                    return Err(format!(
+                        "non-string env value for `{k}` in {}",
+                        path.display()
+                    ));
+                };
+                env.push((k.clone(), val.to_string()));
+            }
+        }
+        return Ok(StdioRegistration {
+            scope_label,
+            config_path: path,
+            command,
+            args,
+            env,
+            disabled: is_server_disabled(server),
+        });
+    }
+    Err("no active Antigravity MCP registration found".to_string())
+}
+
+fn send_jsonrpc(stdin: &mut impl Write, message: &Value) -> std::result::Result<(), String> {
+    let serialized = serde_json::to_string(message).map_err(|e| e.to_string())?;
+    stdin
+        .write_all(serialized.as_bytes())
+        .and_then(|()| stdin.write_all(b"\n"))
+        .and_then(|()| stdin.flush())
+        .map_err(|e| format!("failed to write to MCP server stdin: {e}"))
+}
+
+fn recv_jsonrpc_response(
+    rx: &mpsc::Receiver<io::Result<String>>,
+    request_id: u64,
+    method: &str,
+    timeout: Duration,
+) -> std::result::Result<Value, String> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+            return Err(format!("{method}: timed out after {}s", timeout.as_secs()));
+        };
+        let line = match rx.recv_timeout(remaining) {
+            Ok(Ok(line)) => line,
+            Ok(Err(err)) => return Err(format!("{method}: stdout read error: {err}")),
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                return Err(format!("{method}: timed out after {}s", timeout.as_secs()));
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                return Err(format!("{method}: server closed stdout before replying"));
+            }
+        };
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let parsed: Value = serde_json::from_str(trimmed)
+            .map_err(|e| format!("{method}: invalid JSON-RPC frame: {e}"))?;
+        if parsed.get("id").and_then(Value::as_u64) != Some(request_id) {
+            continue;
+        }
+        if let Some(error) = parsed.get("error") {
+            return Err(format!("{method}: server returned JSON-RPC error: {error}"));
+        }
+        let Some(result) = parsed.get("result") else {
+            return Err(format!("{method}: JSON-RPC response missing `result`"));
+        };
+        if result.get("isError").and_then(Value::as_bool) == Some(true) {
+            return Err(format!("{method}: tool returned `isError: true`"));
+        }
+        return Ok(result.clone());
+    }
+}
+
+fn doctor_check_live_mcp(dc: &mut DoctorCounters, ctx: &HealthcheckContext) {
+    crate::agent_note!("\n\x1b[1mAntigravity live stdio MCP checks\x1b[0m");
+    let reg = match active_stdio_registration(ctx) {
+        Ok(reg) => reg,
+        Err(err) => {
+            dc.fail(&format!("Live stdio MCP check failed (config): {err}"));
+            return;
+        }
+    };
+    if reg.disabled {
+        dc.warn(&format!(
+            "Live stdio MCP check skipped: {} registration in {} is disabled",
+            reg.scope_label,
+            reg.config_path.display()
+        ));
+        return;
+    }
+
+    let mut cmd = Command::new(&reg.command);
+    cmd.args(&reg.args)
+        .current_dir(&ctx.project_path)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    for (k, v) in &reg.env {
+        cmd.env(k, v);
+    }
+
+    let mut child = match cmd.spawn() {
+        Ok(child) => child,
+        Err(err) => {
+            dc.fail(&format!(
+                "Live stdio MCP launch failed ({}, {}): {err}",
+                reg.scope_label,
+                reg.config_path.display()
+            ));
+            return;
+        }
+    };
+    let Some(mut stdin) = child.stdin.take() else {
+        let _ = child.kill();
+        let _ = child.wait();
+        dc.fail("Live stdio MCP launch failed: stdin pipe unavailable");
+        return;
+    };
+    let Some(stdout) = child.stdout.take() else {
+        let _ = child.kill();
+        let _ = child.wait();
+        dc.fail("Live stdio MCP launch failed: stdout pipe unavailable");
+        return;
+    };
+    let guard = ChildGuard { child };
+
+    let (tx, rx) = mpsc::channel();
+    let reader_handle = std::thread::spawn(move || {
+        let mut reader = BufReader::new(stdout);
+        let mut line = String::new();
+        loop {
+            line.clear();
+            match reader.read_line(&mut line) {
+                Ok(0) => break,
+                Ok(_) => {
+                    if line.len() > constants::LIVE_MCP_MAX_RESPONSE_BYTES {
+                        let _ = tx.send(Err(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            "MCP response exceeded size cap",
+                        )));
+                        break;
+                    }
+                    if tx.send(Ok(std::mem::take(&mut line))).is_err() {
+                        break;
+                    }
+                }
+                Err(err) => {
+                    let _ = tx.send(Err(err));
+                    break;
+                }
+            }
+        }
+    });
+
+    let timeout = Duration::from_secs(constants::LIVE_MCP_TIMEOUT_SECS);
+    let init_req = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": constants::LIVE_MCP_PROTOCOL_VERSION,
+            "capabilities": {},
+            "clientInfo": {
+                "name": constants::LIVE_MCP_CLIENT_NAME,
+                "version": env!("CARGO_PKG_VERSION")
+            }
+        }
+    });
+    if let Err(err) = send_jsonrpc(&mut stdin, &init_req)
+        .and_then(|()| recv_jsonrpc_response(&rx, 1, "initialize", timeout))
+    {
+        dc.fail(&format!("Live stdio MCP handshake failed: {err}"));
+        drop(stdin);
+        guard.shutdown();
+        let _ = reader_handle.join();
+        return;
+    }
+    if let Err(err) = send_jsonrpc(
+        &mut stdin,
+        &json!({
+            "jsonrpc": "2.0",
+            "method": "notifications/initialized",
+            "params": {}
+        }),
+    ) {
+        dc.fail(&format!("Live stdio MCP handshake failed: {err}"));
+        drop(stdin);
+        guard.shutdown();
+        let _ = reader_handle.join();
+        return;
+    }
+    dc.pass(&format!(
+        "Live stdio MCP initialize succeeded ({} config: {})",
+        reg.scope_label,
+        reg.config_path.display()
+    ));
+
+    let list_req = json!({
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "tools/list",
+        "params": {}
+    });
+    match send_jsonrpc(&mut stdin, &list_req)
+        .and_then(|()| recv_jsonrpc_response(&rx, 2, "tools/list", timeout))
+    {
+        Ok(result) => {
+            let tools = result
+                .get("tools")
+                .and_then(Value::as_array)
+                .map_or(&[][..], Vec::as_slice);
+            let has_core = tools.iter().any(|t| {
+                t.get("name").and_then(Value::as_str) == Some(constants::LIVE_MCP_CORE_TOOL)
+            });
+            if has_core {
+                dc.pass(&format!(
+                    "Live stdio MCP tools/list advertised {} tool(s), including {}",
+                    tools.len(),
+                    constants::LIVE_MCP_CORE_TOOL
+                ));
+            } else {
+                dc.fail(&format!(
+                    "Live stdio MCP tools/list did not advertise `{}` ({} tool(s) returned)",
+                    constants::LIVE_MCP_CORE_TOOL,
+                    tools.len()
+                ));
+            }
+        }
+        Err(err) => {
+            dc.fail(&format!("Live stdio MCP tools/list failed: {err}"));
+            drop(stdin);
+            guard.shutdown();
+            let _ = reader_handle.join();
+            return;
+        }
+    }
+
+    if TokenSave::is_initialized(&ctx.project_path) {
+        let call_req = json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {
+                "name": constants::LIVE_MCP_STATUS_TOOL,
+                "arguments": {}
+            }
+        });
+        match send_jsonrpc(&mut stdin, &call_req)
+            .and_then(|()| recv_jsonrpc_response(&rx, 3, "tools/call", timeout))
+        {
+            Ok(_) => dc.pass(&format!(
+                "Live stdio MCP tools/call ({}) succeeded for indexed workspace",
+                constants::LIVE_MCP_STATUS_TOOL
+            )),
+            Err(err) => dc.fail(&format!(
+                "Live stdio MCP tools/call ({}) failed: {err}",
+                constants::LIVE_MCP_STATUS_TOOL
+            )),
+        }
+    } else {
+        dc.info("Live stdio MCP tools/call skipped: current workspace is not initialized (`tokensave init`)");
+    }
+
+    drop(stdin);
+    guard.shutdown();
+    let _ = reader_handle.join();
 }
 
 // ---------------------------------------------------------------------------
