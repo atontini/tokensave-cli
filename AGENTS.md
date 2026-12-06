@@ -197,15 +197,20 @@ so GitHub can render it and contributors can edit it directly.
 ## Star history
 
 The README star-history chart must always represent
-`tokensave-dev/tokensave`, including on branches and in forks (#1036).
+`tokensave-dev/tokensave-cli` (formerly `tokensave-dev/tokensave`), including
+on branches and in forks (#1036).
 Keep its data source and any associated links tied to that repository; never
 replace its history with a fork's stars. Keep chart regeneration restricted to
 the upstream repository, and verify the configuration and generated assets
 when changing the chart or its workflow. Preserve the daily/manual schedule and
 avoid star-triggered runs unless a deliberate change is made (see #265).
-The workflow runs from `master` and publishes generated files to the
-`star-history-assets` branch. Both README versions load the charts from
-that branch. Keep this shared rule aligned between `master` and `beta`.
+The workflow (`.github/workflows/star-history.yml`) runs from `master`,
+validates both SVGs and publishes them to the `star-history-assets` branch
+only when the star data changed; a failed run leaves the published charts
+untouched. Both README versions load the charts from that branch through
+`https://raw.githubusercontent.com/tokensave-dev/tokensave-cli/star-history-assets/`.
+A manual run with `publish` off renders and validates without publishing.
+Keep this shared rule aligned between `master` and `beta`.
 
 ## README consistency and installation
 
