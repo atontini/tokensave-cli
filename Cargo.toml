@@ -130,7 +130,7 @@ required-features = ["full"]
 # are forwarded from this crate; `clap` adds `ValueEnum` derives.
 tokensave-core = { version = "=0.1.4", default-features = false, features = ["clap"] }
 # MCP server, agent hooks and project registry, shared with the agent plugins.
-tokensave-mcp = "=0.1.2"
+tokensave-mcp = "=0.2.0"
 # Only the local-file engine (`core`). libsql's default `replication`,
 # `remote`, `sync` and `tls` features pull in a hyper 0.14 / rustls 0.22 /
 # tonic network stack that tokensave never uses (it only calls
@@ -310,6 +310,9 @@ harness = false
 # `tests/vendored_libsql_test.rs` fails if the two drift apart.
 [patch.crates-io]
 libsql = { path = "vendor/libsql" }
+# TEMPORARY, unmerged PR only: tokensave-mcp 0.2.0 (tokensave-mcp#13) is not
+# on crates.io yet. Drop this line and refresh the lockfile once it is.
+tokensave-mcp = { git = "https://github.com/atontini/tokensave-mcp", rev = "a8a07d5829ccc1f6bcc1fbe52ec79c314b3c59b7" }
 
 # Faster test compilation, reduced debuginfo bloat (216.7 MiB vs 395.3 MiB per test binary, -45%),
 # while preserving line tables for backtraces and panic locations.
