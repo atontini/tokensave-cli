@@ -720,3 +720,35 @@ CI and build changes, dependency bumps, internal tests, typo fixes.
 Announce only what is merged or released. For work that has not shipped yet,
 open the issue now (step 1) and write the post (step 3) when it ships. Open
 the issue when you open the pull request for the change, and link the two.
+
+## Benchmarking every release
+
+Every published release (stable or release candidate) gets a fresh benchmark
+run, and its results go to the Benchmarks page of
+[tokensave.dev](https://tokensave.dev/benchmarks/)
+(`src/pages/benchmarks/index.astro` in
+[tokensave-dev/tokensave-dev.github.io](https://github.com/tokensave-dev/tokensave-dev.github.io)).
+
+1. **Benchmark the published release**, installed from crates.io or its
+   release archive, not a local build. Record the version, commit, OS, CPU
+   count, corpus revision and exact commands.
+2. **Rerun the benchmarks the page summarizes** and update their reports in
+   `benchmarks/`:
+   - indexing and query speed: `python3 benchmarks/run_benchmarks.py --repos fastapi`
+     (`comparison-report.md`, `comparison-results.json`);
+   - MCP footprint: `python3 benchmarks/mcp_footprint.py --binary <release binary> --repo . --rev <release tag> --output-dir benchmarks/mcp-footprint`;
+   - memory use: `benchmarks/cpu_profiles.py` as documented in
+     `benchmarks/memory-profiles.md`, with the previous release as baseline;
+   - agent tasks (`benchmarks/tsbench/`): this run makes paid model calls, so
+     run it only with the maintainer's approval and credentials. Otherwise
+     keep the previous result and say on the page which release it measured.
+3. **Open a pull request here** with the updated reports, titled
+   `docs(bench): benchmark results for <version>`. Compare with the previous
+   release and open an issue for any significant regression.
+4. **Open a pull request in the website repository** that updates the
+   Benchmarks page: version, date, figures and source links. Follow that
+   repository's `AGENTS.md`, link the two pull requests, and mention the
+   results in the release's blog issue (see "Announcing changes").
+
+Report which benchmarks were not rerun and why. Never publish numbers from an
+unreleased build as a release's results.
