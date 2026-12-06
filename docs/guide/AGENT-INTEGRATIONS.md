@@ -220,11 +220,13 @@ To suppress the suggestion for one invocation, prefix the search in the Bash too
 
 ```bash
 TOKENSAVE_DISABLE_GREP_HOOK=1 grep -n 'fn verify' src/auth.rs
-
-When the hook redirects a batched Bash search, its reason gives the triggering search's UTF-8 byte range in the submitted command. Retry the whole original invocation with the opt-out in the diagnostic to preserve sequencing and exit status.
 ```
 
+When the hook redirects a batched Bash search, its reason gives the triggering search's UTF-8 byte range in the submitted command. Retry the whole original invocation with the opt-out in the diagnostic to preserve sequencing and exit status.
+
 The hook reads the inline assignment from the command before the shell runs. For a session-wide opt-out, set the variable in the environment that launches Claude Code.
+
+The opt-out only affects `grep`, `rg`, `git grep` and `find` commands. For a search of logs, docs or config, naming the file type (`--include='*.md'` or a `*.md` glob) is enough, with no opt-out. When the prefix appears on a command that runs no search, such as `ls`, `git log` or a test run, the Claude and Codex hooks let the command run and add a note that the prefix has no effect there (#1338), so the prefix stays reserved for real bypasses.
 
 Grep patterns containing a pipe pass through, including extended regex alternation (`|`) and basic regex alternation (`\|`). This preserves matches in comments, strings, and other source text even when an alternative matches an indexed symbol. Other unrecognized regex patterns, searches outside the index, searches over non-code extensions, and `find` predicates such as `-exec`, `-delete`, and `-mtime` also pass through.
 
