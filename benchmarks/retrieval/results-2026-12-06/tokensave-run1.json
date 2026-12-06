@@ -1,0 +1,90 @@
+{
+  "results": [
+    {
+      "task": "How is configuration loaded at startup?",
+      "baseline_tokens": 60371,
+      "context_tokens": 671,
+      "savings_pct": 98.88853919928442,
+      "files_referenced": 6,
+      "nodes_returned": 20
+    },
+    {
+      "task": "Where are command-line arguments parsed and dispatched?",
+      "baseline_tokens": 63773,
+      "context_tokens": 720,
+      "savings_pct": 98.87099556238533,
+      "files_referenced": 7,
+      "nodes_returned": 16
+    },
+    {
+      "task": "How is the main entry point organized?",
+      "baseline_tokens": 104257,
+      "context_tokens": 822,
+      "savings_pct": 99.21156373193168,
+      "files_referenced": 11,
+      "nodes_returned": 20
+    },
+    {
+      "task": "How are errors defined, wrapped, and propagated?",
+      "baseline_tokens": 112693,
+      "context_tokens": 1073,
+      "savings_pct": 99.04785567870232,
+      "files_referenced": 8,
+      "nodes_returned": 20
+    },
+    {
+      "task": "Where is logging or diagnostic output emitted?",
+      "baseline_tokens": 6580,
+      "context_tokens": 1120,
+      "savings_pct": 82.97872340425532,
+      "files_referenced": 4,
+      "nodes_returned": 20
+    },
+    {
+      "task": "How are tests organized and what test harness is used?",
+      "baseline_tokens": 21607,
+      "context_tokens": 802,
+      "savings_pct": 96.28823992224741,
+      "files_referenced": 7,
+      "nodes_returned": 20
+    },
+    {
+      "task": "How is data persisted to disk or to a database?",
+      "baseline_tokens": 126250,
+      "context_tokens": 543,
+      "savings_pct": 99.56990099009901,
+      "files_referenced": 12,
+      "nodes_returned": 20
+    },
+    {
+      "task": "How are async tasks or background work spawned?",
+      "baseline_tokens": 103405,
+      "context_tokens": 751,
+      "savings_pct": 99.27372951017843,
+      "files_referenced": 4,
+      "nodes_returned": 10
+    },
+    {
+      "task": "How does the build wire up dependencies and initialize state?",
+      "baseline_tokens": 7690,
+      "context_tokens": 885,
+      "savings_pct": 88.49154746423928,
+      "files_referenced": 5,
+      "nodes_returned": 20
+    },
+    {
+      "task": "How are public API surfaces exposed (HTTP endpoints, library exports, or CLI commands)?",
+      "baseline_tokens": 14448,
+      "context_tokens": 340,
+      "savings_pct": 97.64673311184939,
+      "files_referenced": 3,
+      "nodes_returned": 6
+    }
+  ],
+  "aggregate": {
+    "queries": 10,
+    "total_baseline_tokens": 621074,
+    "total_context_tokens": 7727,
+    "mean_savings_pct": 96.02678285751725
+  }
+}

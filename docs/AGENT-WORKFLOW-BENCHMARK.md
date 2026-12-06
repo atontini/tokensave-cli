@@ -1,6 +1,6 @@
 # Agent workflow benchmark
 
-Status: harness implemented; one 63-trial pilot (Refs #948). This page holds the
+Status: harness implemented; a 63-trial pilot and a 165-trial Sonnet run (Refs #948). This page holds the
 methodology and the decision report. The harness and its usage are in
 [`scripts/agent-bench/`](../scripts/agent-bench/README.md).
 
@@ -101,6 +101,72 @@ The thresholds are a starting point. Revisit them when the data supports a
 better split.
 
 ## Results
+
+### Sonnet run, 2026-12-06 (Claude Sonnet 5.5, Linux)
+
+The first run on a mid-size model, with four harder tasks added to the suite:
+`implementers`, `diagnostics-drivers`, `request-flow` and `staleness` each need
+facts spread across several files of the pinned repository (see
+[`tasks.json`](../scripts/agent-bench/tasks.json)).
+
+| Condition | Value |
+|---|---|
+| Agent | Claude Code 2.1.337, headless (`-p`, stream-json) |
+| Model | `claude-sonnet-5-5`, default effort |
+| TokenSave | 7.19.1 release binary (SHA-256 `e3b8343c…80f2ab`) |
+| Harness | base `38c867ad` plus the four new tasks (the records show the base commit) |
+| Machine | Linux x86-64, 8 CPUs |
+| Design | 11 tasks x 3 arms x 5 repetitions = 165 measured trials, seed 948, one warmup per task and arm, budget 1 USD per trial |
+| Isolation | preflight verified: no user or project instructions loaded |
+| Spend | 5.10 USD in total including warmups and a 3-trial probe, as estimated by the agent |
+
+Raw aggregate records: [`agent-bench/sonnet-2026-12-06.jsonl`](agent-bench/sonnet-2026-12-06.jsonl)
+(metrics only, warmups flagged). Generated report with per-task tables and
+bootstrap intervals: [`agent-bench/sonnet-2026-12-06.md`](agent-bench/sonnet-2026-12-06.md).
+
+Totals over the 55 measured trials per arm:
+
+| Arm | Correct | Wall time | Cost | Model calls | Tool calls | Output tokens | Cache-read tokens | Cache-creation tokens |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| baseline | 52/55 | 550 s | 1.19 USD | 189 | 154 | 39,678 | 2.72M | 130,814 |
+| tokensave | 55/55 | 620 s | 1.25 USD | 198 | 167 | 40,468 | 3.83M | 115,070 |
+| tokensave-guided | 55/55 | 654 s | 1.29 USD | 199 | 174 | 40,788 | 4.36M | 111,171 |
+
+Medians per trial: wall 10.5 / 10.3 / 10.9 s, cost 0.023 / 0.016 / 0.022 USD,
+input tokens including cache 46k / 58k / 67k (baseline / tokensave /
+tokensave-guided).
+
+**Findings.**
+
+1. **Correctness.** The three failures were all baseline answers on the new
+   multi-file tasks: `request-flow` 3/5 and `staleness` 4/5 (the answer check
+   failed; answer text is not kept). Both TokenSave arms answered all 55 correctly.
+   This is the first suite where the arms differ on correctness, but three
+   failures in 55 trials is a small effect.
+2. **Time and cost.** In total TokenSave was 13% (`tokensave`) and 19%
+   (`tokensave-guided`) slower and 5% and 8% more expensive. Per task, only
+   three differences have 95% intervals that exclude zero: `callers` faster with
+   TokenSave (−3.6 s and −3.9 s), `bugfix` slower (+5.1 s and +3.7 s; the agents
+   did not call TokenSave for it), and `missing-symbol` slower with guidance
+   (+4.5 s).
+3. **Where the extra input comes from.** Cache-read tokens are 41% and 60%
+   higher in the TokenSave arms, while TokenSave's own responses add only about
+   12.5k (`tokensave`) and 49k (`tokensave-guided`) estimated tokens over 55
+   trials. The tool definitions and instructions carried on every turn are the
+   likely source, as in the pilot; this run did not measure them separately.
+4. **Context retrieval vs end-to-end.** The retrieval benchmark
+   ([`benchmarks/retrieval/`](../benchmarks/retrieval/README.md)) shows 96–98%
+   less code to read per question. On these short tasks (median 3 model calls)
+   that does not become a lower total cost, because the agents read little code
+   either way and the fixed per-turn overhead dominates. Longer sessions with
+   more exploration are not covered by this suite.
+
+**Limitations.** One model, one machine, five repetitions; most per-task
+intervals include zero. The TokenSave profiler phases were not collected in
+this run (the report shows `n/a`), so MCP and database shares are not
+available. The guided arm used the existing `~/.claude/rules/tokensave.md` (its
+SHA-256 is recorded), written by an earlier `tokensave install` and not
+regenerated with 7.19.1.
 
 ### Pilot, 2026-11-10 (Claude Haiku, Windows)
 
