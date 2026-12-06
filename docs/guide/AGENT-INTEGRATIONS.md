@@ -61,6 +61,7 @@ Fresh installations auto-approve only classified read-only tools where per-tool 
 | Agent | Default policy on a fresh install |
 |---|---|
 | Claude Code | Exact read-only entries in `permissions.allow` |
+| Antigravity CLI | Exact read-only `mcp(tokensave/<tool>)` entries in `~/.gemini/antigravity-cli/settings.json` (`permissions.allow`) |
 | Codex CLI | `approval_mode = "auto"` for exact read-only tools |
 | Kiro CLI 2.x | Exact read-only MCP selectors in the TokenSave profile's `allowedTools` |
 | Gemini CLI and Qwen Code | Leave whole-server trust unset so the agent can prompt |
@@ -104,7 +105,7 @@ This writes project-scoped config you can commit and share with your team. For C
 
 Global Antigravity installs write `~/.gemini/config/mcp_config.json`, managed `always_on` steering rules at `~/.gemini/config/rules/tokensave.md`, and a `PreToolUse` hook matching `run_command|grep_search|find_by_name` in `~/.gemini/config/hooks.json` (shared by the Antigravity CLI (`agy`), Antigravity App, and Antigravity IDE), and clean up obsolete TokenSave-owned entries from `~/.gemini/antigravity/mcp_config.json` and `~/.gemini/antigravity-cli/plugins/tokensave.json`. Project-local Antigravity installs write `.agents/mcp_config.json`, `.agents/rules/tokensave.md`, and `.agents/hooks.json`. Reinstall upgrades legacy `run_command`-only hooks while preserving user handlers on their original matcher; uninstall preserves other hook handlers, including handlers in the `tokensave` hook group. See [Antigravity search guardrails](../ANTIGRAVITY-SEARCH-GUARDRAILS.md) for supported and unsupported interception surfaces.
 
-`tokensave doctor --agent antigravity` checks the MCP registration, rules, and hooks on disk. To verify live discovery and invocation, inspect `/mcp` in the CLI or **Manage MCP Servers** in the IDE, then observe a tool call in the session. Follow the [Antigravity MCP validation procedure](../ANTIGRAVITY-MCP-VALIDATION.md) for a reproducible fixture and a direct stdio check.
+`tokensave doctor --agent antigravity` checks the MCP registration, rules, hooks, and CLI permissions on disk. To verify live discovery and invocation, inspect `/mcp` in the CLI or **Manage MCP Servers** in the IDE, then observe a tool call in the session. Follow the [Antigravity MCP validation procedure](../ANTIGRAVITY-MCP-VALIDATION.md) for a reproducible fixture and a direct stdio check.
 
 Run the Codex local install from the repository root to register MCP in `.codex/config.toml`. Check the configured executable path before sharing the file with teammates. Open a new Codex session in a trusted project to load it. The user-level command installs the shell hook and global prompt rules. Doctor reports project MCP registration separately from user-level diagnostics.
 
