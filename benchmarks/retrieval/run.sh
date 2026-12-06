@@ -2,7 +2,7 @@
 # Retrieval benchmark: context needed per question, without vs with TokenSave.
 #
 # Runs `tokensave bench` (the shipped default query set, benchmarks/queries/default.toml)
-# on pinned public repositories and writes one JSON result per repository plus run.log.
+# on pinned public repositories and writes one JSON result per repository plus run-info.txt.
 # TokenSave runs with an isolated HOME, telemetry/counter uploads and update checks off,
 # so it touches neither your own TokenSave state nor the worldwide counter.
 #
@@ -48,7 +48,7 @@ export TOKENSAVE_CPU_USAGE=${TOKENSAVE_CPU_USAGE:-balanced}
   echo "host: $(uname -srm), $(nproc) CPUs"
   echo "runs: $RUNS"
   echo "profiles: cpu_usage=$TOKENSAVE_CPU_USAGE memory_usage=balanced (project default)"
-} > "$OUT/run.log"
+} > "$OUT/run-info.txt"
 
 for entry in "${REPOS[@]}"; do
   IFS='|' read -r name url ref <<<"$entry"
@@ -64,8 +64,8 @@ for entry in "${REPOS[@]}"; do
     (cd "$dir" && "$BIN" init >/dev/null 2>"$OUT/$name.init.err")
     init_s=$(echo "$(date +%s.%N) - $start" | bc)
     (cd "$dir" && "$BIN" bench --json > "$OUT/$name-run$run.json" 2>"$OUT/$name.bench.err")
-    echo "$name run=$run ref=$ref commit=$commit files=$files init_s=$init_s" >> "$OUT/run.log"
+    echo "$name run=$run ref=$ref commit=$commit files=$files init_s=$init_s" >> "$OUT/run-info.txt"
   done
   rm -f "$OUT/$name.init.err" "$OUT/$name.bench.err"
 done
-echo "done" >> "$OUT/run.log"
+echo "done" >> "$OUT/run-info.txt"
