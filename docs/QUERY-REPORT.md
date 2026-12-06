@@ -90,10 +90,9 @@ unchanged.
 
 ## Inventory summary
 
-- SQL-bearing source files: **42**.
-- SQL literal/template occurrences: **386**.
-- SQL literal/template occurrences: **389**.
-- Functions retained for construction/binding context: **183**.
+- SQL-bearing source files: **43**.
+- SQL literal/template occurrences: **392**.
+- Functions retained for construction/binding context: **184**.
 
 ## Source file index
 
@@ -13897,3 +13896,27 @@ and ?4 and ?5 are the RESX and CONFIG extensions. XML candidates sort before
 C# reference sources, and each group sorts by path. ?6 is the file limit plus
 one row to detect truncation. The query runs once per request and never reads
 file contents.
+
+### Antigravity session accounting (`src/accounting/antigravity.rs`)
+
+#### Q0436 — `load_workspace_map`: Read-only Antigravity conversation workspace attribution
+
+```sql
+SELECT conversation_id, workspace_uris FROM conversation_summaries
+```
+
+Runs in [`src/accounting/antigravity.rs`](../src/accounting/antigravity.rs) (`load_workspace_map`) against Antigravity's own `conversation_summaries.db` opened strictly with `OpenFlags::SQLITE_OPEN_READ_ONLY`. Binds no parameters and never writes or migrates Antigravity's database. Used once per discovered Antigravity surface during accounting ingest to map each `conversation_id` to its repository/worktree URI.
+
+#### Q0437 — `tests::seed_summaries_db` (inline test): Create test `conversation_summaries` table
+
+```sql
+CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, workspace_uris TEXT NOT NULL)
+```
+
+#### Q0438 — `tests::seed_summaries_db` (inline test): Seed test workspace attribution row
+
+```sql
+INSERT INTO conversation_summaries (conversation_id, workspace_uris) VALUES (?1, ?2)
+```
+
+Binds `?1` (`conversation_id`) and `?2` (`workspace_uris` JSON array) inside unit tests only.
