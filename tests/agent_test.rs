@@ -1294,8 +1294,8 @@ fn test_antigravity_install_writes_unified_config() {
         hooks_body
             .pointer("/tokensave/PreToolUse/0/matcher")
             .and_then(|v| v.as_str()),
-        Some("run_command"),
-        "Antigravity PreToolUse hook must match run_command"
+        Some("run_command|grep_search|find_by_name"),
+        "Antigravity PreToolUse hook must match run_command|grep_search|find_by_name"
     );
     let hook_cmd = hooks_body
         .pointer("/tokensave/PreToolUse/0/hooks/0/command")
@@ -1639,8 +1639,26 @@ fn test_antigravity_local_install_rules_hooks_and_uninstall_preserve_user_hooks(
         hooks_body.get("lint-checker").is_some(),
         "existing user hooks must be preserved"
     );
+    // Custom handler stays on its original `run_command` matcher while
+    // TokenSave migrates onto the unified search matcher.
+    assert_eq!(
+        hooks_body
+            .pointer("/tokensave/PreToolUse/0/matcher")
+            .and_then(|v| v.as_str()),
+        Some("run_command")
+    );
+    assert_eq!(
+        hooks_body.pointer("/tokensave/PreToolUse/0/hooks/0"),
+        Some(&custom_handler)
+    );
+    assert_eq!(
+        hooks_body
+            .pointer("/tokensave/PreToolUse/1/matcher")
+            .and_then(|v| v.as_str()),
+        Some("run_command|grep_search|find_by_name")
+    );
     let cmd = hooks_body
-        .pointer("/tokensave/PreToolUse/0/hooks/0/command")
+        .pointer("/tokensave/PreToolUse/1/hooks/0/command")
         .and_then(|v| v.as_str())
         .expect("tokensave hook command");
     assert!(
@@ -1649,12 +1667,8 @@ fn test_antigravity_local_install_rules_hooks_and_uninstall_preserve_user_hooks(
         "hook command with spaces must be quoted: {cmd}"
     );
     assert_eq!(
-        hooks_body.pointer("/tokensave/PreToolUse/0/hooks/0/timeout"),
+        hooks_body.pointer("/tokensave/PreToolUse/1/hooks/0/timeout"),
         original_hooks.pointer("/tokensave/PreToolUse/0/hooks/0/timeout")
-    );
-    assert_eq!(
-        hooks_body.pointer("/tokensave/PreToolUse/0/hooks/1"),
-        Some(&custom_handler)
     );
 
     let mut dc = DoctorCounters::new();
@@ -1737,6 +1751,38 @@ fn test_antigravity_local_install_rules_hooks_and_uninstall_preserve_user_hooks(
             "PostToolUse": post_tool_use
         })
     );
+}
+
+/// Regression for #1285: every `tokensave_*` MCP tool name referenced in
+/// Antigravity's loaded rules must exist in the exposed MCP tool catalog, and
+/// the rules must document both Antigravity's lazy `call_mcp_tool` mode and
+/// resilient native fallback without retry loops.
+#[test]
+fn test_antigravity_rules_reference_real_exposed_mcp_tools_and_fallback() {
+    let body = tokensave::agents::rules_for_agent("antigravity").expect("antigravity rules");
+    assert!(body.starts_with("---\ntrigger: always_on\n---\n"));
+    assert!(body.contains("call_mcp_tool"));
+    assert!(body.contains("mcp_tokensave_"));
+    assert!(body.contains("TOKENSAVE_DISABLE_GREP_HOOK=1"));
+
+    let exposed: std::collections::HashSet<String> =
+        tokensave::agents::tool_names().into_iter().collect();
+    let mut mentioned = Vec::new();
+    for token in body.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')) {
+        if token.starts_with("tokensave_") && !token.ends_with('_') && token != "tokensave_tool" {
+            mentioned.push(token.to_string());
+        }
+    }
+    assert!(
+        !mentioned.is_empty(),
+        "Antigravity rules must name exposed TokenSave MCP tools"
+    );
+    for tool in mentioned {
+        assert!(
+            exposed.contains(&tool),
+            "Antigravity rules mention `{tool}`, which is not in exposed MCP tools"
+        );
+    }
 }
 
 #[test]
