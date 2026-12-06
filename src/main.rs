@@ -1738,172 +1738,18 @@ async fn run(cli: Cli) -> tokensave::errors::Result<()> {
             idle_timeout_secs,
             watch,
         } => {
-            let canonical_disable = std::env::var("TOKENSAVE_DISABLE_SERVER").ok();
-            let legacy_disable = std::env::var("DISABLE_TOKENSAVE").ok();
-            if server_disabled_from_env(canonical_disable.as_deref(), legacy_disable.as_deref()) {
-                // Allow users to opt out per-project by setting
-                // TOKENSAVE_DISABLE_SERVER=true in their MCP server config.
-                // DISABLE_TOKENSAVE=true remains compatible with issue #19.
-                // The process exits cleanly so the host does not retry.
-                return Ok(());
-            }
-            let original_cwd = std::env::current_dir().ok();
-            // An explicit --path is a deliberate choice of project root
-            // (possibly a different repo than the CWD, #201); only
-            // CWD-discovered roots get the borrowed-worktree check.
-            let explicit_path = path.is_some();
-            // What the host actually launched, kept separate from what we
-            // resolved: a process lister shows only the former, and the
-            // registry has to be readable against both (#421).
-            let path_for_registry = path.clone();
-            let project_path = tokensave::config::resolve_path_with_discovery(path);
-            // Track the first stdin line if we need to peek at `initialize` roots.
-            let mut peeked_line: Option<String> = None;
-            // The registered projects, loaded at most once and only when
-            // discovery fails: every fallback below and a server with no
-            // default project read the same list (#606).
-            let mut registered: Option<Vec<serve::RegisteredProject>> = None;
-            // #876: a git repository with no index is initialized here when
-            // `auto_init` allows it, before any fallback can pick another
-            // project. Only for a CWD-discovered root: an explicit `--path`
-            // keeps its no-default-project behavior (#606).
-            let opened = if explicit_path {
-                serve::ensure_initialized(&project_path).await
-            } else {
-                serve::open_implicit_project(&project_path).await
+            // Project resolution, its fallbacks and the run loop live in
+            // tokensave-mcp, shared with the native agent plugins. The CLI
+            // adds `auto_init` (#876) and the index-scope warning (#450)
+            // through its `ServeHost`.
+            let options = tokensave_mcp::serve::ServeOptions {
+                path,
+                timings,
+                idle_timeout: idle_timeout_secs.map(std::time::Duration::from_secs),
+                watch,
             };
-            let cg = match opened {
-                Ok(cg) => Some(cg),
-                Err(e @ tokensave::errors::TokenSaveError::SyncLock { .. }) if !explicit_path => {
-                    return Err(e);
-                }
-                // An explicit `--path` names the project to serve. A folder
-                // without an index gets no default project rather than
-                // whichever registered project a fallback would pick, which
-                // would answer about a project the host never asked for
-                // (#606).
-                Err(_) if explicit_path => None,
-                Err(_) => {
-                    // A linked worktree outside its main checkout: the upward
-                    // walk cannot reach the main index, so borrow it the way a
-                    // nested worktree would. Otherwise CWD-based discovery
-                    // failed (e.g. VS Code launched us from ~): fall back to
-                    // the global DB's registered projects, and last of all to
-                    // the MCP `initialize` roots (e.g. a VS Code multi-folder
-                    // workspace), read from the first stdin line.
-                    let fallback = match serve::resolve_serve_from_main_worktree() {
-                        Some(p) => Some(p),
-                        None => {
-                            let projects =
-                                registered.insert(serve::load_registered_projects().await);
-                            match serve::resolve_serve_from_global_db(projects) {
-                                Some(p) => Some(p),
-                                None => {
-                                    serve::resolve_serve_from_mcp_roots(&mut peeked_line, projects)
-                                        .await
-                                }
-                            }
-                        }
-                    };
-                    match fallback {
-                        Some(p) => Some(serve::ensure_initialized(&p).await?),
-                        None => None,
-                    }
-                }
-            };
-            let profiler = match cg.as_ref() {
-                Some(cg) => tokensave::profile::Profiler::start_for_project(cg.project_root()),
-                None => tokensave::profile::Profiler::start_from_environment(),
-            };
-            let Some(cg) = cg else {
-                // No project resolved (#606). Exiting here left the host with
-                // a failed server and the session with no tools at all,
-                // although `graph_root` still reaches every registered
-                // project. Serve with no default project.
-                eprintln!(
-                    "[tokensave] no TokenSave index found at '{}'; serving with no default \
-                     project — tool calls must pass graph_root",
-                    project_path.display()
-                );
-                let registered = match registered {
-                    Some(registered) => registered,
-                    None => serve::load_registered_projects().await,
-                };
-                let registered = registered
-                    .iter()
-                    .map(|project| project.path().to_string_lossy().into_owned())
-                    .collect();
-                // No index is open, so none of the per-project startup below
-                // applies: no scope warning, memory baseline, or server
-                // registry entry, which records which server holds which index.
-                tokensave::cancel::install_signal_handlers();
-                watch_for_orphaning();
-                let server = tokensave::mcp::McpServer::new_without_project(registered).await;
-                apply_disabled_tool_areas(&server);
-                run_mcp_server(&server, timings, peeked_line, idle_timeout_secs).await?;
-                exit_after_serve(profiler);
-            };
-
-            // Set the shutdown flag the instant a signal arrives, rather than
-            // only when the run loop next looks. The loop's own SIGTERM stream
-            // is polled only while it waits for a request, so a signal
-            // delivered during a long sync would otherwise not be observed
-            // until that sync finished (#450).
-            tokensave::cancel::install_signal_handlers();
-            watch_for_orphaning();
-            // An index whose *scope* is wrong is still a valid index, so this
-            // warns and continues rather than refusing: retroactively applying
-            // #396's cap would decide which of the user's existing setups stop
-            // working. `suppress_scope_warning` opts out (#450).
-            tokensave::index_scope::warn_on_serve(cg.project_root());
-
-            // Memory instrumentation for #253: mark this process as a
-            // long-lived MCP server and take a baseline RSS sample.
-            tokensave::memstats::init("serve", cg.project_root());
-            tokensave::memstats::record("start");
-
-            // Record this process in the server registry, now that the index
-            // is open and the lock is genuinely held (#421). Nothing else on
-            // the machine records which server holds which index: most
-            // instances carry no project in argv, because the host supplies it
-            // through the global DB or MCP `initialize` roots rather than
-            // `--path`.
-            tokensave::servers::register(
-                cg.project_root(),
-                &cg.db_path(),
-                path_for_registry.as_deref(),
-            );
-
-            // Compute scope prefix: relative path from project root to original cwd
-            let scope_prefix = original_cwd.and_then(|cwd| {
-                cwd.strip_prefix(cg.project_root())
-                    .ok()
-                    .filter(|rel| !rel.as_os_str().is_empty())
-                    .map(|rel| rel.to_string_lossy().into_owned())
-            });
-
-            let server = if explicit_path {
-                tokensave::mcp::McpServer::new_explicit_root(cg, scope_prefix).await
-            } else {
-                tokensave::mcp::McpServer::new(cg, scope_prefix).await
-            };
-            apply_disabled_tool_areas(&server);
-            // Opt-in filesystem watcher (#937): off unless the user config or
-            // `--watch` turns it on, in which case nothing below changes but a
-            // watcher task is added beside the on-demand staleness check.
-            let user_config = tokensave::user_config::UserConfig::load();
-            if watch || user_config.filesystem_watch_enabled {
-                server.start_filesystem_watch(
-                    tokensave::mcp::fs_watch::WatchSettings::from_debounce_setting(
-                        &user_config.watcher_debounce,
-                    ),
-                );
-            }
-            run_mcp_server(&server, timings, peeked_line, idle_timeout_secs).await?;
-            // A hard kill skips this; that is what reaping on startup and on
-            // read is for.
-            tokensave::servers::unregister();
-            exit_after_serve(profiler);
+            tokensave_mcp::serve::run(options, &serve::CliServeHost).await?;
+            exit_after_serve();
         }
         Commands::Servers { json } => {
             let entries = tokensave::servers::list();
@@ -2736,19 +2582,10 @@ fn resync_summary(running: &str, previous: &str, agent_count: usize) -> String {
     format!("Refreshed agent config for tokensave {running} (was {from}) — {agents}")
 }
 
-fn server_disabled_from_env(canonical: Option<&str>, legacy: Option<&str>) -> bool {
-    match canonical {
-        Some("true") => true,
-        Some("false") => false,
-        Some(_) | None => legacy == Some("true"),
-    }
-}
-
 #[cfg(test)]
 mod startup_tests {
     use super::{
-        agent_maintenance_disabled_from_env, server_disabled_from_env,
-        should_skip_agent_install_maintenance, Commands,
+        agent_maintenance_disabled_from_env, should_skip_agent_install_maintenance, Commands,
     };
 
     /// #575: `cargo test --workspace` must not rewrite the developer's real
@@ -2796,29 +2633,6 @@ mod startup_tests {
             super::resync_summary("7.10.0", "", 2),
             "Refreshed agent config for tokensave 7.10.0 (was version not recorded) — 2 agents"
         );
-    }
-
-    #[test]
-    fn canonical_server_disable_env_controls_serve() {
-        assert!(server_disabled_from_env(Some("true"), None));
-        assert!(!server_disabled_from_env(Some("false"), None));
-        assert!(!server_disabled_from_env(None, None));
-    }
-
-    #[test]
-    fn legacy_server_disable_env_remains_compatible() {
-        assert!(server_disabled_from_env(None, Some("true")));
-        assert!(!server_disabled_from_env(None, Some("false")));
-        assert!(!server_disabled_from_env(None, Some("1")));
-    }
-
-    #[test]
-    fn canonical_server_disable_env_has_precedence() {
-        assert!(server_disabled_from_env(Some("true"), Some("false")));
-        assert!(!server_disabled_from_env(Some("false"), Some("true")));
-        assert!(server_disabled_from_env(Some("TRUE"), Some("true")));
-        assert!(server_disabled_from_env(Some("1"), Some("true")));
-        assert!(server_disabled_from_env(Some(""), Some("true")));
     }
 
     #[test]
@@ -3027,119 +2841,14 @@ mod cost_tests {
     }
 }
 
-/// Exit when the process that launched us is gone (#450, defect 3 of the #396
-/// triage).
-///
-/// A `serve` whose host died keeps its index mapped and keeps answering
-/// nothing, because stdin never reaches EOF once the parent's end of the pipe
-/// is inherited elsewhere — the reported servers survived their supervisor and
-/// had to be found by hand. A reparented process is unambiguous on Unix: its
-/// parent becomes PID 1 (or whatever subreaper adopts it), never the PID it
-/// started with.
-///
-/// This is deliberately *not* a fix for #436, where every surplus server has a
-/// live parent and there is no dead-parent signal to key on.
-#[cfg(unix)]
-fn watch_for_orphaning() {
-    /// Slow on purpose. An orphan wastes memory until it is noticed, which is
-    /// a minute-scale problem, not a second-scale one, and this polls for the
-    /// entire life of every server.
-    const POLL: std::time::Duration = std::time::Duration::from_secs(30);
-
-    let original = std::os::unix::process::parent_id();
-    // A server already started by PID 1 (a launchd/systemd unit) has no parent
-    // to lose, and would otherwise exit on its first tick.
-    if original <= 1 {
-        return;
-    }
-    tokio::spawn(async move {
-        loop {
-            tokio::time::sleep(POLL).await;
-            if std::os::unix::process::parent_id() != original {
-                eprintln!("[tokensave] parent process {original} is gone; shutting down");
-                tokensave::cancel::request();
-                return;
-            }
-        }
-    });
-}
-
-/// No reparenting signal to watch for off Unix.
-#[cfg(not(unix))]
-fn watch_for_orphaning() {}
-
-/// Hides the tool areas that `disabled_tool_areas` in the user configuration
-/// names, and warns about each name that is not a tool area.
-fn apply_disabled_tool_areas(server: &tokensave::mcp::McpServer) {
-    let unknown =
-        server.set_disabled_tool_areas(&tokensave::user_config::disabled_tool_areas_setting());
-    if !unknown.is_empty() {
-        eprintln!(
-            "[tokensave] `{}` in the user configuration names no tool area: {}",
-            tokensave::mcp::tools::DISABLED_TOOL_AREAS_SETTING,
-            unknown.join(", ")
-        );
-    }
-}
-
-/// Runs a `serve` MCP server on stdio until the client leaves, the idle
-/// timeout passes, or a signal arrives, then shuts it down.
-///
-/// `peeked_line` is the first stdin line, when `serve` already read it to look
-/// for `initialize` roots; it is replayed so the server still answers it.
-async fn run_mcp_server(
-    server: &std::sync::Arc<tokensave::mcp::McpServer>,
-    timings: bool,
-    peeked_line: Option<String>,
-    idle_timeout_secs: Option<u64>,
-) -> tokensave::errors::Result<()> {
-    server.set_timings_enabled(timings);
-    let transport = tokensave::mcp::StdioTransport::new();
-    // The server reads the next request while it is still answering the
-    // previous one, so the transport is split into its two halves (#685).
-    let (reader, mut writer) = tokensave::mcp::McpTransport::split(transport);
-    if let Some(line) = peeked_line {
-        server.handle_and_write(&line, &mut writer).await;
-    }
-    server
-        .run_with_halves(
-            reader,
-            writer,
-            idle_timeout_secs.map(std::time::Duration::from_secs),
-        )
-        .await?;
-    server.shutdown().await;
-    Ok(())
-}
-
-/// Ends a `serve` process once its server has shut down.
+/// Ends a `serve` process once `tokensave_mcp::serve::run` has returned.
 ///
 /// Exits explicitly rather than unwinding out of `main` (#450/#436).
-/// `tokio::io::stdin()` performs its reads on a blocking thread, and a blocking
-/// task cannot be cancelled — so the outstanding read is still parked when the
-/// run loop leaves. Dropping the runtime waits for it, and under a supervisor
-/// that holds our stdin open it never completes: the server ran its whole
-/// graceful shutdown, printed its summary, and then sat there alive and
-/// unkillable by anything short of `SIGKILL`. That is the reported "kill did
-/// nothing" and the servers that "never exit" under a live parent.
-///
-/// Shutdown has already persisted counters and checkpointed the WAL, and is
-/// idempotent, so there is nothing left to unwind for. Stdout is flushed
-/// first: a response written just before a signal must still reach the client.
-fn exit_after_serve(profiler: Option<tokensave::profile::Profiler>) -> ! {
-    use std::io::Write;
-    // `process::exit` skips destructors, so the final profile flush runs
-    // here explicitly.
-    if let Some(profiler) = profiler {
-        profiler.shutdown();
-    }
-    tokensave::debug_log::event(
-        tokensave::debug_log::Level::Info,
-        "mcp",
-        "shutdown",
-        || serde_json::json!({ "success": true }),
-    );
-    let _ = std::io::stdout().flush();
+/// `tokio::io::stdin()` reads on a blocking thread that cannot be cancelled,
+/// so dropping the runtime would wait for a read that never completes while
+/// the host keeps stdin open. `serve::run` has already shut the server down
+/// and flushed the profiler and stdout.
+fn exit_after_serve() -> ! {
     std::process::exit(0);
 }
 
