@@ -69,7 +69,8 @@ mod constants {
     pub const HOOKS_KEY: &str = "hooks";
     pub const TYPE_KEY: &str = "type";
     pub const COMMAND_TYPE: &str = "command";
-    pub const RUN_COMMAND_MATCHER: &str = "run_command";
+    pub const PRE_TOOL_USE_MATCHER: &str = "run_command|grep_search|find_by_name";
+    pub const LEGACY_RUN_COMMAND_MATCHER: &str = "run_command";
     pub const PRE_TOOL_USE_SUBCOMMAND: &str = "hook-pre-tool-use-antigravity";
     pub const LEGACY_PRE_TOOL_USE_SUBCOMMAND: &str = "hook-pre-tool-use";
     pub const TOKENSAVE_COMMAND_STEM: &str = "tokensave";
@@ -706,9 +707,18 @@ fn is_tokensave_hook_command(command: &str) -> bool {
         .is_some_and(|stem| stem.eq_ignore_ascii_case(constants::TOKENSAVE_COMMAND_STEM))
 }
 
-fn matches_run_command(group: &Value) -> bool {
+fn matches_pre_tool_use_matcher(group: &Value) -> bool {
     group.get(constants::MATCHER_KEY).and_then(Value::as_str)
-        == Some(constants::RUN_COMMAND_MATCHER)
+        == Some(constants::PRE_TOOL_USE_MATCHER)
+}
+
+fn matches_legacy_run_command(group: &Value) -> bool {
+    group.get(constants::MATCHER_KEY).and_then(Value::as_str)
+        == Some(constants::LEGACY_RUN_COMMAND_MATCHER)
+}
+
+fn matches_tokensave_matcher(group: &Value) -> bool {
+    matches_pre_tool_use_matcher(group) || matches_legacy_run_command(group)
 }
 
 fn is_tokensave_handler(handler: &Value) -> bool {
@@ -769,21 +779,48 @@ fn install_hooks(hooks_path: &Path, binary: &str) -> Result<()> {
     let command = format_hook_command(binary);
     if let Some(handler) = groups
         .iter_mut()
-        .filter(|group| matches_run_command(group))
+        .filter(|group| matches_pre_tool_use_matcher(group))
         .filter_map(|group| group.get_mut(constants::HOOKS_KEY)?.as_array_mut())
         .flatten()
         .find(|handler| is_tokensave_handler(handler))
     {
         handler[constants::COMMAND_KEY] = json!(command);
     } else {
+        // Migrate a pre-#1285 `run_command`-only handler onto the unified
+        // search matcher while leaving any unrelated user handlers on their
+        // original `run_command` matcher untouched.
+        let mut migrated_handler: Option<Value> = None;
+        groups.retain_mut(|group| {
+            if !matches_legacy_run_command(group) {
+                return true;
+            }
+            let Some(handlers) = group
+                .get_mut(constants::HOOKS_KEY)
+                .and_then(Value::as_array_mut)
+            else {
+                return true;
+            };
+            let Some(idx) = handlers.iter().position(is_tokensave_handler) else {
+                return true;
+            };
+            let mut old = handlers.remove(idx);
+            old[constants::COMMAND_KEY] = json!(command);
+            migrated_handler = Some(old);
+            !handlers.is_empty()
+                || group.as_object().is_some_and(|obj| {
+                    obj.keys()
+                        .any(|k| k != constants::MATCHER_KEY && k != constants::HOOKS_KEY)
+                })
+        });
+        let handler_entry = migrated_handler.unwrap_or_else(|| {
+            json!({
+                constants::TYPE_KEY: constants::COMMAND_TYPE,
+                constants::COMMAND_KEY: command,
+            })
+        });
         groups.push(json!({
-            constants::MATCHER_KEY: constants::RUN_COMMAND_MATCHER,
-            constants::HOOKS_KEY: [
-                {
-                    constants::TYPE_KEY: constants::COMMAND_TYPE,
-                    constants::COMMAND_KEY: command,
-                }
-            ]
+            constants::MATCHER_KEY: constants::PRE_TOOL_USE_MATCHER,
+            constants::HOOKS_KEY: [handler_entry]
         }));
     }
 
@@ -814,7 +851,7 @@ fn remove_tokensave_hook(config: &mut Value) -> bool {
 
     let mut removed = false;
     groups.retain_mut(|group| {
-        if !matches_run_command(group) {
+        if !matches_tokensave_matcher(group) {
             return true;
         }
         let Some(handlers) = group
@@ -890,7 +927,7 @@ fn has_valid_pre_tool_use_hook(entry: &serde_json::Map<String, Value>) -> bool {
         .and_then(Value::as_array)
         .is_some_and(|groups| {
             groups.iter().any(|group| {
-                matches_run_command(group)
+                matches_tokensave_matcher(group)
                     && group
                         .get(constants::HOOKS_KEY)
                         .and_then(Value::as_array)
