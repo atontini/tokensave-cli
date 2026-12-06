@@ -184,3 +184,122 @@ async fn claude_event_session_scopes_the_grant() {
     assert!(allowed("s1"));
     assert!(!allowed("s1"));
 }
+
+async fn search_batch(index: &TokenSave, args: Value) -> Value {
+    handle_tool_call(index, "tokensave_search_batch", args, None, None)
+        .await
+        .expect("search batch")
+        .value
+}
+
+/// #1336: each query of a batch follows the single-search policy. Only the
+/// queries tokensave could not answer get a grant and a note; a hit gets
+/// neither, and the batch's JSON document is unchanged.
+#[tokio::test(flavor = "multi_thread")]
+async fn batch_grants_only_the_queries_tokensave_could_not_answer() {
+    let (project, index) = indexed_project().await;
+    let root = project.path();
+    let env = env_for(root, Some("session-a"));
+
+    let value = search_batch(
+        &index,
+        json!({ "queries": ["readValue", "missingValue", "missingValue", "readValue"], "literal": true }),
+    )
+    .await;
+    let content = value["content"].as_array().expect("content");
+    let document: Value = serde_json::from_str(content[0]["text"].as_str().expect("text"))
+        .expect("the first item stays a JSON document");
+    assert_eq!(document["results"].as_array().map(Vec::len), Some(4));
+    assert!(
+        document["results"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .all(|r| r.get("fallback").is_none()),
+        "no field is added to the JSON results: {document}"
+    );
+
+    let notes = content
+        .get(1)
+        .and_then(|item| item["text"].as_str())
+        .expect("notes item");
+    assert!(
+        notes.contains("fallback: for query \"missingValue\""),
+        "{notes}"
+    );
+    assert_eq!(
+        notes.matches("fallback:").count(),
+        1,
+        "duplicates get one note: {notes}"
+    );
+    assert!(!notes.contains("readValue"), "a hit gets no note: {notes}");
+
+    // Only the unanswered query holds a grant. (The hook lets a search for a
+    // symbol the index lacks through without consulting grants, so the
+    // one-shot consumption is covered by the single-search test above.)
+    let grants = fallback(root)
+        .snapshot(SystemTime::now())
+        .expect("snapshot")
+        .grants;
+    assert_eq!(grants.len(), 1, "{grants:?}");
+    assert_eq!(grants[0].query, "missingvalue");
+    assert!(!grep(&env, "readValue"), "a hit leaves no grant");
+    assert!(
+        grep(&env, "missingValue"),
+        "the unanswered query may use native search"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answered_batch_has_no_notes_and_no_grants() {
+    let (project, index) = indexed_project().await;
+    let value = search_batch(
+        &index,
+        json!({ "queries": ["readValue", "writeValue"], "literal": true }),
+    )
+    .await;
+    assert_eq!(
+        value["content"].as_array().map(Vec::len),
+        Some(1),
+        "{value}"
+    );
+    let snapshot = fallback(project.path())
+        .snapshot(SystemTime::now())
+        .expect("snapshot");
+    assert!(snapshot.grants.is_empty());
+}
+
+/// A later hit for a query clears the grant an earlier batch left for it,
+/// and a batch grant in one project does not leak into another.
+#[tokio::test(flavor = "multi_thread")]
+async fn batch_grants_are_cleared_by_a_hit_and_stay_in_their_project() {
+    let (project_a, index_a) = indexed_project().await;
+    let (project_b, _index_b) = indexed_project().await;
+
+    search_batch(
+        &index_a,
+        json!({ "queries": ["readValue"], "literal": true, "path_include": ["nowhere"] }),
+    )
+    .await;
+    assert!(!grep(&env_for(project_b.path(), Some("s")), "readValue"));
+    assert_eq!(
+        fallback(project_a.path())
+            .snapshot(SystemTime::now())
+            .expect("snapshot")
+            .grants
+            .len(),
+        1
+    );
+
+    search_batch(
+        &index_a,
+        json!({ "queries": ["readValue"], "literal": true }),
+    )
+    .await;
+    assert!(fallback(project_a.path())
+        .snapshot(SystemTime::now())
+        .expect("snapshot")
+        .grants
+        .is_empty());
+    assert!(!grep(&env_for(project_a.path(), Some("s")), "readValue"));
+}
