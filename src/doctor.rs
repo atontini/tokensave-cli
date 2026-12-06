@@ -30,6 +30,20 @@ pub async fn run_doctor(agent_filter: Option<&str>, caveman: Option<CavemanCheck
     run_checks(agent_filter, caveman, DoctorCounters::new()).await;
 }
 
+/// Runs [`run_doctor`] with live stdio MCP server handshake checks enabled
+/// where supported (#1284).
+pub async fn run_doctor_live(agent_filter: Option<&str>, caveman: Option<CavemanCheck<'_>>) {
+    run_checks(
+        agent_filter,
+        caveman,
+        DoctorCounters {
+            live_mcp: true,
+            ..DoctorCounters::default()
+        },
+    )
+    .await;
+}
+
 /// Inspect the installation without opening databases, running live probes,
 /// or changing settings.
 pub async fn run_doctor_read_only(agent_filter: Option<&str>, caveman: Option<CavemanCheck<'_>>) {

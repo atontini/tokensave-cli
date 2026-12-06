@@ -542,3 +542,118 @@ fn antigravity_local_mcp_install_doctor_and_uninstall_preserve_other_servers() {
         serde_json::json!({"mcpServers": {"other": {"command": "other-bin"}}})
     );
 }
+
+/// Regression for #1284: `tokensave doctor --agent antigravity --live-mcp`
+/// runs a real stdio MCP handshake (`initialize`, `tools/list`, and
+/// `tools/call` on `tokensave_status` when indexed), reports launch failures
+/// distinctly from static checks, and conflicts with `--read-only`.
+#[test]
+fn antigravity_doctor_live_mcp_verifies_handshake_and_rejects_broken_binary() {
+    let home = TempDir::new().expect("home");
+    let project = TempDir::new().expect("project");
+    std::fs::write(
+        project.path().join("orders.py"),
+        "def subtotal_for(prices):\n    return sum(prices)\n\ndef add_service_fee(subtotal):\n    return subtotal + 2\n\ndef total_for_order(prices):\n    return add_service_fee(subtotal_for(prices))\n",
+    )
+    .expect("write orders.py");
+
+    let bin = env!("CARGO_BIN_EXE_tokensave");
+    let init = std::process::Command::new(bin)
+        .current_dir(project.path())
+        .env("HOME", home.path())
+        .env("USERPROFILE", home.path())
+        .env("TOKENSAVE_SKIP_AGENT_MAINTENANCE", "1")
+        .args(["init", "--no-git-hook", "--cpu-usage", "low"])
+        .output()
+        .expect("run tokensave init");
+    assert!(
+        init.status.success(),
+        "tokensave init failed: {}",
+        String::from_utf8_lossy(&init.stderr)
+    );
+
+    let ctx = InstallContext {
+        home: home.path().to_path_buf(),
+        tokensave_bin: bin.to_string(),
+        tool_permissions: vec![],
+        scope: InstallScope::Local {
+            project_path: project.path().to_path_buf(),
+        },
+        force_permission_style: false,
+    };
+    let agent = get_integration("antigravity").expect("Antigravity integration");
+    agent
+        .install(&ctx)
+        .expect("install Antigravity project MCP");
+
+    let live = std::process::Command::new(bin)
+        .current_dir(project.path())
+        .env("HOME", home.path())
+        .env("USERPROFILE", home.path())
+        .env("TOKENSAVE_SKIP_AGENT_MAINTENANCE", "1")
+        .args(["doctor", "--agent", "antigravity", "--live-mcp"])
+        .output()
+        .expect("run live doctor");
+    let live_stderr = String::from_utf8_lossy(&live.stderr);
+    assert!(
+        live_stderr.contains("Antigravity live stdio MCP checks"),
+        "expected live section header:\n{live_stderr}"
+    );
+    assert!(
+        live_stderr.contains("Live stdio MCP initialize succeeded"),
+        "expected live initialize pass:\n{live_stderr}"
+    );
+    assert!(
+        live_stderr.contains("Live stdio MCP tools/list advertised")
+            && live_stderr.contains("tokensave_callees"),
+        "expected live tools/list pass:\n{live_stderr}"
+    );
+    assert!(
+        live_stderr.contains("Live stdio MCP tools/call (tokensave_status) succeeded"),
+        "expected live tools/call pass:\n{live_stderr}"
+    );
+    assert!(
+        live_stderr.contains("Live MCP checks require an Antigravity session"),
+        "must not claim host-side model invocation without an Antigravity session:\n{live_stderr}"
+    );
+
+    // `--live-mcp` must conflict with `--read-only`.
+    let conflict = std::process::Command::new(bin)
+        .current_dir(project.path())
+        .env("HOME", home.path())
+        .env("USERPROFILE", home.path())
+        .args([
+            "doctor",
+            "--agent",
+            "antigravity",
+            "--live-mcp",
+            "--read-only",
+        ])
+        .output()
+        .expect("run conflicting doctor flags");
+    assert!(
+        !conflict.status.success(),
+        "--live-mcp and --read-only must be rejected together"
+    );
+
+    // A nonexistent binary passes static config shape but fails the live launch check.
+    let config_path = project.path().join(".agents").join("mcp_config.json");
+    std::fs::write(
+        &config_path,
+        r#"{"mcpServers":{"tokensave":{"command":"/nonexistent/tokensave-missing-bin","args":["serve"]}}}"#,
+    )
+    .expect("write broken binary config");
+    let broken = std::process::Command::new(bin)
+        .current_dir(project.path())
+        .env("HOME", home.path())
+        .env("USERPROFILE", home.path())
+        .env("TOKENSAVE_SKIP_AGENT_MAINTENANCE", "1")
+        .args(["doctor", "--agent", "antigravity", "--live-mcp"])
+        .output()
+        .expect("run live doctor on broken binary");
+    let broken_stderr = String::from_utf8_lossy(&broken.stderr);
+    assert!(
+        broken_stderr.contains("Live stdio MCP launch failed"),
+        "expected distinct launch failure diagnostic:\n{broken_stderr}"
+    );
+}

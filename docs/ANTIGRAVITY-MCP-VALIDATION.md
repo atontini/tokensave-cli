@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | [#1264](https://github.com/tokensave-dev/tokensave-cli/pull/1264), for [#1261](https://github.com/tokensave-dev/tokensave-cli/issues/1261) | Merged into `master` at `7cc56afc` | Installer tests cover unified global and workspace registration and legacy global migration. The original CLI report pins Windows 11 and `agy` 1.5.21. |
 | [#1275](https://github.com/tokensave-dev/tokensave-cli/pull/1275), for [#1262](https://github.com/tokensave-dev/tokensave-cli/issues/1262) | Merged into `master` at `e64bceb4` | Integration tests cover managed rules, hook installation and camelCase `PreToolUse` requests. The Windows-only test exercises the installed hook through `cmd.exe`. |
-| #1284 validation | This change | With TokenSave 7.18.1 on Linux x86-64, the direct stdio probe passed with clean and upgraded installs at both scopes. The upgrade controls used a legacy global entry and an existing workspace entry. The probe rejected a disabled registration and a fixture with missing call edges. Native host and model runs are pending. |
+| #1284 validation | This change | With TokenSave `8.0.0-rc.2` on Linux x86-64 (`agy` 1.5.25), the direct stdio probe, `tokensave doctor --agent antigravity --live-mcp`, and live `agy` CLI workspace runs (clean ordinary prompt and upgraded explicit control) passed and invoked `tokensave_status`, `tokensave_callees`, and `tokensave_body` via `call_mcp_tool` (Antigravity's default lazy MCP loader). Global CLI, Linux IDE, and Windows CLI/IDE runs remain pending. |
 
 [Issue #1274](https://github.com/tokensave-dev/tokensave-cli/issues/1274) tracks persistent permissions separately. Record any permission prompt or denial in this validation using the host's normal approval policy.
 
@@ -34,7 +34,7 @@ For each host (CLI and IDE), run both scopes and both install histories. Start e
 | Global | `tokensave install --agent antigravity --git-hook no` | `~/.gemini/config/mcp_config.json` |
 | Workspace | `tokensave install --local --agent antigravity --git-hook no` | `<workspace>/.agents/mcp_config.json` |
 
-Use `tokensave doctor --agent antigravity --read-only` for static configuration checks. For the direct control, point the probe at the generated config from the table. The probe launches the configured command from the fixture directory, completes MCP initialization, checks that `tools/list` advertises `tokensave_callees`, and verifies that `tools/call` returns the two expected direct edges.
+Use `tokensave doctor --agent antigravity --read-only` for static configuration checks, or `tokensave doctor --agent antigravity --live-mcp` to also run a live stdio MCP handshake (`initialize`, `tools/list`, and `tokensave_status` when indexed) against the active registration. For the direct control, point the probe at the generated config from the table. The probe launches the configured command from the fixture directory, completes MCP initialization, checks that `tools/list` advertises `tokensave_callees`, and verifies that `tools/call` returns the two expected direct edges.
 
 ```powershell
 # Workspace case. For global, set $mcpConfig to the global path from the table.
@@ -61,11 +61,19 @@ If the host UI omits protocol logs or tool names, mark those observations unavai
 | Explicit call works, ordinary prompt does not use a semantic tool | Record the model and observed behavior, then check whether Antigravity loaded the managed steering rules. A single ordinary prompt establishes only what happened in that run. |
 | Host invokes a tool, but it errors or returns missing edges | Look for tool-level errors, confirm the served project is the fixture, and compare the indexed fixture result from the direct probe. |
 
-## Record the Windows results
+## Record the results
 
-Record Windows build and architecture, Antigravity surface and version (from `agy --version` or IDE About), model identifier as displayed by the host, TokenSave version and commit, scope, and install history for every run. When sharing evidence, retain the protocol method, registered tool name, outcome, and sanitized correlation labels. Remove config contents, environment values, account identifiers, absolute paths and raw prompts, arguments, or responses from traces.
+Record OS build and architecture, Antigravity surface and version (from `agy --version` or IDE About), model identifier as displayed by the host, TokenSave version and commit, scope, and install history for every run. When sharing evidence, retain the protocol method, registered tool name, outcome, and sanitized correlation labels. Remove config contents, environment values, account identifiers, absolute paths and raw prompts, arguments, or responses from traces.
 
 | Host | Clean global | Upgraded global | Clean workspace | Upgraded workspace |
 | --- | --- | --- | --- | --- |
+| Linux CLI (`agy` 1.5.25, x86-64) | Pending | Pending | Observed (`call_mcp_tool`: `tokensave_status`, `tokensave_callees`, `tokensave_body` on ordinary prompt) | Observed (`call_mcp_tool`: `tokensave_status`, `tokensave_callees` on explicit control) |
+| Linux IDE | Pending | Pending | Pending | Pending |
 | Windows CLI | Pending | Pending | Pending | Pending |
 | Windows IDE | Pending | Pending | Pending | Pending |
+
+### Observed Linux CLI behavior (`agy` 1.5.25)
+
+- **Default lazy MCP loading**: `agy` 1.5.25 lazy-loads MCP servers by default. Its `init` event exposes `call_mcp_tool` rather than individual `mcp_tokensave_*` declarations; on first use the model reads the cached tool schema JSON files under `~/.gemini/antigravity-cli/mcp/tokensave/` and then invokes `call_mcp_tool` with `ServerName: "tokensave"` and `ToolName: "tokensave_callees"` (etc.).
+- **Ordinary prompt adoption**: On the indexed `orders.py` fixture with `.agents/mcp_config.json`, `.agents/rules/tokensave.md`, and `.agents/hooks.json`, the ordinary callee prompt triggered `tokensave_status`, `tokensave_callees`, and `tokensave_body` without native `grep` or direct `orders.py` reads, returning `subtotal_for` and `add_service_fee`.
+- **Static vs. live checks**: `tokensave doctor --agent antigravity --live-mcp` verifies the registered stdio command (`initialize`, `tools/list`, and `tools/call` `tokensave_status`), while explicitly noting that host-side discovery and model invocation still require checking inside an Antigravity session.

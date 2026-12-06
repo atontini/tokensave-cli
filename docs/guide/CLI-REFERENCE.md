@@ -68,6 +68,7 @@ tokensave memory [--clean]         # Per-instance RSS report for all tokensave p
 tokensave upgrade [--source auto|github|crates] [--dry-run] [--standalone] # Upgrade in place or show installer guidance; release candidates need upgrade_prerelease or an interactive yes
 tokensave channel [stable|beta]    # Show or switch update channel
 tokensave doctor [--agent NAME] [--read-only]  # Check installation health
+tokensave doctor --agent antigravity --live-mcp  # Also run a live stdio MCP handshake check
 tokensave clean                               # Select stale registrations for the current repository
 tokensave clean --global --dry-run            # Preview stale registrations across repositories
 tokensave clean --global --project PATH       # Limit cleanup to one registered path
