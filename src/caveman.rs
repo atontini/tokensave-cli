@@ -64,13 +64,7 @@ const ACTIVE_MODES: &[&str] = &[
 ];
 
 /// Appended to the MCP `initialize` instructions when cooperation is on.
-/// It assigns responsibilities and never describes Caveman internals.
-pub const COOPERATION_INSTRUCTIONS: &str = " If Caveman is active in this session, it \
-    governs only your prose. Keep using targeted tokensave queries for an indexed project \
-    (check tokensave_status if readiness is uncertain) and do not repeat broad exploration \
-    after a sufficient result. Quote code, identifiers, paths, line numbers, signatures, \
-    errors and numbers from tokensave results exactly; never compress or paraphrase them. \
-    User instructions take precedence.";
+pub use tokensave_mcp::mcp::CAVEMAN_COOPERATION_INSTRUCTIONS as COOPERATION_INSTRUCTIONS;
 
 /// Whether a Caveman skill is available to an agent.
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]

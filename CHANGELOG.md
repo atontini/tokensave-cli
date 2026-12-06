@@ -11,6 +11,10 @@ and this project uses [maintenance-based versioning](TOKENSAVE-VERSIONING.md), n
 
 - Add a pinned Pi real-model routing evaluation runner with matched guidance baseline/enabled sessions, prompt/tool traces, model-backed compaction and explicit human-review requirements; real-model results remain pending an available provider (Refs #832).
 
+### Changed
+
+- **The MCP server and agent hooks move into the [`tokensave-mcp`](https://github.com/tokensave-dev/tokensave-mcp) crate.** The MCP server, the tool definitions and handlers, the agent hook decisions, the cross-project registry (`global_db`) and the vulnerability report now live in their own repository, a crate the native agent plugins can link so they embed TokenSave instead of calling the CLI. The CLI depends on it and re-exports them under their old paths (`tokensave::mcp`, `tokensave::hooks`, `tokensave::global_db`, `tokensave::vulnerability`); behaviour is unchanged. Telemetry, release checks, online OSV lookups, the `tokensave monitor` feed and Caveman detection stay in the CLI and reach the shared code through `tokensave_mcp::host_services`; a host that installs no services is offline. The `Stop` session receipt moves to `tokensave::accounting::receipt`. `tokensave-mcp` is versioned independently and must be published to crates.io before the CLI.
+
 ### Fixed
 
 - **Claude Bash search advice works across worktrees (Refs #1328).** A simple `grep`/`rg`/`ag` that targets a file in another initialized project, such as a linked worktree reached by absolute path, now gets the scoped `tokensave_search` suggestion with that project as `graph_root`, instead of none. A worktree nested inside the session's checkout is answered from its own index rather than the outer one. The hook still only advises, and targets outside every initialized project pass through silently.
