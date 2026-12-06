@@ -310,9 +310,6 @@ harness = false
 # `tests/vendored_libsql_test.rs` fails if the two drift apart.
 [patch.crates-io]
 libsql = { path = "vendor/libsql" }
-# TEMPORARY, unmerged PR only: tokensave-mcp 0.2.0 (tokensave-mcp#13) is not
-# on crates.io yet. Drop this line and refresh the lockfile once it is.
-tokensave-mcp = { git = "https://github.com/atontini/tokensave-mcp", rev = "a8a07d5829ccc1f6bcc1fbe52ec79c314b3c59b7" }
 
 # Faster test compilation, reduced debuginfo bloat (216.7 MiB vs 395.3 MiB per test binary, -45%),
 # while preserving line tables for backtraces and panic locations.
