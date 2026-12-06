@@ -621,6 +621,7 @@ async fn run(cli: Cli) -> tokensave::errors::Result<()> {
         read_only: true,
         caveman,
         session_id,
+        ..
     } = &command
     {
         let caveman = caveman.then_some(tokensave::doctor::CavemanCheck {
@@ -2125,6 +2126,7 @@ async fn run(cli: Cli) -> tokensave::errors::Result<()> {
         }
         Commands::Doctor {
             agent,
+            live_mcp,
             caveman,
             session_id,
             ..
@@ -2132,7 +2134,11 @@ async fn run(cli: Cli) -> tokensave::errors::Result<()> {
             let caveman = caveman.then_some(tokensave::doctor::CavemanCheck {
                 session_id: session_id.as_deref(),
             });
-            tokensave::doctor::run_doctor(agent.as_deref(), caveman).await;
+            if live_mcp {
+                tokensave::doctor::run_doctor_live(agent.as_deref(), caveman).await;
+            } else {
+                tokensave::doctor::run_doctor(agent.as_deref(), caveman).await;
+            }
         }
         Commands::Cost {
             range,
@@ -2820,6 +2826,7 @@ mod startup_tests {
         let command = Commands::Doctor {
             agent: Some("kiro".to_string()),
             read_only: false,
+            live_mcp: false,
             caveman: false,
             session_id: None,
         };

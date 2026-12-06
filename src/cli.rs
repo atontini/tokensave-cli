@@ -569,6 +569,10 @@ pub enum Commands {
         /// Inspect local state without repairs, database opens, or live probes
         #[arg(long)]
         read_only: bool,
+        /// Run a live stdio MCP handshake (`initialize`, `tools/list`, and
+        /// `tokensave_status` when indexed) against supported agent configs
+        #[arg(long, conflicts_with = "read_only")]
+        live_mcp: bool,
         /// Also check Caveman compatibility (read-only) and print the
         /// per-agent report as JSON on stdout
         #[arg(long)]
