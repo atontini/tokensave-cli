@@ -42,7 +42,7 @@ jobs:
           ref: star-history-assets
       - uses: narayann7/star-history-action@29310fc87122228fe128d811f14027be3ca99601 # v1.0.3
         with:
-          repos: tokensave-dev/tokensave
+          repos: tokensave-dev/tokensave-cli
           # The README links to the generated branch from master and beta.
           update-readme: false
           token: ${{ secrets.STAR_HISTORY_TOKEN }}
