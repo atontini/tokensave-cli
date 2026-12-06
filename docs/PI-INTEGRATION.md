@@ -330,3 +330,11 @@ bodies. No long-running RSS/CPU or real-model evaluation was performed. Shared
 command guidance is verified against master; beta command guidance must follow
 when the assessment source is synchronized there. README installation content
 and SQL are unchanged.
+
+## Real-model runner resubmitted (2026-12-06)
+
+The runner, observer and offline tests from the closed
+[#838](https://github.com/tokensave-dev/tokensave-cli/pull/838) are resubmitted
+on top of the #839 assessment, which reads the traces the runner writes. See the
+[evaluation tools](../scripts/pi-eval/README.md). No real-model evaluation has
+been performed yet, so no routing or savings claim follows from this change.

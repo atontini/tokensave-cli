@@ -202,18 +202,22 @@ prompt:\n\n\
 > for the files a literal search reports as `unscanned`, and Read only\n\
 > the ranges a result points to.\n\n\
 ### When the hook denies a search\n\n\
-Use `tokensave_search` by name for indexed definitions. For text matches \
-(including references and comments), preserve the original pattern, scope, and \
-filters. Use `tokensave grep` with a supported grep, rg, or git grep command to \
-add index facts, or run the original command with `TOKENSAVE_DISABLE_GREP_HOOK=1`. \
-Use `tokensave_callers` for indexed call edges, `tokensave_impact` for what depends \
-on a symbol, `tokensave_context` for a concept, and `tokensave_files` for paths. \
-For logs, docs, or config, name the file type, e.g. `--include='*.md'` or a `*.md` glob.\n\n\
+For logs, docs, or config, name the file type, e.g. `--include='*.md'` or a `*.md` \
+glob; the search then passes. Use `tokensave_search` by name for indexed definitions. \
+For text matches (including references and comments), preserve the original pattern, \
+scope, and filters. Use `tokensave grep` with a supported grep, rg, or git grep command \
+to add index facts, or rerun that original search command with \
+`TOKENSAVE_DISABLE_GREP_HOOK=1`. Use `tokensave_callers` for indexed call edges, \
+`tokensave_impact` for what depends on a symbol, `tokensave_context` for a concept, and \
+`tokensave_files` for paths.\n\n\
+`TOKENSAVE_DISABLE_GREP_HOOK=1` only affects grep, rg, git grep, and find commands. \
+Never add it to other commands such as `ls`, `git log`, or test runs: it does nothing \
+there.\n\n\
 ### Native search suggestions\n\n\
 Claude Code Bash and native Grep searches run with their usual permissions by default. If the hook \
 suggests an indexed definition lookup, use the Bash output for exact matches \
 or when the MCP tool or a fresh index is unavailable. To skip advice for one \
-Bash call, prefix the command with `TOKENSAVE_DISABLE_GREP_HOOK=1`.\n";
+search, prefix that grep, rg, or git grep command with `TOKENSAVE_DISABLE_GREP_HOOK=1`.\n";
 
 /// The Pi-specific overlay on top of the canonical body.
 ///
