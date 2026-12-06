@@ -3222,6 +3222,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "sqry-tree-sitter-support"
+version = "33.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "60ad8aa40902dfc8feff4296b47e576ff7f1aa4bc483c17dec6f4d3df8100935"
+dependencies = [
+ "thiserror 2.0.18",
+ "tree-sitter",
+]
+
+[[package]]
 name = "stable_deref_trait"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3476,9 +3486,9 @@ dependencies = [
 
 [[package]]
 name = "tokensave-core"
-version = "0.1.4"
+version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "01a4bf03edaff55551b4f78fcddd91f8d1b86b0ad8e1e1b48d9ab58febe70c38"
+checksum = "9f2087cd63562b0940d766a84004df771836506ffd706c14c5e441b6d839189f"
 dependencies = [
  "bincode",
  "cc",
@@ -3508,6 +3518,7 @@ dependencies = [
  "toml",
  "tracing",
  "tree-sitter",
+ "tree-sitter-abap-sqry",
  "tree-sitter-css",
  "tree-sitter-hcl",
  "tree-sitter-hlsl",
@@ -3576,9 +3587,8 @@ dependencies = [
 
 [[package]]
 name = "tokensave-mcp"
-version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5bc69f952ee5a444be2ea6578173dae21fa497a03ebccc945b86857f1aff70a8"
+version = "0.2.1"
+source = "git+https://github.com/atontini/tokensave-mcp?branch=chore%2Frelease-0.2.1#87d7d1a1cf6030e0582d82f8e9e7a04191a27493"
 dependencies = [
  "dekobon-tree-sitter-groovy",
  "gix",
@@ -3759,6 +3769,17 @@ dependencies = [
  "serde_json",
  "streaming-iterator",
  "tree-sitter-language",
+]
+
+[[package]]
+name = "tree-sitter-abap-sqry"
+version = "33.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "77163f8cc45f6848de880e0f89a425a4531233c8cba64c8561b53ee012498cfe"
+dependencies = [
+ "cc",
+ "sqry-tree-sitter-support",
+ "tree-sitter",
 ]
 
 [[package]]
