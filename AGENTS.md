@@ -692,6 +692,21 @@ integration tests. See [the integration guide](docs/TOKENSAVE-CORE.md).
 - **Release workflow** reads the Rust pin from the selected commit. Publishing a stable GitHub release triggers the build and distribution jobs. For Windows recovery, dispatch Release with the already-published stable tag. SignPath requires separate approval for x64 and ARM64. The workflow adds both archive checksums to the existing manifest and updates Scoop for the latest stable release. A GitHub prerelease with a matching SemVer prerelease tag (for example `v8.0.0-rc.1`) builds `tokensave-beta-<tag>-<platform>` release candidate archives, `SHA256SUMS` and a prerelease crate, but never updates Homebrew or Scoop (#1320); see [docs/RELEASE-SMOKE.md](docs/RELEASE-SMOKE.md#release-candidates). The `beta` branch still installs from source.
 - **Release preflight.** Run the separate [Packaged release smoke](docs/RELEASE-SMOKE.md) workflow before publishing. Release drift checks crates.io, GitHub releases and the Homebrew tap.
 
+## Changelog on tokensave.dev
+
+[tokensave.dev/changelog](https://tokensave.dev/changelog/) shows the
+latest stable release of the CLI. Update it as part of every stable release
+(not release candidates):
+
+- In the same release, open a pull request in
+  [tokensave-dev/tokensave-dev.github.io](https://github.com/tokensave-dev/tokensave-dev.github.io)
+  that replaces `src/content/changelog/cli.md` with the released version's
+  `CHANGELOG.md` section and updates its `version`, `date` and `releaseUrl`
+  front matter. Follow the "Changelog" section of that repository's
+  `AGENTS.md`.
+- Make relative links absolute, pinned to the release tag (for example
+  `https://github.com/tokensave-dev/tokensave-cli/blob/v7.19.1/docs/...`).
+
 ## Announcing changes
 
 When a change in this repository is worth announcing, make sure it reaches the
