@@ -183,6 +183,9 @@ async fn main() {
     // this crate's, and profile uploads go through the CLI's sharing module.
     tokensave::host::set_version(env!("CARGO_PKG_VERSION"));
     tokensave::profile::install_sharing_hook();
+    // The shared MCP server and hooks reach the network and the CLI's own
+    // features (telemetry, release checks, monitor feed) only through these.
+    tokensave::host_services::install();
 
     #[cfg(windows)]
     if let Err(error) = windows_upgrade::watch() {
@@ -1693,7 +1696,7 @@ async fn run(cli: Cli) -> tokensave::errors::Result<()> {
             }
         },
         Commands::HookStop => {
-            tokensave::hooks::hook_stop().await;
+            tokensave::accounting::receipt::hook_stop().await;
         }
         Commands::HookKiroPreToolUse => {
             let code = tokensave::hooks::hook_kiro_pre_tool_use();
@@ -1726,7 +1729,7 @@ async fn run(cli: Cli) -> tokensave::errors::Result<()> {
             }
         }
         Commands::HookPiStop => {
-            tokensave::hooks::hook_pi_stop().await;
+            tokensave::accounting::receipt::hook_pi_stop().await;
         }
         Commands::Serve {
             path,

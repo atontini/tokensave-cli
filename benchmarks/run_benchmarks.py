@@ -197,7 +197,7 @@ class TokensaveMcp:
 
     Spawns a long-lived server so per-call latency reflects actual query work
     instead of process startup + DB open. Newline-delimited JSON, no Content-
-    Length framing — see src/mcp/transport.rs.
+    Length framing — see src/mcp/transport.rs in tokensave-mcp.
     """
 
     def __init__(self, root: Path, *, initialization_timeout: float = 30,

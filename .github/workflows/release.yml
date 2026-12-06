@@ -550,6 +550,8 @@ jobs:
           toolchain: ${{ needs.setup.outputs.rust_toolchain }}
 
       - name: Publish
+        # tokensave-mcp, pinned exactly in Cargo.toml, must already be on
+        # crates.io: it is released from its own repository.
         run: cargo publish --locked
         env:
           RUSTUP_TOOLCHAIN: ${{ needs.setup.outputs.rust_toolchain }}

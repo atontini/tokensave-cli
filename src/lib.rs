@@ -25,6 +25,7 @@ pub mod accounting;
 pub mod agents;
 pub mod auto_init;
 pub mod bench;
+pub mod host_services;
 pub use tokensave_core::blame_engine;
 pub use tokensave_core::branch;
 pub use tokensave_core::branch_meta;
@@ -51,20 +52,20 @@ pub use tokensave_core::errors;
 pub use tokensave_core::extraction;
 pub use tokensave_core::extraction_worker;
 pub use tokensave_core::global_benchmark;
-pub mod global_db;
 pub use tokensave_core::go_import;
 pub use tokensave_core::graph;
 pub use tokensave_core::grep_annotate;
 pub use tokensave_core::hardware;
+pub use tokensave_mcp::global_db;
 /// Git hook-triggered syncs: launching one and handing a missed request on (#1337).
 pub mod hook_sync;
-pub mod hooks;
+pub use tokensave_mcp::hooks;
 pub mod index_scope;
 pub use tokensave_core::integrity;
 pub use tokensave_core::language_detection;
-pub mod mcp;
 pub use tokensave_core::memory;
 pub use tokensave_core::memstats;
+pub use tokensave_mcp::mcp;
 pub mod monitor;
 pub mod profile;
 pub use tokensave_core::project_manifest;
@@ -85,7 +86,7 @@ pub use tokensave_core::user_config;
 pub use tokensave_core::worktree;
 
 pub use tokensave_core::verify;
-pub mod vulnerability;
+pub use tokensave_mcp::vulnerability;
 
 /// Experimental Graphify file interchange.
 pub use tokensave_core::graphify;
