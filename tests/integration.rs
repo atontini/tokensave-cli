@@ -10,6 +10,7 @@
 mod common;
 mod db_bench_stats_test;
 
+mod abap_extraction_test;
 mod accounting_test;
 mod actionscript_extraction_test;
 mod agent_maintenance_env_test;

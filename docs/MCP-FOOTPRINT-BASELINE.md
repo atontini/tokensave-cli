@@ -70,8 +70,11 @@ change, because that tool is in the `edit` area.
 A client sends the listed schemas on every turn and the instructions once per
 session, so with the default toolset roughly 5,000 tiktoken tokens of schema
 are a fixed per-turn cost, against roughly 21,500 with the full toolset. A
-client that defers tool schemas pays less: only the five `anthropic/alwaysLoad`
-tools are loaded up front.
+client that defers tool schemas pays less: only the four `anthropic/alwaysLoad`
+tools are loaded up front (`tokensave_search`, `tokensave_context`,
+`tokensave_callers`, `tokensave_status`; 7,082 bytes of compact JSON since
+tokensave-mcp 0.2.1, #1367). `ALWAYS_LOAD_FOOTPRINT_BYTES` in tokensave-mcp's
+`src/mcp/server.rs` guards that subset the same way.
 
 ### Size guard
 
@@ -81,7 +84,7 @@ The context argument alias (Refs #1149) changes the default schema by -183 UTF-8
 process: the default `tools/list` result (core toolset, no area listed) plus
 the `initialize` instructions with savings reporting off and no sibling
 projects. It fails when that exceeds `DEFAULT_FOOTPRINT_BYTES`, now recorded as
-25,068 bytes after the schema changes below. The `serverInfo`
+22,834 bytes after the schema changes below. The `serverInfo`
 version and project-dependent text are left out so the count is the same on
 every host.
 
@@ -99,6 +102,7 @@ Changes to the constant since the baseline:
 | 24,704 B | +478 B | PR #1240 documents and validates the `tokensave_read` `start`/`end` parameters and conditionally requires a line range. The additional schema bytes make the valid request shape clearer to MCP clients; measured by `default_footprint_tests`. |
 | 24,716 B | +12 B | Issue #1283 clarifies that clients should send `task` alone and that it takes precedence over `query`. The compact JSON description grew by 12 UTF-8 bytes. |
 | 25,068 B | +352 B | Issue #1023 adds the `start_line` and `end_line` properties and allows `start_line` to satisfy the conditional range requirement. The schema documents the aliases and how duplicate bounds are handled. |
+| 22,834 B | −2,234 B | Issue #1367 (tokensave-mcp 0.2.1, tokensave-dev/tokensave-mcp#15): shorter parameter descriptions for `tokensave_search`, `tokensave_context` and `tokensave_callers`, and one short `path_include`/`path_exclude` description shared by five tools. The alwaysLoad set changed from search, context, status, callees and impact to search, context, callers and status: 10,721 → 7,082 bytes sent on every turn by clients that defer the other schemas. |
 
 ## Cold start
 
