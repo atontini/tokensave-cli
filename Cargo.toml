@@ -57,7 +57,7 @@ default = ["full"]
 lite = ["tokensave-core/lite"]
 
 medium = ["tokensave-core/medium", "lang-dart", "lang-pascal", "lang-php", "lang-ruby", "lang-bash", "lang-protobuf", "lang-powershell", "lang-nix", "lang-vbnet"]
-full = ["tokensave-core/full", "medium", "lang-actionscript", "lang-lua", "lang-zig", "lang-objc", "lang-perl", "lang-batch", "lang-fortran", "lang-cobol", "lang-msbasic2", "lang-gwbasic", "lang-qbasic", "lang-dockerfile", "lang-glsl", "lang-wgsl", "lang-hlsl", "lang-metal", "lang-cuda", "lang-markdown", "lang-r", "lang-sql", "lang-julia", "lang-haskell", "lang-ocaml", "lang-clojure", "lang-erlang", "lang-elixir", "lang-fsharp", "lang-fstar", "lang-quint", "lang-toml", "lang-terraform", "lang-lean", "lang-gdscript", "lang-xaml", "lang-mcfunction", "lang-systemverilog", "lang-canvas", "lang-html", "lang-css", "lang-vhdl"]
+full = ["tokensave-core/full", "medium", "lang-actionscript", "lang-lua", "lang-zig", "lang-objc", "lang-perl", "lang-batch", "lang-fortran", "lang-cobol", "lang-msbasic2", "lang-gwbasic", "lang-qbasic", "lang-dockerfile", "lang-glsl", "lang-wgsl", "lang-hlsl", "lang-metal", "lang-cuda", "lang-markdown", "lang-r", "lang-sql", "lang-julia", "lang-haskell", "lang-ocaml", "lang-clojure", "lang-erlang", "lang-elixir", "lang-fsharp", "lang-fstar", "lang-quint", "lang-toml", "lang-terraform", "lang-lean", "lang-gdscript", "lang-xaml", "lang-mcfunction", "lang-systemverilog", "lang-canvas", "lang-html", "lang-css", "lang-vhdl", "lang-abap"]
 
 # Language features forward to tokensave-core, which owns the extractors and
 # compiles the vendored grammars. Terraform also enables the CLI's direct
@@ -88,6 +88,7 @@ lang-wgsl = ["tokensave-core/lang-wgsl"]
 lang-hlsl = ["tokensave-core/lang-hlsl"]
 lang-systemverilog = ["tokensave-core/lang-systemverilog"]
 lang-vhdl = ["tokensave-core/lang-vhdl"]
+lang-abap = ["tokensave-core/lang-abap"]
 lang-metal = ["tokensave-core/lang-metal"]
 lang-cuda = ["tokensave-core/lang-cuda"]
 lang-markdown = ["tokensave-core/lang-markdown"]

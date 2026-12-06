@@ -9,6 +9,8 @@ and this project uses [maintenance-based versioning](TOKENSAVE-VERSIONING.md), n
 
 ### Added
 
+- **SAP ABAP support (Refs #1355).** `.abap` files, the extension abapGit uses for every source object, are indexed in the default `full` build (`lang-abap`). This first version covers plain ABAP: `REPORT` programs, classes with their superclass and attributes, method implementations, interfaces, function modules, `FORM` subroutines and `INCLUDE` statements, with call edges for `CALL FUNCTION 'NAME'`, static and instance method calls and `PERFORM`. Names are case-insensitive. The grammar is partial: `INTERFACES` statements, `CALL METHOD`, string templates and chained `DATA:` declarations are skipped, and RAP and CDS are not covered yet. Requested by @AndreaBorgia-Abo.
+
 - Add a pinned Pi real-model routing evaluation runner with matched guidance baseline/enabled sessions, prompt/tool traces, model-backed compaction and explicit human-review requirements; real-model results remain pending an available provider (Refs #832).
 
 ### Changed

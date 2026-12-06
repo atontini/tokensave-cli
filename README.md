@@ -824,6 +824,7 @@ Custom Slim shortcuts and embedded-language compilation are not supported. Local
 | HLSL | `.hlsl`, `.fx` | `lang-hlsl` |
 | Verilog / SystemVerilog | `.v`, `.vh`, `.sv`, `.svh` | `lang-systemverilog` |
 | VHDL | `.vhd`, `.vhdl` | `lang-vhdl` |
+| SAP ABAP | `.abap` | `lang-abap` |
 | Metal | `.metal` | `lang-metal` |
 | CUDA / HIP | `.cu`, `.cuh` | `lang-cuda` |
 | Markdown | `.md`, `.markdown` | `lang-markdown` |
