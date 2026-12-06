@@ -124,6 +124,7 @@ pub struct DoctorCounters {
     pub issues: u32,
     pub warnings: u32,
     pub(crate) read_only: bool,
+    pub(crate) live_mcp: bool,
 }
 
 impl DoctorCounters {
