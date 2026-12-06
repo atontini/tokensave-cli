@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 out = Path(sys.argv[1])
-lines = (out / "run.log").read_text().splitlines()
+lines = (out / "run-info.txt").read_text().splitlines()
 header = dict(line.split(": ", 1) for line in lines if ": " in line and "=" not in line.split(": ", 1)[0])
 runs = {}
 for line in lines:

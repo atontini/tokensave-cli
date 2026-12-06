@@ -1,0 +1,26 @@
+date: 2026-12-06T12:30:00Z
+binary: tokensave 7.19.1 sha256 e3b8343c1ce48755bb9fe24ee54a5bd5bd5f133a4370c7669e79d1231680f2ab
+host: Linux 7.0.0-44-generic x86_64, 8 CPUs
+runs: 5
+profiles: cpu_usage=balanced memory_usage=balanced (project default)
+tokensave run=1 ref=v7.19.1 commit=52f8a3c8f22a4c8df818b5244faecd5ecdb92dcd files=1356 init_s=15.240423094
+tokensave run=2 ref=v7.19.1 commit=52f8a3c8f22a4c8df818b5244faecd5ecdb92dcd files=1356 init_s=17.900141704
+tokensave run=3 ref=v7.19.1 commit=52f8a3c8f22a4c8df818b5244faecd5ecdb92dcd files=1356 init_s=14.557745908
+tokensave run=4 ref=v7.19.1 commit=52f8a3c8f22a4c8df818b5244faecd5ecdb92dcd files=1356 init_s=20.902980521
+tokensave run=5 ref=v7.19.1 commit=52f8a3c8f22a4c8df818b5244faecd5ecdb92dcd files=1356 init_s=14.775829643
+fastapi run=1 ref=0.165.2 commit=0124309edd2a59c8413716739e267c4f4e6e2d14 files=3292 init_s=10.866386467
+fastapi run=2 ref=0.165.2 commit=0124309edd2a59c8413716739e267c4f4e6e2d14 files=3292 init_s=22.034298457
+fastapi run=3 ref=0.165.2 commit=0124309edd2a59c8413716739e267c4f4e6e2d14 files=3292 init_s=22.036449429
+fastapi run=4 ref=0.165.2 commit=0124309edd2a59c8413716739e267c4f4e6e2d14 files=3292 init_s=23.550591634
+fastapi run=5 ref=0.165.2 commit=0124309edd2a59c8413716739e267c4f4e6e2d14 files=3292 init_s=12.665695573
+ripgrep run=1 ref=16.0.0 commit=669cb4c755db20b26c3af3d923c042ae224c7496 files=231 init_s=1.926850547
+ripgrep run=2 ref=16.0.0 commit=669cb4c755db20b26c3af3d923c042ae224c7496 files=231 init_s=1.927294156
+ripgrep run=3 ref=16.0.0 commit=669cb4c755db20b26c3af3d923c042ae224c7496 files=231 init_s=2.013801291
+ripgrep run=4 ref=16.0.0 commit=669cb4c755db20b26c3af3d923c042ae224c7496 files=231 init_s=2.012217920
+ripgrep run=5 ref=16.0.0 commit=669cb4c755db20b26c3af3d923c042ae224c7496 files=231 init_s=2.085831823
+vue-core run=1 ref=v3.5.47 commit=4d464dc86a2861b6bc2aff36c3a5850ccb2d3f7c files=704 init_s=3.865253480
+vue-core run=2 ref=v3.5.47 commit=4d464dc86a2861b6bc2aff36c3a5850ccb2d3f7c files=704 init_s=4.243108702
+vue-core run=3 ref=v3.5.47 commit=4d464dc86a2861b6bc2aff36c3a5850ccb2d3f7c files=704 init_s=5.553924771
+vue-core run=4 ref=v3.5.47 commit=4d464dc86a2861b6bc2aff36c3a5850ccb2d3f7c files=704 init_s=3.839843377
+vue-core run=5 ref=v3.5.47 commit=4d464dc86a2861b6bc2aff36c3a5850ccb2d3f7c files=704 init_s=4.360667544
+done
