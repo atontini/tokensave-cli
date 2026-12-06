@@ -7,6 +7,18 @@ and this project uses [maintenance-based versioning](TOKENSAVE-VERSIONING.md), n
 
 ## [Unreleased]
 
+## [8.0.0-rc.3] - 2026-12-06
+
+Third release candidate for 8.0.0, built on `tokensave-core` 0.1.5 and
+`tokensave-mcp` 0.2.1. Like the earlier candidates it is a GitHub and crates.io
+prerelease; Homebrew and Scoop stay on 7.19.1. Install it with
+`tokensave upgrade` when release candidates are enabled
+(`upgrade_prerelease = true` or `TOKENSAVE_UPGRADE_PRERELEASE=1`) or with
+`cargo install tokensave --version 8.0.0-rc.3`. The database schema is
+unchanged since rc.2 and it uses the same `.tokensave/beta/` state, so rc.1 and
+rc.2 indexes are kept; files of the newly supported ABAP language are picked up
+by the next sync.
+
 ### Added
 
 - **SAP ABAP support (Refs #1355).** `.abap` files, the extension abapGit uses for every source object, are indexed in the default `full` build (`lang-abap`). This first version covers plain ABAP: `REPORT` programs, classes with their superclass and attributes, method implementations, interfaces, function modules, `FORM` subroutines and `INCLUDE` statements, with call edges for `CALL FUNCTION 'NAME'`, static and instance method calls and `PERFORM`. Names are case-insensitive. The grammar is partial: `INTERFACES` statements, `CALL METHOD`, string templates and chained `DATA:` declarations are skipped, and RAP and CDS are not covered yet. Requested by @AndreaBorgia-Abo.
@@ -22,6 +34,7 @@ and this project uses [maintenance-based versioning](TOKENSAVE-VERSIONING.md), n
 
 ### Fixed
 
+- **Reading a file the index does not cover is fast and no longer flagged as edited (tokensave-core 0.1.4, Refs #1316).** A file without a graph row, such as a YAML workflow, was reported as new on every `tokensave_read`: each read ran a targeted refresh that could not index it (0.7 to 1 s) and added a banner telling the agent to re-read the file natively, which led Codex to repeat the read with native tools. A file without a row now counts as stale only when a sync would index it. A read of a configured exclude no longer adds that file to the graph.
 - **Claude Bash search advice works across worktrees (Refs #1328).** A simple `grep`/`rg`/`ag` that targets a file in another initialized project, such as a linked worktree reached by absolute path, now gets the scoped `tokensave_search` suggestion with that project as `graph_root`, instead of none. A worktree nested inside the session's checkout is answered from its own index rather than the outer one. The hook still only advises, and targets outside every initialized project pass through silently.
 - **The search-hook opt-out is no longer advertised for every command (Refs #1338).** Redirect messages and the generated agent rules now say that `TOKENSAVE_DISABLE_GREP_HOOK=1` applies only to the redirected `grep`, `rg` or `git grep` command, and offer the file-type form (`--include='*.md'`) for logs, docs and config first. When an agent puts the prefix on a command that runs no search (`ls`, `git log`, `pnpm test`), the Claude and Codex hooks let it run and add a note that the prefix has no effect there. Run `tokensave install` to refresh the generated rules.
 - **Scheduled maintenance workflows run again after the repository move (Refs #1319).** The release drift check, the scheduled security advisory scan, wiki publishing and the star-history refresh were guarded by the former repository name `tokensave-dev/tokensave`, so they were skipped on every run since the move to `tokensave-dev/tokensave-cli`. The release workflow also wrote Homebrew and Scoop URLs under the former name; they worked only through GitHub's redirect and now name the repository directly.
@@ -2649,5 +2662,6 @@ tokensave sync --force           # re-index to pick up new language extractors
 [7.18.0]: https://github.com/aovestdipaperino/tokensave/releases/tag/v7.18.0
 [7.18.1]: https://github.com/tokensave-dev/tokensave-cli/releases/tag/v7.18.1
 [7.19.1]: https://github.com/tokensave-dev/tokensave-cli/releases/tag/v7.19.1
+[8.0.0-rc.3]: https://github.com/tokensave-dev/tokensave-cli/releases/tag/v8.0.0-rc.3
 [8.0.0-rc.2]: https://github.com/tokensave-dev/tokensave-cli/releases/tag/v8.0.0-rc.2
 [8.0.0-rc.1]: https://github.com/tokensave-dev/tokensave-cli/releases/tag/v8.0.0-rc.1
