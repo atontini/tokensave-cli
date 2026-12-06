@@ -3,6 +3,12 @@ name: Star History
 # Regenerates the README star history chart in CI. Needed since GitHub's
 # 2026-06-30 stargazers API restriction broke the hosted star-history.com
 # embed. A dedicated collaborator token authenticates stargazer reads.
+#
+# The charts are published to the `star-history-assets` branch, which the
+# README on `master` and on `beta` loads them from. They always chart the
+# upstream repository (#1036): only the upstream repository publishes, never
+# a fork.
+#
 # No `watch` trigger: a star-triggered run is attributed to the stargazer,
 # so when the run fails (e.g. expired STAR_HISTORY_TOKEN) GitHub emails the
 # failure to that third party (#265). The daily schedule keeps the chart
@@ -11,38 +17,155 @@ on:
   schedule:
     - cron: '17 4 * * *' # daily
   workflow_dispatch:
+    inputs:
+      publish:
+        description: >-
+          Publish the charts to star-history-assets. Turn off to render and
+          validate only; the charts are then uploaded as a run artifact.
+        type: boolean
+        default: true
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: star-history
   cancel-in-progress: false
 
+env:
+  ASSETS_BRANCH: star-history-assets
+  CHART_DIR: assets/star-history
+  # A real chart is about 230 KB; anything this small is a broken render.
+  MIN_SVG_BYTES: 10000
+
 jobs:
   star-history:
-    # Publish only from the upstream default-branch workflow.
-    if: github.repository == 'tokensave-dev/tokensave-cli' && github.ref == 'refs/heads/master'
+    # Only the upstream repository renders its chart; a fork must never
+    # publish its own stars as the project's history (#1036). Publishing runs
+    # only from the default branch; a run with `publish` off validates any
+    # branch without touching the published charts.
+    if: >-
+      github.repository == 'tokensave-dev/tokensave-cli' &&
+      (github.event_name == 'schedule' ||
+       github.ref_name == github.event.repository.default_branch ||
+       inputs.publish == false)
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      PUBLISH: ${{ github.event_name == 'schedule' || inputs.publish }}
     steps:
       - name: Verify stargazer access
         env:
           GH_TOKEN: ${{ secrets.STAR_HISTORY_TOKEN }}
         run: |
           if [[ -z "$GH_TOKEN" ]]; then
-            echo "::error::Set the STAR_HISTORY_TOKEN repository secret to a dedicated fine-grained collaborator token with Metadata read access."
+            echo "::error title=Authentication::The STAR_HISTORY_TOKEN repository secret is not set. Add a fine-grained token of a collaborator of ${GITHUB_REPOSITORY} with Metadata: read access."
             exit 1
           fi
-          if ! gh api --method GET "repos/${GITHUB_REPOSITORY}/stargazers" -f per_page=1 --silent; then
-            echo "::error::STAR_HISTORY_TOKEN could not read upstream stargazers. Check its expiration and repository access."
+          if ! gh api --method GET "repos/${GITHUB_REPOSITORY}/stargazers" -f per_page=1 --silent 2>/dev/null; then
+            echo "::error title=Authentication::STAR_HISTORY_TOKEN cannot read the stargazers of ${GITHUB_REPOSITORY}. It may have expired or lost access to the repository: replace the secret with a valid collaborator token."
             exit 1
           fi
-      - uses: actions/checkout@v5
+          echo "Stargazer access verified for ${GITHUB_REPOSITORY}."
+
+      - name: Check out the published charts
+        uses: actions/checkout@v5
         with:
-          ref: star-history-assets
-      - uses: narayann7/star-history-action@29310fc87122228fe128d811f14027be3ca99601 # v1.0.3
+          ref: ${{ env.ASSETS_BRANCH }}
+
+      - name: Render the charts
+        id: render
+        uses: narayann7/star-history-action@12543ab7352b91fb7c5eb0c4fbb39772baa0c168 # v1.0.6
         with:
-          repos: tokensave-dev/tokensave-cli
-          # The README links to the generated branch from master and beta.
+          repos: ${{ github.repository }}
+          output-dir: ${{ env.CHART_DIR }}
+          # The README links to the published branch; never rewrite it here.
           update-readme: false
+          # Publishing is done below, after both charts are validated.
+          commit: false
           token: ${{ secrets.STAR_HISTORY_TOKEN }}
+
+      - name: Report a failed render
+        if: failure() && steps.render.outcome == 'failure'
+        run: echo "::error title=Generation::The star history charts could not be rendered. The published charts on ${ASSETS_BRANCH} are unchanged."
+
+      - name: Validate both charts
+        env:
+          CHANGED: ${{ steps.render.outputs.changed }}
+        run: |
+          python3 - <<'PY'
+          import os, sys
+          import xml.etree.ElementTree as ET
+
+          chart_dir = os.environ["CHART_DIR"]
+          repository = os.environ["GITHUB_REPOSITORY"]
+          minimum = int(os.environ["MIN_SVG_BYTES"])
+          problems = []
+          for theme in ("light", "dark"):
+              path = os.path.join(chart_dir, f"star-history-{theme}.svg")
+              if not os.path.isfile(path):
+                  problems.append(f"{path} is missing")
+                  continue
+              size = os.path.getsize(path)
+              if size < minimum:
+                  problems.append(f"{path} has {size} bytes, under {minimum}")
+                  continue
+              with open(path, encoding="utf-8") as chart:
+                  text = chart.read()
+              try:
+                  root = ET.fromstring(text)
+              except ET.ParseError as error:
+                  problems.append(f"{path} is not well-formed SVG: {error}")
+                  continue
+              if not root.tag.endswith("svg"):
+                  problems.append(f"{path} has root element {root.tag}, not svg")
+              if repository not in text:
+                  problems.append(f"{path} does not chart {repository}")
+              print(f"{path}: {size} bytes, charts {repository}")
+          if problems:
+              for problem in problems:
+                  print(f"::error title=Validation::{problem}")
+              sys.exit(1)
+          PY
+          echo "Both charts are valid (changed this run: ${CHANGED:-false})."
+
+      - name: Report invalid charts
+        if: failure() && steps.render.outcome == 'success'
+        run: echo "::error title=Validation::A generated chart failed validation, so nothing was published. The charts on ${ASSETS_BRANCH} are unchanged."
+
+      - name: Publish the charts
+        if: env.PUBLISH == 'true' && steps.render.outputs.changed == 'true'
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -- "$CHART_DIR"
+          if git diff --cached --quiet; then
+            echo "The rendered charts match the published ones; nothing to commit."
+            exit 0
+          fi
+          git commit -q -m "chore: update star history [skip ci]"
+          for attempt in 1 2 3; do
+            if git push -q origin "HEAD:${ASSETS_BRANCH}"; then
+              echo "Published the charts to ${ASSETS_BRANCH} ($(git rev-parse --short HEAD))."
+              exit 0
+            fi
+            echo "Push attempt ${attempt} was rejected; rebasing onto ${ASSETS_BRANCH}."
+            git pull -q --rebase origin "${ASSETS_BRANCH}" || break
+          done
+          echo "::error title=Publishing::Could not push the charts to ${ASSETS_BRANCH}. Check that the workflow token may write contents and that no branch rule blocks the github-actions bot on that branch."
+          exit 1
+
+      - name: Report an unchanged chart
+        if: steps.render.outputs.changed != 'true'
+        run: echo "The star history has not changed since the last published charts; nothing to publish."
+
+      - name: Upload the rendered charts
+        if: env.PUBLISH != 'true'
+        uses: actions/upload-artifact@v6
+        with:
+          name: star-history-charts
+          path: ${{ env.CHART_DIR }}
+          if-no-files-found: error
+          retention-days: 7
