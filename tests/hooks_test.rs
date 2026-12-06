@@ -2231,6 +2231,8 @@ async fn grep_denial_distinguishes_definitions_from_text_references() {
     drop(index);
 
     let env = env_rooted_at(root);
+    // The redirect names the hook's project (#1352).
+    let graph_root = root.canonicalize().expect("canonical project root");
     for symbol in ["EXAMPLE_VALUE", "currentValue", "readValue"] {
         let input = serde_json::json!({
             "pattern": symbol,
@@ -2240,8 +2242,11 @@ async fn grep_denial_distinguishes_definitions_from_text_references() {
         let result = evaluate_hook_decision_with_env(&input.to_string(), &env);
         assert!(is_blocked(&result), "{symbol}: {result}");
         let reason = get_block_reason(&result);
-        let args = serde_json::json!({ "query": symbol });
-        assert!(reason.contains(&format!("tokensave_search {args} for indexed definitions")));
+        let args = serde_json::json!({ "query": symbol, "graph_root": graph_root });
+        assert!(
+            reason.contains(&format!("tokensave_search {args} for indexed definitions")),
+            "{reason}"
+        );
         assert!(reason.contains("references and comments"));
         assert!(reason.contains("original pattern, paths, and filters"));
         assert!(reason.contains("`tokensave grep`"));
