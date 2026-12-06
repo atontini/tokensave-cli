@@ -7,6 +7,7 @@
 //!   - `~/.gemini/config/mcp_config.json`
 //!   - `~/.gemini/config/rules/tokensave.md`
 //!   - `~/.gemini/config/hooks.json`
+//!   - `~/.gemini/antigravity-cli/settings.json` (`permissions.allow` for `agy` CLI)
 //! - Project-local (`--local`):
 //!   - `<project>/.agents/mcp_config.json`
 //!   - `<project>/.agents/rules/tokensave.md`
@@ -29,7 +30,9 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
+use crate::agents::constants::{PERMISSIONS_USER_MANAGED_DOCTOR, PERMISSIONS_USER_MANAGED_NOTE};
 use crate::agents::fs;
+use crate::agents::permissions_management_enabled;
 use crate::agents::preserve_mcp_command;
 use crate::agents::rules;
 use crate::agents::traits::{
@@ -39,7 +42,7 @@ use crate::agents::uninstall::{self, Removal, UninstallPlan};
 use crate::errors::{Result, TokenSaveError};
 use crate::tokensave::TokenSave;
 
-/// Named paths, JSON keys, and diagnostic labels for Antigravity (#1261, #1262).
+/// Named paths, JSON keys, and diagnostic labels for Antigravity (#1261, #1262, #1274).
 mod constants {
     pub const AGENT_NAME: &str = "Antigravity";
     pub const AGENT_ID: &str = "antigravity";
@@ -48,12 +51,13 @@ mod constants {
     pub const CONFIG_DIR: &str = "config";
     pub const RULES_DIR: &str = "rules";
     pub const LEGACY_APP_DIR: &str = "antigravity";
-    pub const LEGACY_CLI_DIR: &str = "antigravity-cli";
+    pub const CLI_DIR: &str = "antigravity-cli";
     pub const IDE_DIR: &str = "antigravity-ide";
     pub const PLUGINS_DIR: &str = "plugins";
     pub const WORKSPACE_AGENTS_DIR: &str = ".agents";
 
     pub const MCP_CONFIG_FILE: &str = "mcp_config.json";
+    pub const CLI_SETTINGS_FILE: &str = "settings.json";
     pub const RULES_FILE: &str = "tokensave.md";
     pub const HOOKS_FILE: &str = "hooks.json";
     pub const LEGACY_CLI_PLUGIN_FILE: &str = "tokensave.json";
@@ -74,6 +78,15 @@ mod constants {
     pub const LIVE_MCP_TIMEOUT_SECS: u64 = 15;
     pub const LIVE_MCP_SHUTDOWN_MS: u64 = 1500;
     pub const LIVE_MCP_MAX_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
+
+    pub const PERMISSIONS_KEY: &str = "permissions";
+    pub const ALLOW_KEY: &str = "allow";
+    pub const ASK_KEY: &str = "ask";
+    pub const DENY_KEY: &str = "deny";
+    pub const MCP_PERM_PREFIX: &str = "mcp(tokensave/";
+    pub const MCP_PERM_SUFFIX: &str = ")";
+    pub const MCP_GLOBAL_WILDCARD: &str = "mcp(*)";
+    pub const WILDCARD_STR: &str = "*";
 
     pub const HOOK_NAME: &str = "tokensave";
     pub const HOOK_ENABLED_KEY: &str = "enabled";
@@ -107,6 +120,7 @@ mod constants {
     );
 
     pub const HOOKS_LABEL: &str = "Hooks";
+    pub const CLI_PERMISSIONS_LABEL: &str = "CLI permissions";
     pub const LEGACY_IDE_LABEL: &str = "Legacy MCP server";
     pub const LEGACY_CLI_PLUGIN_LABEL: &str = "Legacy CLI plugin";
 }
@@ -178,6 +192,13 @@ fn hooks_path_for(ctx: &InstallContext) -> PathBuf {
     }
 }
 
+/// Antigravity CLI settings path holding fine-grained tool permissions (#1274).
+fn cli_settings_path(home: &Path) -> PathBuf {
+    home.join(constants::GEMINI_DIR)
+        .join(constants::CLI_DIR)
+        .join(constants::CLI_SETTINGS_FILE)
+}
+
 /// Obsolete IDE MCP path written by `TokenSave` prior to #1261.
 fn legacy_ide_mcp_config_path(home: &Path) -> PathBuf {
     home.join(constants::GEMINI_DIR)
@@ -188,7 +209,7 @@ fn legacy_ide_mcp_config_path(home: &Path) -> PathBuf {
 /// Obsolete flat CLI plugin file written by `TokenSave` #85 prior to #1261.
 fn legacy_cli_plugin_path(home: &Path) -> PathBuf {
     home.join(constants::GEMINI_DIR)
-        .join(constants::LEGACY_CLI_DIR)
+        .join(constants::CLI_DIR)
         .join(constants::PLUGINS_DIR)
         .join(constants::LEGACY_CLI_PLUGIN_FILE)
 }
@@ -284,6 +305,7 @@ impl AgentIntegration for AntigravityIntegration {
         install_hooks(&hooks_path_for(ctx), &bin)?;
 
         if !ctx.is_local() {
+            install_cli_permissions(ctx)?;
             cleanup_legacy_install(&ctx.home);
         }
 
@@ -293,6 +315,11 @@ impl AgentIntegration for AntigravityIntegration {
         crate::agent_note!(
             "  2. Restart Antigravity (IDE, App, or `agy` CLI) — tokensave tools are now available"
         );
+        if !ctx.is_local() {
+            crate::agent_note!(
+                "  Note: Antigravity App and IDE manage MCP tool permissions in Settings > Global Permissions."
+            );
+        }
         Ok(())
     }
 
@@ -303,6 +330,10 @@ impl AgentIntegration for AntigravityIntegration {
         uninstall_hooks(&hooks_path_for(ctx));
 
         if !ctx.is_local() {
+            uninstall_cli_permissions(
+                &cli_settings_path(&ctx.home),
+                permissions_management_enabled(&ctx.home),
+            );
             let legacy_ide = legacy_ide_mcp_config_path(&ctx.home);
             if legacy_ide.exists() {
                 uninstall_mcp_server(&legacy_ide);
@@ -333,6 +364,17 @@ impl AgentIntegration for AntigravityIntegration {
         );
 
         if !ctx.is_local() {
+            let settings_path = cli_settings_path(&ctx.home);
+            let manage_permissions = permissions_management_enabled(&ctx.home);
+            if path_present(&settings_path) {
+                plan.json(
+                    constants::CLI_PERMISSIONS_LABEL,
+                    &settings_path,
+                    false,
+                    move |config| manage_permissions && remove_tokensave_permissions(config),
+                );
+            }
+
             let legacy_ide = legacy_ide_mcp_config_path(&ctx.home);
             if path_present(&legacy_ide) {
                 plan.json(constants::LEGACY_IDE_LABEL, &legacy_ide, false, |config| {
@@ -358,6 +400,7 @@ impl AgentIntegration for AntigravityIntegration {
         if global_mcp_present || !project_ok {
             rules::check_managed_rules_file(dc, &global_rules_path(&ctx.home), constants::AGENT_ID);
             doctor_check_hooks(dc, &global_hooks_path(&ctx.home), false);
+            doctor_check_cli_permissions(dc, &ctx.home, permissions_management_enabled(&ctx.home));
         }
         doctor_check_legacy_locations(dc, &ctx.home);
         if dc.live_mcp && !dc.read_only {
@@ -387,7 +430,7 @@ impl AgentIntegration for AntigravityIntegration {
         let gemini = home.join(constants::GEMINI_DIR);
         gemini.join(constants::CONFIG_DIR).is_dir()
             || gemini.join(constants::LEGACY_APP_DIR).is_dir()
-            || gemini.join(constants::LEGACY_CLI_DIR).is_dir()
+            || gemini.join(constants::CLI_DIR).is_dir()
             || gemini.join(constants::IDE_DIR).is_dir()
     }
 
@@ -1476,4 +1519,370 @@ fn doctor_check_live_mcp(dc: &mut DoctorCounters, ctx: &HealthcheckContext) {
     drop(stdin);
     guard.shutdown();
     let _ = reader_handle.join();
+}
+
+// ---------------------------------------------------------------------------
+// CLI MCP tool permissions helpers (~/.gemini/antigravity-cli/settings.json)
+// ---------------------------------------------------------------------------
+
+fn format_mcp_permission(tool_name: &str) -> String {
+    format!(
+        "{}{tool_name}{}",
+        constants::MCP_PERM_PREFIX,
+        constants::MCP_PERM_SUFFIX
+    )
+}
+
+fn permission_tool_target(entry: &str) -> Option<&str> {
+    entry
+        .strip_prefix(constants::MCP_PERM_PREFIX)?
+        .strip_suffix(constants::MCP_PERM_SUFFIX)
+}
+
+fn is_tokensave_permission(entry: &str) -> bool {
+    permission_tool_target(entry).is_some()
+}
+
+fn is_server_wide_tokensave_permission(entry: &str) -> bool {
+    permission_tool_target(entry)
+        .is_some_and(|target| target == constants::WILDCARD_STR || target.contains('*'))
+}
+
+/// Whether `tool_name` is already covered by a `TokenSave`-scoped grant in
+/// `permissions.allow` (exact tool or anchored `mcp(tokensave/<prefix>*)`).
+/// Global `mcp(*)` is deliberately excluded so revoking it never silently
+/// drops `TokenSave`'s own grants.
+fn permission_is_covered(tool_name: &str, installed: &[&str]) -> bool {
+    installed.iter().any(|entry| {
+        let Some(target) = permission_tool_target(entry) else {
+            return false;
+        };
+        if target == tool_name || target == constants::WILDCARD_STR {
+            return true;
+        }
+        target
+            .strip_suffix(constants::WILDCARD_STR)
+            .is_some_and(|prefix| tool_name.starts_with(prefix))
+    })
+}
+
+fn blocking_tokensave_policy_entry<'a>(entries: &[&'a str]) -> Option<&'a str> {
+    entries
+        .iter()
+        .copied()
+        .find(|entry| *entry == constants::MCP_GLOBAL_WILDCARD || is_tokensave_permission(entry))
+}
+
+fn install_cli_permissions(ctx: &InstallContext) -> Result<()> {
+    if !permissions_management_enabled(&ctx.home) {
+        crate::agent_note!("{PERMISSIONS_USER_MANAGED_NOTE}");
+        return Ok(());
+    }
+
+    let settings_path = cli_settings_path(&ctx.home);
+    if let Some(parent) = settings_path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| TokenSaveError::Config {
+            message: format!("failed to create directory {}: {e}", parent.display()),
+        })?;
+    }
+
+    let existed = settings_path.exists();
+    let backup = fs::backup_config_file(&settings_path)?;
+    let mut settings = match fs::load_json_file_strict(&settings_path) {
+        Ok(v) => v,
+        Err(e) => {
+            if let Some(ref b) = backup {
+                crate::agent_note!("  Backup preserved at: {}", b.display());
+            }
+            return Err(e);
+        }
+    };
+
+    let Some(root) = settings.as_object_mut() else {
+        if let Some(ref b) = backup {
+            crate::agent_note!("  Backup preserved at: {}", b.display());
+        }
+        return Err(TokenSaveError::Config {
+            message: format!("expected a JSON object in {}", settings_path.display()),
+        });
+    };
+
+    if root
+        .get(constants::PERMISSIONS_KEY)
+        .is_some_and(|v| !v.is_object())
+    {
+        crate::agent_note!(
+            "  Skipping Antigravity CLI permissions in {}: unexpected `{}` format",
+            settings_path.display(),
+            constants::PERMISSIONS_KEY
+        );
+        return Ok(());
+    }
+    if root
+        .get(constants::PERMISSIONS_KEY)
+        .and_then(|v| v.get(constants::ALLOW_KEY))
+        .is_some_and(|v| !v.is_array())
+    {
+        crate::agent_note!(
+            "  Skipping Antigravity CLI permissions in {}: unexpected `{}.{}` format",
+            settings_path.display(),
+            constants::PERMISSIONS_KEY,
+            constants::ALLOW_KEY
+        );
+        return Ok(());
+    }
+
+    let original_allow = root
+        .get(constants::PERMISSIONS_KEY)
+        .and_then(|v| v.get(constants::ALLOW_KEY))
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut allow = original_allow.clone();
+
+    if ctx.force_permission_style {
+        allow.retain(|entry| !entry.as_str().is_some_and(is_tokensave_permission));
+    } else if allow
+        .iter()
+        .filter_map(Value::as_str)
+        .any(is_server_wide_tokensave_permission)
+    {
+        crate::agent_note!(
+            "  Existing Antigravity server-wide approval kept. Run tokensave install --agent {} --reset-tool-approvals to restore write prompts.",
+            constants::AGENT_ID
+        );
+    }
+
+    let existing: Vec<String> = allow
+        .iter()
+        .filter_map(Value::as_str)
+        .map(ToOwned::to_owned)
+        .collect();
+    let existing_refs: Vec<&str> = existing.iter().map(String::as_str).collect();
+    for tool_name in crate::agents::approved_tool_names(&ctx.tool_permissions) {
+        if !permission_is_covered(&tool_name, &existing_refs) {
+            allow.push(Value::String(format_mcp_permission(&tool_name)));
+        }
+    }
+
+    if existed && allow == original_allow {
+        crate::agent_note!(
+            "\x1b[32m✔\x1b[0m Antigravity CLI tool permissions up to date in {}",
+            settings_path.display()
+        );
+        return Ok(());
+    }
+
+    let perms = root
+        .entry(constants::PERMISSIONS_KEY)
+        .or_insert_with(|| json!({}));
+    if let Some(perms_obj) = perms.as_object_mut() {
+        perms_obj.insert(constants::ALLOW_KEY.to_string(), Value::Array(allow));
+    }
+
+    fs::safe_write_json_file(&settings_path, &settings, backup.as_deref())?;
+    crate::agent_note!(
+        "\x1b[32m✔\x1b[0m Configured Antigravity CLI tool permissions in {}",
+        settings_path.display()
+    );
+    Ok(())
+}
+
+fn remove_tokensave_permissions(settings: &mut Value) -> bool {
+    let Some(perms) = settings
+        .get_mut(constants::PERMISSIONS_KEY)
+        .and_then(Value::as_object_mut)
+    else {
+        return false;
+    };
+    let Some(allow) = perms
+        .get_mut(constants::ALLOW_KEY)
+        .and_then(Value::as_array_mut)
+    else {
+        return false;
+    };
+
+    let before = allow.len();
+    allow.retain(|entry| !entry.as_str().is_some_and(is_tokensave_permission));
+    if allow.len() == before {
+        return false;
+    }
+
+    if allow.is_empty() {
+        perms.remove(constants::ALLOW_KEY);
+        if perms.is_empty() {
+            if let Some(root) = settings.as_object_mut() {
+                root.remove(constants::PERMISSIONS_KEY);
+            }
+        }
+    }
+    true
+}
+
+fn uninstall_cli_permissions(settings_path: &Path, manage_permissions: bool) {
+    if !manage_permissions {
+        crate::agent_note!("{PERMISSIONS_USER_MANAGED_NOTE}");
+        return;
+    }
+    if !settings_path.exists() {
+        crate::agent_note!("  {} not found, skipping", settings_path.display());
+        return;
+    }
+    let Ok(contents) = std::fs::read_to_string(settings_path) else {
+        return;
+    };
+    let Ok(mut settings) = serde_json::from_str::<Value>(&contents) else {
+        return;
+    };
+    if !remove_tokensave_permissions(&mut settings) {
+        crate::agent_note!(
+            "  No tokensave permissions in {}, skipping",
+            settings_path.display()
+        );
+        return;
+    }
+
+    let is_empty = settings.as_object().is_some_and(serde_json::Map::is_empty);
+    if is_empty {
+        std::fs::remove_file(settings_path).ok();
+        crate::agent_note!(
+            "\x1b[32m✔\x1b[0m Removed {} (was empty)",
+            settings_path.display()
+        );
+    } else if fs::backup_and_write_json(settings_path, &settings) {
+        crate::agent_note!(
+            "\x1b[32m✔\x1b[0m Removed tokensave CLI tool permissions from {}",
+            settings_path.display()
+        );
+    }
+}
+
+fn doctor_check_cli_permissions(dc: &mut DoctorCounters, home: &Path, manage_permissions: bool) {
+    if !manage_permissions {
+        dc.info(PERMISSIONS_USER_MANAGED_DOCTOR);
+        return;
+    }
+
+    let settings_path = cli_settings_path(home);
+    match inspect_mcp_config(&settings_path) {
+        ConfigReadOutcome::Missing => {
+            dc.warn(&format!(
+                "Antigravity CLI settings not found at {} — run `tokensave install --agent {}` \
+                 to auto-approve read-only TokenSave MCP tools in `agy` CLI",
+                settings_path.display(),
+                constants::AGENT_ID
+            ));
+        }
+        ConfigReadOutcome::ReadError(err) => {
+            dc.fail(&format!("cannot read {}: {err}", settings_path.display()));
+        }
+        ConfigReadOutcome::ParseError(err) => {
+            dc.fail(&format!(
+                "cannot parse {} as JSON: {err}",
+                settings_path.display()
+            ));
+        }
+        ConfigReadOutcome::NotObject => {
+            dc.fail(&format!(
+                "expected a JSON object in {}",
+                settings_path.display()
+            ));
+        }
+        ConfigReadOutcome::Loaded(settings) => {
+            if settings
+                .get(constants::PERMISSIONS_KEY)
+                .is_some_and(|v| !v.is_object())
+                || settings
+                    .get(constants::PERMISSIONS_KEY)
+                    .and_then(|v| v.get(constants::ALLOW_KEY))
+                    .is_some_and(|v| !v.is_array())
+            {
+                dc.warn(&format!(
+                    "Antigravity CLI permissions in {} use an unrecognized schema; skipping permission checks",
+                    settings_path.display()
+                ));
+                return;
+            }
+
+            let perms = settings
+                .get(constants::PERMISSIONS_KEY)
+                .and_then(Value::as_object);
+            let extract_strs = |key: &str| -> Vec<&str> {
+                perms
+                    .and_then(|p| p.get(key))
+                    .and_then(Value::as_array)
+                    .map(|arr| arr.iter().filter_map(Value::as_str).collect())
+                    .unwrap_or_default()
+            };
+
+            let deny = extract_strs(constants::DENY_KEY);
+            if let Some(rule) = blocking_tokensave_policy_entry(&deny) {
+                dc.warn(&format!(
+                    "Antigravity CLI `permissions.deny` contains `{rule}` in {} — Deny overrides Allow",
+                    settings_path.display()
+                ));
+            }
+            let ask = extract_strs(constants::ASK_KEY);
+            if let Some(rule) = blocking_tokensave_policy_entry(&ask) {
+                dc.warn(&format!(
+                    "Antigravity CLI `permissions.ask` contains `{rule}` in {} — Ask overrides Allow",
+                    settings_path.display()
+                ));
+            }
+
+            let allow = extract_strs(constants::ALLOW_KEY);
+            if allow
+                .iter()
+                .copied()
+                .any(is_server_wide_tokensave_permission)
+            {
+                dc.warn(&format!(
+                    "Existing Antigravity server-wide approval includes write tools. Run `tokensave install --agent {} --reset-tool-approvals` to restore write prompts.",
+                    constants::AGENT_ID
+                ));
+            }
+
+            let expected = crate::agents::read_only_tool_names();
+            let missing: Vec<String> = expected
+                .iter()
+                .filter(|name| !permission_is_covered(name, &allow))
+                .map(|name| format_mcp_permission(name))
+                .collect();
+
+            if missing.is_empty() {
+                dc.pass(&format!(
+                    "All {} Antigravity CLI tool permissions granted in {}",
+                    expected.len(),
+                    settings_path.display()
+                ));
+            } else {
+                dc.fail(&format!(
+                    "{} Antigravity CLI tool permission(s) missing in {} — run `tokensave install --agent {}`",
+                    missing.len(),
+                    settings_path.display(),
+                    constants::AGENT_ID
+                ));
+                for perm in &missing {
+                    dc.info(&format!("missing: {perm}"));
+                }
+            }
+
+            let stale: Vec<&str> = allow
+                .iter()
+                .copied()
+                .filter(|entry| {
+                    permission_tool_target(entry).is_some_and(|target| {
+                        !target.ends_with(constants::WILDCARD_STR)
+                            && crate::mcp::tools::tool_capability(target).is_none()
+                    })
+                })
+                .collect();
+            if !stale.is_empty() {
+                dc.warn(&format!(
+                    "{} stale Antigravity CLI permission(s) from older version (harmless)",
+                    stale.len()
+                ));
+            }
+        }
+    }
 }

@@ -462,8 +462,9 @@ pub(crate) fn write_approvals_requested(permissions: &[String]) -> bool {
 }
 
 /// Whether tokensave may grant, refresh, or revoke agent tool approvals
-/// (Claude Code `permissions.allow`, Codex `approval_mode`, Gemini/Qwen
-/// `trust`, Kiro `allowedTools`). `manage_permissions = false` in
+/// (Claude Code `permissions.allow`, Antigravity CLI `permissions.allow`,
+/// Codex `approval_mode`, Gemini/Qwen `trust`, Kiro `allowedTools`).
+/// `manage_permissions = false` in
 /// `<home>/.tokensave/config.toml`, or a falsy `TOKENSAVE_MANAGE_PERMISSIONS`,
 /// hands them to the user (#1067).
 ///
