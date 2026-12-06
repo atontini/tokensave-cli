@@ -1737,6 +1737,334 @@ fn test_antigravity_local_install_rules_hooks_and_uninstall_preserve_user_hooks(
             "PostToolUse": post_tool_use
         })
     );
+    assert!(
+        !home
+            .path()
+            .join(".gemini")
+            .join("antigravity-cli")
+            .join("settings.json")
+            .exists(),
+        "project-local install must not modify global Antigravity CLI settings.json"
+    );
+}
+
+/// Regression for #1274: global Antigravity installs configure exact read-only
+/// `mcp(tokensave/<tool>)` permissions in `~/.gemini/antigravity-cli/settings.json`,
+/// preserve unrelated settings and rules, stay idempotent across reinstalls,
+/// respect `--approve-write-tool`, `--reset-tool-approvals`, and
+/// `manage_permissions = false`, warn on `Deny`/`Ask` overrides, handle
+/// unrecognized schemas gracefully, and revoke cleanly on uninstall.
+#[test]
+fn test_antigravity_cli_permissions_lifecycle_and_policies() {
+    let dir = TempDir::new().expect("temp home");
+    let home = dir.path();
+    let settings_path = home
+        .join(".gemini")
+        .join("antigravity-cli")
+        .join("settings.json");
+    std::fs::create_dir_all(settings_path.parent().expect("cli dir")).expect("create cli dir");
+    std::fs::write(
+        &settings_path,
+        serde_json::json!({
+            "agentMode": "auto",
+            "trustedWorkspaces": ["/tmp/project"],
+            "permissions": {
+                "allow": ["command(git)", "mcp(other/*)"],
+                "deny": ["command(rm -rf)"],
+                "ask": ["mcp(sql/execute_mutation)"]
+            }
+        })
+        .to_string(),
+    )
+    .expect("seed existing CLI settings");
+
+    let ctx = InstallContext {
+        home: home.to_path_buf(),
+        tokensave_bin: "/usr/local/bin/tokensave".to_string(),
+        tool_permissions: expected_tool_perms(),
+        scope: tokensave::agents::InstallScope::Global,
+        force_permission_style: false,
+    };
+    AntigravityIntegration.install(&ctx).expect("install ok");
+
+    let body: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&settings_path).expect("read settings"))
+            .expect("parse settings");
+    assert_eq!(body.get("agentMode").and_then(|v| v.as_str()), Some("auto"));
+    assert_eq!(
+        body.pointer("/trustedWorkspaces/0")
+            .and_then(|v| v.as_str()),
+        Some("/tmp/project")
+    );
+    assert_eq!(
+        body.pointer("/permissions/deny"),
+        Some(&serde_json::json!(["command(rm -rf)"]))
+    );
+    assert_eq!(
+        body.pointer("/permissions/ask"),
+        Some(&serde_json::json!(["mcp(sql/execute_mutation)"]))
+    );
+    let allow: Vec<&str> = body
+        .pointer("/permissions/allow")
+        .and_then(|v| v.as_array())
+        .expect("permissions.allow array")
+        .iter()
+        .filter_map(|v| v.as_str())
+        .collect();
+    assert!(allow.contains(&"command(git)"));
+    assert!(allow.contains(&"mcp(other/*)"));
+    for ro_tool in tokensave::agents::read_only_tool_names() {
+        let expected_grant = format!("mcp(tokensave/{ro_tool})");
+        assert!(
+            allow.contains(&expected_grant.as_str()),
+            "missing read-only grant {expected_grant}"
+        );
+    }
+    assert!(
+        !allow.contains(&"mcp(tokensave/*)"),
+        "fresh install must not grant server-wide wildcard"
+    );
+    assert!(
+        !allow.contains(&"mcp(tokensave/tokensave_str_replace)"),
+        "fresh install must not grant write tools"
+    );
+
+    // Repeat install must be idempotent (no duplicate entries).
+    let count_before = allow.len();
+    AntigravityIntegration
+        .install(&ctx)
+        .expect("repeat install ok");
+    let body_after: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&settings_path).expect("read settings"))
+            .expect("parse settings");
+    let count_after = body_after
+        .pointer("/permissions/allow")
+        .and_then(|v| v.as_array())
+        .expect("allow array")
+        .len();
+    assert_eq!(
+        count_before, count_after,
+        "reinstall must not duplicate permissions"
+    );
+
+    // Explicit write-tool opt-in grants the named write tool.
+    let write_ctx = InstallContext {
+        home: home.to_path_buf(),
+        tokensave_bin: "/usr/local/bin/tokensave".to_string(),
+        tool_permissions: tokensave::agents::requested_tool_perms(&[
+            "tokensave_str_replace".to_string()
+        ])
+        .expect("requested write perm"),
+        scope: tokensave::agents::InstallScope::Global,
+        force_permission_style: false,
+    };
+    AntigravityIntegration
+        .install(&write_ctx)
+        .expect("write opt-in install ok");
+    let body_write: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&settings_path).expect("read settings"))
+            .expect("parse settings");
+    let allow_write: Vec<&str> = body_write
+        .pointer("/permissions/allow")
+        .and_then(|v| v.as_array())
+        .expect("allow array")
+        .iter()
+        .filter_map(|v| v.as_str())
+        .collect();
+    assert!(allow_write.contains(&"mcp(tokensave/tokensave_str_replace)"));
+
+    // Existing server-wide wildcard is preserved on regular reinstall, warned
+    // in doctor, and replaced on --reset-tool-approvals.
+    let mut wildcard_body = body_write.clone();
+    wildcard_body["permissions"]["allow"] = serde_json::json!(["command(git)", "mcp(tokensave/*)"]);
+    std::fs::write(
+        &settings_path,
+        serde_json::to_string_pretty(&wildcard_body).expect("serialize"),
+    )
+    .expect("seed wildcard");
+    AntigravityIntegration
+        .install(&ctx)
+        .expect("reinstall keeps wildcard");
+    let kept_wildcard: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&settings_path).expect("read settings"))
+            .expect("parse settings");
+    assert_eq!(
+        kept_wildcard.pointer("/permissions/allow"),
+        Some(&serde_json::json!(["command(git)", "mcp(tokensave/*)"])),
+        "regular reinstall must preserve server-wide wildcard without duplicating exact grants"
+    );
+    let mut wildcard_dc = DoctorCounters::new();
+    let hctx = HealthcheckContext {
+        home: home.to_path_buf(),
+        project_path: home.join("other-project"),
+    };
+    AntigravityIntegration.healthcheck(&mut wildcard_dc, &hctx);
+    assert_eq!(wildcard_dc.issues, 0);
+    assert!(
+        wildcard_dc.warnings >= 1,
+        "doctor must warn on server-wide Antigravity wildcard approval"
+    );
+
+    let reset_ctx = InstallContext {
+        force_permission_style: true,
+        ..ctx
+    };
+    AntigravityIntegration
+        .install(&reset_ctx)
+        .expect("reset tool approvals ok");
+    let reset_body: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&settings_path).expect("read settings"))
+            .expect("parse settings");
+    let reset_allow: Vec<&str> = reset_body
+        .pointer("/permissions/allow")
+        .and_then(|v| v.as_array())
+        .expect("allow array")
+        .iter()
+        .filter_map(|v| v.as_str())
+        .collect();
+    assert!(reset_allow.contains(&"command(git)"));
+    assert!(!reset_allow.contains(&"mcp(tokensave/*)"));
+    assert!(!reset_allow.contains(&"mcp(tokensave/tokensave_str_replace)"));
+
+    // Doctor warns when Deny or Ask overrides Allow for TokenSave.
+    let mut override_body = reset_body.clone();
+    override_body["permissions"]["ask"] = serde_json::json!(["mcp(tokensave/*)"]);
+    std::fs::write(
+        &settings_path,
+        serde_json::to_string_pretty(&override_body).expect("serialize"),
+    )
+    .expect("seed ask override");
+    let mut override_dc = DoctorCounters::new();
+    AntigravityIntegration.healthcheck(&mut override_dc, &hctx);
+    assert_eq!(override_dc.issues, 0);
+    assert!(
+        override_dc.warnings >= 1,
+        "doctor must warn when permissions.ask overrides TokenSave allow rules"
+    );
+
+    // Uninstall revokes only TokenSave permissions and preserves all other settings.
+    let mut plan = tokensave::agents::uninstall::UninstallPlan::for_scope(&reset_ctx.scope);
+    plan.plan_agent(&AntigravityIntegration, &reset_ctx);
+    assert!(plan.has_owned_content());
+    let summary = plan.apply(tokensave::agents::uninstall::UninstallOutput::default());
+    assert_eq!(summary.failed, 0);
+    let after_uninstall: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&settings_path).expect("read settings"))
+            .expect("parse settings");
+    assert_eq!(
+        after_uninstall.get("agentMode").and_then(|v| v.as_str()),
+        Some("auto")
+    );
+    assert_eq!(
+        after_uninstall.pointer("/permissions/allow"),
+        Some(&serde_json::json!(["command(git)"]))
+    );
+    assert_eq!(
+        after_uninstall.pointer("/permissions/ask"),
+        Some(&serde_json::json!(["mcp(tokensave/*)"]))
+    );
+}
+
+/// Regression for #1274: `manage_permissions = false` hands Antigravity CLI
+/// permissions to the user across install, doctor, uninstall, and plan_uninstall,
+/// and unrecognized `permissions` schemas are skipped gracefully.
+#[test]
+fn test_antigravity_cli_permissions_opt_out_and_unsupported_schema() {
+    let dir = TempDir::new().expect("temp home");
+    let home = dir.path();
+    let cfg_dir = home.join(".tokensave");
+    std::fs::create_dir_all(&cfg_dir).expect("create .tokensave");
+    std::fs::write(cfg_dir.join("config.toml"), "manage_permissions = false\n")
+        .expect("write manage_permissions = false");
+
+    let settings_path = home
+        .join(".gemini")
+        .join("antigravity-cli")
+        .join("settings.json");
+    std::fs::create_dir_all(settings_path.parent().expect("cli dir")).expect("create cli dir");
+    let seeded = serde_json::json!({
+        "permissions": { "allow": ["mcp(tokensave/tokensave_files)", "command(git)"] }
+    });
+    std::fs::write(&settings_path, seeded.to_string()).expect("seed settings");
+
+    let ctx = InstallContext {
+        home: home.to_path_buf(),
+        tokensave_bin: "/usr/local/bin/tokensave".to_string(),
+        tool_permissions: expected_tool_perms(),
+        scope: tokensave::agents::InstallScope::Global,
+        force_permission_style: false,
+    };
+    AntigravityIntegration.install(&ctx).expect("install ok");
+    let after_install: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&settings_path).expect("read"))
+            .expect("parse");
+    assert_eq!(
+        after_install, seeded,
+        "manage_permissions = false must leave settings.json untouched on install"
+    );
+
+    let mut dc = DoctorCounters::new();
+    AntigravityIntegration.healthcheck(
+        &mut dc,
+        &HealthcheckContext {
+            home: home.to_path_buf(),
+            project_path: home.join("project"),
+        },
+    );
+    assert_eq!(dc.issues, 0);
+    assert_eq!(dc.warnings, 0);
+
+    AntigravityIntegration
+        .uninstall(&ctx)
+        .expect("uninstall ok");
+    let after_uninstall: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&settings_path).expect("read"))
+            .expect("parse");
+    assert_eq!(
+        after_uninstall, seeded,
+        "manage_permissions = false must leave settings.json untouched on uninstall"
+    );
+
+    // Unsupported/unrecognized schema is handled gracefully when managed.
+    let bad_dir = TempDir::new().expect("temp home 2");
+    let bad_home = bad_dir.path();
+    let bad_settings = bad_home
+        .join(".gemini")
+        .join("antigravity-cli")
+        .join("settings.json");
+    std::fs::create_dir_all(bad_settings.parent().expect("cli dir")).expect("create cli dir");
+    let unsupported = serde_json::json!({ "permissions": "legacy-v0-string" });
+    std::fs::write(&bad_settings, unsupported.to_string()).expect("seed unsupported schema");
+    let bad_ctx = InstallContext {
+        home: bad_home.to_path_buf(),
+        tokensave_bin: "/usr/local/bin/tokensave".to_string(),
+        tool_permissions: expected_tool_perms(),
+        scope: tokensave::agents::InstallScope::Global,
+        force_permission_style: false,
+    };
+    AntigravityIntegration
+        .install(&bad_ctx)
+        .expect("unsupported schema must not fail install");
+    let preserved: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&bad_settings).expect("read"))
+            .expect("parse");
+    assert_eq!(
+        preserved, unsupported,
+        "unsupported permissions schema must be preserved untouched"
+    );
+    let mut bad_dc = DoctorCounters::new();
+    AntigravityIntegration.healthcheck(
+        &mut bad_dc,
+        &HealthcheckContext {
+            home: bad_home.to_path_buf(),
+            project_path: bad_home.join("project"),
+        },
+    );
+    assert_eq!(bad_dc.issues, 0);
+    assert!(
+        bad_dc.warnings >= 1,
+        "doctor must warn on unrecognized permissions schema"
+    );
 }
 
 #[test]
