@@ -691,3 +691,32 @@ integration tests. See [the integration guide](docs/TOKENSAVE-CORE.md).
 - **`test-transport` feature** adds test-only JSON-RPC transport hooks in `tokensave-mcp` (forwarded to `tokensave-mcp/test-transport`).
 - **Release workflow** reads the Rust pin from the selected commit. Publishing a stable GitHub release triggers the build and distribution jobs. For Windows recovery, dispatch Release with the already-published stable tag. SignPath requires separate approval for x64 and ARM64. The workflow adds both archive checksums to the existing manifest and updates Scoop for the latest stable release. A GitHub prerelease with a matching SemVer prerelease tag (for example `v8.0.0-rc.1`) builds `tokensave-beta-<tag>-<platform>` release candidate archives, `SHA256SUMS` and a prerelease crate, but never updates Homebrew or Scoop (#1320); see [docs/RELEASE-SMOKE.md](docs/RELEASE-SMOKE.md#release-candidates). The `beta` branch still installs from source.
 - **Release preflight.** Run the separate [Packaged release smoke](docs/RELEASE-SMOKE.md) workflow before publishing. Release drift checks crates.io, GitHub releases and the Homebrew tap.
+
+## Announcing changes
+
+When a change in this repository is worth announcing, make sure it reaches the
+blog on [tokensave.dev](https://tokensave.dev/blog/).
+
+**Worth announcing:** a release (stable or release candidate); a new
+user-visible feature, command, MCP tool, supported language or agent
+integration; a breaking change, deprecation or removal; a security fix; a
+notable performance or benchmark result. **Not worth announcing:** refactors,
+CI and build changes, dependency bumps, internal tests, typo fixes.
+
+1. **Open an issue in the website repository**,
+   [tokensave-dev/tokensave-dev.github.io](https://github.com/tokensave-dev/tokensave-dev.github.io),
+   labelled `blog` and titled `Blog post: <topic>`. Check for an existing one
+   first (`gh issue list -R tokensave-dev/tokensave-dev.github.io --label blog`) and
+   add a comment to it instead of opening a duplicate. In the body, say what
+   changed, why it matters to users, the versions involved, whether it is
+   released yet, and link the pull requests, releases and docs pages.
+2. **If the change affects the technical documentation**, also open an issue in
+   [tokensave-dev/tokensave-docs](https://github.com/tokensave-dev/tokensave-docs)
+   that lists the pages to update.
+3. **Write the blog post**: open a pull request in the website repository that adds
+   `src/content/blog/<slug>.md` and closes the issue. Follow the "Blog posts"
+   section of that repository's `AGENTS.md`.
+
+Announce only what is merged or released. For work that has not shipped yet,
+open the issue now (step 1) and write the post (step 3) when it ships. Open
+the issue when you open the pull request for the change, and link the two.
