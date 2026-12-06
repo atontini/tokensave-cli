@@ -9,7 +9,7 @@
 <p align="center"><strong>Fewer tokens &bull; Fewer tool calls &bull; 100% local</strong></p>
 
 <p align="center">
-  <a href="https://github.com/tokensave-dev/tokensave/stargazers"><img src="https://img.shields.io/github/stars/tokensave-dev/tokensave?logo=github&color=brightgreen" alt="GitHub stars"></a>
+  <a href="https://github.com/tokensave-dev/tokensave-cli/stargazers"><img src="https://img.shields.io/github/stars/tokensave-dev/tokensave-cli?logo=github&color=brightgreen" alt="GitHub stars"></a>
   <a href="https://crates.io/crates/tokensave"><img src="https://img.shields.io/crates/v/tokensave.svg" alt="crates.io"></a>
   <a href="https://opensource.org/licenses/MIT"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT"></a>
   <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/Rust-1.70+-orange.svg" alt="Rust"></a>
@@ -1026,11 +1026,11 @@ To build from source, see
 
 <!-- Chart is rendered in CI by .github/workflows/star-history.yml (the hosted
      star-history.com embed broke with GitHub's 2026-06-30 stargazers API
-     restriction). The chart images use the upstream master branch. -->
+     restriction). The images are published to the star-history-assets branch. -->
 <!-- star-history:start -->
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/tokensave-dev/tokensave/star-history-assets/assets/star-history/star-history-dark.svg">
-  <img alt="Star history" src="https://raw.githubusercontent.com/tokensave-dev/tokensave/star-history-assets/assets/star-history/star-history-light.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/tokensave-dev/tokensave-cli/star-history-assets/assets/star-history/star-history-dark.svg">
+  <img alt="Star history" src="https://raw.githubusercontent.com/tokensave-dev/tokensave-cli/star-history-assets/assets/star-history/star-history-light.svg">
 </picture>
 <!-- star-history:end -->
 
