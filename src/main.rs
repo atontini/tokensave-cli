@@ -213,13 +213,14 @@ async fn main() {
         let provenance = tokensave::purge::provenance::detect();
         println!(
             "tokensave {}\ncommit: {}\nbuild-profile: {}\ntarget: {}\nrustc: {}\n\
-             install-method: {}",
+             install-method: {} ({})",
             env!("CARGO_PKG_VERSION"),
             env!("TOKENSAVE_BUILD_COMMIT"),
             env!("TOKENSAVE_BUILD_PROFILE"),
             env!("TOKENSAVE_BUILD_TARGET"),
             env!("TOKENSAVE_BUILD_RUSTC"),
             provenance.method.label(),
+            provenance.short_evidence(),
         );
         return;
     }
