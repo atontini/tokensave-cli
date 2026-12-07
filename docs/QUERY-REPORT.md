@@ -1,6 +1,6 @@
 # tokensave SQL query inventory
 
-Snapshot: existing branch inventory with #835 compatibility changes inspected on 2026-10-27. Unaffected entries retain their prior coverage.
+Snapshot: existing branch inventory with #835 compatibility changes inspected on 2026-10-27. Unaffected entries retain their prior coverage. The reopens entries (Q0089–Q0093, Q0439) were updated for tokensave-core 0.1.6 on 2026-12-07 and link to that revision; other engine entries still link to the earlier pinned revision.
 
 ## Scope and reading guide
 
@@ -91,7 +91,7 @@ unchanged.
 ## Inventory summary
 
 - SQL-bearing source files: **43**.
-- SQL literal/template occurrences: **392**.
+- SQL literal/template occurrences: **393**.
 - Functions retained for construction/binding context: **184**.
 
 ## Source file index
@@ -107,7 +107,7 @@ unchanged.
 | [src/db/connection.rs](https://github.com/tokensave-dev/tokensave-core/blob/97ae508cc47ce648079dce7f88c7f6ad3f6cb250/src/db/connection.rs) | 19 |
 | [src/db/migrations.rs](https://github.com/tokensave-dev/tokensave-core/blob/97ae508cc47ce648079dce7f88c7f6ad3f6cb250/src/db/migrations.rs) | 57 |
 | [src/db/queries/clear.rs](https://github.com/tokensave-dev/tokensave-core/blob/97ae508cc47ce648079dce7f88c7f6ad3f6cb250/src/db/queries/clear.rs) | 1 |
-| [src/db/queries/edges.rs](https://github.com/tokensave-dev/tokensave-core/blob/97ae508cc47ce648079dce7f88c7f6ad3f6cb250/src/db/queries/edges.rs) | 51 |
+| [src/db/queries/edges.rs](https://github.com/tokensave-dev/tokensave-core/blob/ffe89ba5b666c94a86956ed6454f17a393b9a3e0/src/db/queries/edges.rs) | 52 |
 | [src/db/queries/files.rs](https://github.com/tokensave-dev/tokensave-core/blob/97ae508cc47ce648079dce7f88c7f6ad3f6cb250/src/db/queries/files.rs) | 9 |
 | [src/db/queries/fingerprints.rs](https://github.com/tokensave-dev/tokensave-core/blob/97ae508cc47ce648079dce7f88c7f6ad3f6cb250/src/db/queries/fingerprints.rs) | 3 |
 | [src/db/queries/metadata.rs](https://github.com/tokensave-dev/tokensave-core/blob/97ae508cc47ce648079dce7f88c7f6ad3f6cb250/src/db/queries/metadata.rs) | 5 |
@@ -1579,25 +1579,25 @@ DELETE FROM vectors;
 
 ### src/db/queries/edges.rs
 
-#### Q0089 — `rebuild_ruby_reopenings`
+#### Q0089 — `rebuild_reopenings`
 
-Source: [src/db/queries/edges.rs:15](https://github.com/tokensave-dev/tokensave-core/blob/97ae508cc47ce648079dce7f88c7f6ad3f6cb250/src/db/queries/edges.rs#L15).
+Source: [src/db/queries/edges.rs:51](https://github.com/tokensave-dev/tokensave-core/blob/ffe89ba5b666c94a86956ed6454f17a393b9a3e0/src/db/queries/edges.rs#L51).
 
 ```sql
 BEGIN
 ```
 
-#### Q0090 — `rebuild_ruby_reopenings`
+#### Q0090 — `rebuild_reopenings`
 
-Source: [src/db/queries/edges.rs:25](https://github.com/tokensave-dev/tokensave-core/blob/97ae508cc47ce648079dce7f88c7f6ad3f6cb250/src/db/queries/edges.rs#L25).
+Source: [src/db/queries/edges.rs:61](https://github.com/tokensave-dev/tokensave-core/blob/ffe89ba5b666c94a86956ed6454f17a393b9a3e0/src/db/queries/edges.rs#L61).
 
 ```sql
 DELETE FROM edges WHERE kind = 'reopens'
 ```
 
-#### Q0091 — `rebuild_ruby_reopenings`
+#### Q0091 — `rebuild_reopenings`
 
-Source: [src/db/queries/edges.rs:29](https://github.com/tokensave-dev/tokensave-core/blob/97ae508cc47ce648079dce7f88c7f6ad3f6cb250/src/db/queries/edges.rs#L29).
+Source: [src/db/queries/edges.rs:65](https://github.com/tokensave-dev/tokensave-core/blob/ffe89ba5b666c94a86956ed6454f17a393b9a3e0/src/db/queries/edges.rs#L65).
 
 ```sql
 INSERT INTO edges (source, target, kind, line)
@@ -1627,17 +1627,46 @@ INSERT INTO edges (source, target, kind, line)
                      WHERE declaration_number > 1
 ```
 
-#### Q0092 — `rebuild_ruby_reopenings`
+#### Q0439 — `rebuild_reopenings`: C# `partial` type parts (#1310)
 
-Source: [src/db/queries/edges.rs:64](https://github.com/tokensave-dev/tokensave-core/blob/97ae508cc47ce648079dce7f88c7f6ad3f6cb250/src/db/queries/edges.rs#L64).
+Source: [src/db/queries/edges.rs:101](https://github.com/tokensave-dev/tokensave-core/blob/ffe89ba5b666c94a86956ed6454f17a393b9a3e0/src/db/queries/edges.rs#L101).
+
+```sql
+INSERT INTO edges (source, target, kind, line)
+                     SELECT id, canonical_id, 'reopens', start_line
+                     FROM (
+                         SELECT id, start_line,
+                                FIRST_VALUE(id) OVER declaration AS canonical_id,
+                                ROW_NUMBER() OVER declaration AS declaration_number
+                         FROM (
+                             SELECT id, kind, file_path, start_line, start_column,
+                                    substr(qualified_name, length(file_path) + 3) AS type_name
+                             FROM nodes
+                             WHERE kind IN ('class', 'struct', 'interface', 'record')
+                               AND LOWER(file_path) LIKE '%.cs'
+                               AND substr(qualified_name, 1, length(file_path) + 2) = file_path || '::'
+                               AND (' ' || replace(replace(replace(signature, char(10), ' '), char(13), ' '), char(9), ' ') || ' ')
+                                   LIKE '% partial %'
+                         )
+                         WINDOW declaration AS (
+                             PARTITION BY kind, type_name
+                             ORDER BY file_path, start_line, start_column, id
+                         )
+                     )
+                     WHERE declaration_number > 1
+```
+
+#### Q0092 — `rebuild_reopenings`
+
+Source: [src/db/queries/edges.rs:133](https://github.com/tokensave-dev/tokensave-core/blob/ffe89ba5b666c94a86956ed6454f17a393b9a3e0/src/db/queries/edges.rs#L133).
 
 ```sql
 COMMIT
 ```
 
-#### Q0093 — `rebuild_ruby_reopenings`
+#### Q0093 — `rebuild_reopenings`
 
-Source: [src/db/queries/edges.rs:72](https://github.com/tokensave-dev/tokensave-core/blob/97ae508cc47ce648079dce7f88c7f6ad3f6cb250/src/db/queries/edges.rs#L72).
+Source: [src/db/queries/edges.rs:141](https://github.com/tokensave-dev/tokensave-core/blob/ffe89ba5b666c94a86956ed6454f17a393b9a3e0/src/db/queries/edges.rs#L141).
 
 ```sql
 ROLLBACK
@@ -6594,13 +6623,21 @@ Source: [src/db/queries/clear.rs:10](https://github.com/tokensave-dev/tokensave-
     }
 ```
 
-### `rebuild_ruby_reopenings` — src/db/queries/edges.rs:12
+### `rebuild_reopenings` — src/db/queries/edges.rs:47
 
-Source: [src/db/queries/edges.rs:12](https://github.com/tokensave-dev/tokensave-core/blob/97ae508cc47ce648079dce7f88c7f6ad3f6cb250/src/db/queries/edges.rs#L12).
+Source: [src/db/queries/edges.rs:47](https://github.com/tokensave-dev/tokensave-core/blob/ffe89ba5b666c94a86956ed6454f17a393b9a3e0/src/db/queries/edges.rs#L47).
+
+`rebuild_ruby_reopenings` remains as an alias that calls this function. Q0091 links Ruby class and module reopenings; Q0439 links the parts of C# `partial` classes, structs, interfaces and records, recognized by `partial` in the normalized signature and grouped by kind and type name.
 
 ```rust
-    pub async fn rebuild_ruby_reopenings(&self) -> Result<()> {
-        let _write_guard = self.write_lock.lock().await;
+    /// Link later declarations of one type to a stable representative: Ruby
+    /// classes and modules reopened anywhere, and the parts of a C# `partial`
+    /// class, struct, interface or record (#1310).
+    /// Keep declaration nodes separate so their source locations and members survive.
+    /// Recomputing the full relation after each Ruby or C# change also repairs links after deletions and moves.
+    pub async fn rebuild_reopenings(&self) -> Result<()> {
+        let _write_guard = self.lock_writes().await;
+        let tx_span = super::super::profiled::transaction_span();
         self.conn()
             .execute("BEGIN", ())
             .await
@@ -6644,6 +6681,39 @@ Source: [src/db/queries/edges.rs:12](https://github.com/tokensave-dev/tokensave-
                     (),
                 )
                 .await?;
+            // C# `partial` types (#1310). Every part carries the `partial`
+            // modifier in its declaration header (the stored signature), and
+            // the parts share a namespace-qualified name; the file prefix of
+            // `qualified_name` differs per part and is stripped. Parts of a
+            // generic type match by name only, as C# requires the same
+            // type-parameter names on every part.
+            self.conn()
+                .execute(
+                    "INSERT INTO edges (source, target, kind, line)
+                     SELECT id, canonical_id, 'reopens', start_line
+                     FROM (
+                         SELECT id, start_line,
+                                FIRST_VALUE(id) OVER declaration AS canonical_id,
+                                ROW_NUMBER() OVER declaration AS declaration_number
+                         FROM (
+                             SELECT id, kind, file_path, start_line, start_column,
+                                    substr(qualified_name, length(file_path) + 3) AS type_name
+                             FROM nodes
+                             WHERE kind IN ('class', 'struct', 'interface', 'record')
+                               AND LOWER(file_path) LIKE '%.cs'
+                               AND substr(qualified_name, 1, length(file_path) + 2) = file_path || '::'
+                               AND (' ' || replace(replace(replace(signature, char(10), ' '), char(13), ' '), char(9), ' ') || ' ')
+                                   LIKE '% partial %'
+                         )
+                         WINDOW declaration AS (
+                             PARTITION BY kind, type_name
+                             ORDER BY file_path, start_line, start_column, id
+                         )
+                     )
+                     WHERE declaration_number > 1",
+                    (),
+                )
+                .await?;
             Ok::<(), libsql::Error>(())
         }
         .await;
@@ -6653,7 +6723,7 @@ Source: [src/db/queries/edges.rs:12](https://github.com/tokensave-dev/tokensave-
                 .conn()
                 .execute("COMMIT", ())
                 .await
-                .map(|_| ())
+                .map(|_| tx_span.finish())
                 .map_err(|e| TokenSaveError::Database {
                     message: format!("failed to commit Ruby reopening rebuild: {e}"),
                     operation: "rebuild_ruby_reopenings".to_string(),

@@ -66,6 +66,52 @@ flowchart TB
 
 **With tokensave:** Agents query the graph via MCP tools -- instant results, local processing, fewer tokens.
 
+### Architecture
+
+Since 8.0, tokensave is built from three Rust crates, each in its own repository and published to crates.io. Each layer depends only on the one below it and pins it to an exact version, so the `tokensave` binary you install is still a single executable.
+
+```mermaid
+flowchart TB
+    agents["AI coding agents<br/>(Claude Code, Codex, Gemini, Cursor, Kilo, ...)"]
+
+    subgraph cli["tokensave (this repository)"]
+        cmds["CLI commands, serve"]
+        install["Agent integrations, rules,<br/>permissions, git hooks"]
+        host["Accounting, upgrades,<br/>telemetry, packaging"]
+    end
+
+    subgraph mcp["tokensave-mcp"]
+        server["MCP server and tools"]
+        hooks["Agent hook decisions"]
+        registry["Cross-project registry<br/>and savings ledger"]
+    end
+
+    subgraph core["tokensave-core"]
+        extract["Extraction (50+ languages)"]
+        resolve["Reference resolution"]
+        graph["Graph queries, context,<br/>indexing and sync"]
+        db[("libSQL graph DB")]
+    end
+
+    plugins["tokensave-plugins<br/>(native agent plugins, preview)"]
+
+    agents -->|MCP / hooks| cli
+    agents -.->|native plugin| plugins
+    cli --> mcp
+    plugins --> mcp
+    mcp --> core
+    cli --> core
+```
+
+| Repository | Owns |
+|---|---|
+| [tokensave-cli](https://github.com/tokensave-dev/tokensave-cli) | The `tokensave` binary: CLI commands, `serve`, agent installation (MCP registration, rules, tool approvals, hooks), git hooks, token accounting, self-upgrade, telemetry, releases |
+| [tokensave-mcp](https://github.com/tokensave-dev/tokensave-mcp) | The MCP server and its tools, agent hook decisions (search guidance and fallbacks), the cross-project registry and savings ledger, the vulnerability report |
+| [tokensave-core](https://github.com/tokensave-dev/tokensave-core) | The code intelligence engine: language extraction, reference resolution, the graph database, graph algorithms, context assembly, indexing and incremental sync |
+| [tokensave-plugins](https://github.com/tokensave-dev/tokensave-plugins) | Native agent plugins built on tokensave-mcp (Claude Code preview; others planned) |
+
+Your installation, configuration, indexes and agent integrations are unchanged by the split. For contributors, [docs/TOKENSAVE-CORE.md](docs/TOKENSAVE-CORE.md) and [AGENTS.md](AGENTS.md) describe where each kind of change belongs.
+
 ---
 
 ## Key Features
