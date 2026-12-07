@@ -135,6 +135,8 @@ and not a fallback to a parent branch's index).
 
 Call `tokensave_context` with a non-empty `task` string, for example `{"task":"Find authentication tests"}`. Use `query` alone for backward compatibility. If both are valid and differ, the server uses `task` and warns on stderr. A valid `query` can supply the task when `task` is missing or invalid. The server returns a validation error when neither argument is a non-blank string.
 
+**Input schemas.** Every tool's input schema is a plain JSON object at the top level, with no `anyOf`, `allOf`, `oneOf`, `not`, `enum`, `const` or `if`/`then`/`else` there. Strict function-calling providers reject such a schema with HTTP 400 and fail the whole request, which kept agents such as Kilo CLI from using TokenSave. Rules that span several arguments, such as the `task`/`query` requirement of `tokensave_context` or the line range that `mode: "lines"` needs in `tokensave_read`, are stated in the tool description and enforced by the handler, which returns a validation error when a call breaks them (#1381).
+
 Use `tokensave_read` for indexed and unindexed files inside the selected graph root, subject to its repository containment and protected-path checks. For files outside that root, such as global instructions or plugin skills, use the agent's native reader when the host authorizes access.
 
 ### Call Graph & Impact
