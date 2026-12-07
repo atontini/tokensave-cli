@@ -98,7 +98,7 @@ cargo test --locked --no-default-features --features lite
 
 ## Making Changes
 
-1. **Fork and branch** from `master` for stable changes, `beta` for experimental features.
+1. **Fork and branch** from `main` for stable changes, `beta` for experimental features.
 2. **Write tests.** Put engine regressions in core. Put CLI and MCP integration tests in this repository.
 3. **Run the full test suite** before submitting:
    ```bash
@@ -113,12 +113,12 @@ cargo test --locked --no-default-features --features lite
 
 ## Rust Coding Style
 
-On `master`, Rust code follows
+On `main`, Rust code follows
 [Google's Rust Style Guide](https://google.github.io/styleguide/rustguide.html).
-[AGENTS.md](AGENTS.md#rust-style-guide-master-only) defines the scope, the
+[AGENTS.md](AGENTS.md#rust-style-guide-main-only) defines the scope, the
 precedence and TokenSave's documented exceptions. TokenSave's own rules take
 precedence; for example, library code must not use `unwrap()` or `expect()`.
-This applies to `master` only; `beta` has not adopted the guide.
+This applies to `main` only; `beta` has not adopted the guide.
 The repository-wide audit and cleanup remain follow-up work tracked by #845;
 this documentation change does not establish compliance of existing code.
 
@@ -353,7 +353,7 @@ CI (`.github/workflows/ci.yml`) runs each job only when a file that job depends 
 
 ### Dependency advisories
 
-The `Security advisories` workflow (`.github/workflows/advisories.yml`) checks `Cargo.lock` against the [RustSec advisory database](https://rustsec.org/) with `cargo audit`. It runs daily on `master` and `beta`, and on pushes and pull requests that change `Cargo.lock`, `Cargo.toml` or `.cargo/audit.toml`. Vulnerabilities, unsound crates and yanked crates fail it; unmaintained crates are reported as warnings. It is not part of `CI OK`, because a newly published advisory must not block unrelated pull requests.
+The `Security advisories` workflow (`.github/workflows/advisories.yml`) checks `Cargo.lock` against the [RustSec advisory database](https://rustsec.org/) with `cargo audit`. It runs daily on `main` and `beta`, and on pushes and pull requests that change `Cargo.lock`, `Cargo.toml` or `.cargo/audit.toml`. Vulnerabilities, unsound crates and yanked crates fail it; unmaintained crates are reported as warnings. It is not part of `CI OK`, because a newly published advisory must not block unrelated pull requests.
 
 When your change adds or upgrades a dependency, run the check locally from the repository root and report new findings in the pull request:
 
@@ -438,7 +438,7 @@ assertions or a large repository stress test.
 User documentation lives in [`docs/guide/`](docs/guide/README.md) and is published
 to the [GitHub Wiki](https://github.com/tokensave-dev/tokensave/wiki). The
 guide is the single source: the wiki is generated from it by
-`.github/workflows/wiki.yml` on every push to `master` that changes it, and any
+`.github/workflows/wiki.yml` on every push to `main` that changes it, and any
 edit made directly in the wiki is overwritten.
 
 - **Keep `README.md` short.** It holds what tokensave is, the installation guide,
@@ -452,14 +452,14 @@ edit made directly in the wiki is overwritten.
   version: read its changelog and document the user-visible changes in the
   pull request that updates the version.
 - **Say what you documented.** The pull request description lists the guide
-  pages updated, or states that none was needed and why. On `master`, the wiki
+  pages updated, or states that none was needed and why. On `main`, the wiki
   is regenerated only when `docs/guide/` changes, so a missed update also
   leaves the wiki out of date.
 - **One place per fact.** Explain each topic on one guide page and link to it
   from other pages instead of copying it. The installation commands are the one
   intended duplicate: every method in `README.md` must appear unchanged in
   [`docs/guide/INSTALLATION.md`](docs/guide/INSTALLATION.md), which also holds
-  the less common ones (such as installing from upstream `master`).
+  the less common ones (such as installing from upstream `main`).
 - **Linking.** Link to other guide pages with relative links such as
   `[MCP Tools](MCP-TOOLS.md#tools-by-category)`, and to other repository files
   with relative paths. Keep each page's single `# Title`: the wiki names the
@@ -495,7 +495,7 @@ them as described in [Crediting Issue Authors](#crediting-issue-authors).
 
 ## Pull Requests
 
-- Target `master` for bug fixes and stable features.
+- Target `main` for bug fixes and stable features.
 - Target `beta` for experimental or breaking changes.
 - Keep PRs focused — one logical change per PR.
 - Include test coverage for new behavior.

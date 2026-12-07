@@ -14,15 +14,15 @@ Choose one installation method:
 
 You can also download a [prebuilt binary](https://github.com/tokensave-dev/tokensave-cli/releases/latest) and add it to your `PATH`.
 
-### Installing from upstream master
+### Installing from upstream main
 
-To install the latest unreleased code directly from the upstream `master` branch instead of the published crates.io release:
+To install the latest unreleased code directly from the upstream `main` branch instead of the published crates.io release:
 
 ```bash
-cargo install --git https://github.com/tokensave-dev/tokensave-cli.git --branch master --locked --force
+cargo install --git https://github.com/tokensave-dev/tokensave-cli.git --branch main --locked --force
 ```
 
-This builds the current `master` branch from source. It may include changes not yet published in a stable release and requires the Rust toolchain.
+This builds the current `main` branch from source. It may include changes not yet published in a stable release and requires the Rust toolchain.
 
 ### Language tiers and release archives
 

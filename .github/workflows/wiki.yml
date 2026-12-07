@@ -2,7 +2,7 @@ name: Documentation
 
 # docs/guide/ is the single source of the user documentation; the GitHub Wiki
 # is generated from it (scripts/wiki/sync_wiki.py). Pull requests check links,
-# anchors and the wiki sidebar; pushes to master republish the wiki so it
+# anchors and the wiki sidebar; pushes to main republish the wiki so it
 # never drifts from the repository. Direct wiki edits are overwritten.
 on:
   pull_request:
@@ -13,7 +13,7 @@ on:
       - 'scripts/wiki/**'
       - '.github/workflows/wiki.yml'
   push:
-    branches: [master]
+    branches: [main]
     paths:
       - 'README.md'
       - 'CONTRIBUTING.md'
@@ -43,7 +43,7 @@ jobs:
   publish:
     needs: check
     # Only the upstream repository publishes; forks run the check job only.
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master' && github.repository == 'tokensave-dev/tokensave-cli'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.repository == 'tokensave-dev/tokensave-cli'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -66,7 +66,7 @@ jobs:
           python3 scripts/wiki/sync_wiki.py build
           --out "$RUNNER_TEMP/wiki"
           --repo "$GITHUB_REPOSITORY"
-          --ref master
+          --ref main
           --commit "$GITHUB_SHA"
       - name: Push changes
         working-directory: ${{ runner.temp }}/wiki
