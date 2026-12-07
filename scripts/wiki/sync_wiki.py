@@ -9,7 +9,7 @@ The documentation is published twice: as Markdown in docs/guide/ (versioned
 with the code and reviewed in pull requests) and as the GitHub Wiki (easy to
 browse). Keeping two hand-edited copies aligned does not work, so docs/guide/
 is the single source and the wiki is generated from it. The wiki workflow
-runs `build` and pushes the result on every change to master; nobody edits
+runs `build` and pushes the result on every change to main; nobody edits
 the wiki directly.
 
 Commands
@@ -50,7 +50,7 @@ GUIDE_DIR = "docs/guide"
 INDEX_PAGE = "README.md"
 CHECKED_FILES = ("README.md", "CONTRIBUTING.md")
 DEFAULT_REPO = "aovestdipaperino/tokensave"
-DEFAULT_REF = "master"
+DEFAULT_REF = "main"
 
 FENCE_RE = re.compile(r"^\s*(```|~~~)")
 HEADING_RE = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")

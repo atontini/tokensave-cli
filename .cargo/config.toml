@@ -21,6 +21,15 @@ CXXFLAGS = { value = "-DNDEBUG", force = false }
 # so a test that wants the maintenance path can still ask for it.
 TOKENSAVE_SKIP_AGENT_MAINTENANCE = { value = "1", force = false }
 
+# In-process MCP tests run the server's release check, which asks GitHub for
+# the newest release of this build's channel. Once a release newer than the
+# checkout exists (a `v8.0.0-rc.*` prerelease for a `7.18.0-beta.1` build), the
+# server adds an update notice to tool results and queues a
+# `notifications/message`, so tests that compare results or expect only
+# responses fail, and every run depends on the network. `force = false` so a
+# run that wants the check can still ask for it.
+TOKENSAVE_UPDATE_CHECK = { value = "0", force = false }
+
 # Test fixtures create real Git repositories and must not inherit developer
 # hooks such as the global hooks installed by `tokensave install` (#381).
 # This command-scope Git setting is inherited by every Git child process while

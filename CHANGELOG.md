@@ -7,6 +7,10 @@ and this project uses [maintenance-based versioning](TOKENSAVE-VERSIONING.md), n
 
 ## [Unreleased]
 
+### Changed
+
+- The repository's stable default branch is now `main` instead of `master`; the guidance, the installation guide and the workflows on `beta` now name it. Install unreleased stable code with `--branch main`.
+
 ### Security
 
 - **Resolve the RustSec advisories reported by `cargo audit` (Refs #960).** `cargo audit` no longer reports any vulnerable or unsound crate in `Cargo.lock`. Before this change it reported 20 vulnerabilities and 3 unsound crates.

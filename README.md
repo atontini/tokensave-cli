@@ -103,7 +103,7 @@ cargo build --release --locked
 
 The binary is `target/release/tokensave` (`tokensave.exe` on Windows); put it on your `PATH`.
 
-The beta includes database schema migrations that trigger a full reindex on first use, so try it on a disposable checkout first. Builds with isolated storage require a fresh beta initialization under `.tokensave/beta/`; see the [database compatibility guide](docs/DATABASE-COMPATIBILITY.md) before transitioning existing indexes. To go back to stable, reinstall with one of the commands on the [`master` README](https://github.com/aovestdipaperino/tokensave#1-install).
+The beta includes database schema migrations that trigger a full reindex on first use, so try it on a disposable checkout first. Builds with isolated storage require a fresh beta initialization under `.tokensave/beta/`; see the [database compatibility guide](docs/DATABASE-COMPATIBILITY.md) before transitioning existing indexes. To go back to stable, reinstall with one of the commands on the [`main` README](https://github.com/aovestdipaperino/tokensave#1-install).
 
 <details>
 <summary>Installation alternatives and language tiers</summary>
