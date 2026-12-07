@@ -4,7 +4,10 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+    # `master` keeps CI running on pull requests opened before the default
+    # branch was renamed to `main`, including the rename itself. GitHub
+    # retargets them to `main` after the rename; drop `master` then.
+    branches: [main, master]
   # Manual runs skip change detection and execute every job.
   workflow_dispatch:
 
