@@ -1099,7 +1099,10 @@ fn test_kilo_doctor_accepts_kilo_json_registration() {
     };
     KiloIntegration.healthcheck(&mut dc, &hctx);
     assert_eq!(dc.issues, 0, "kilo.json registration must pass doctor");
-    assert_eq!(dc.warnings, 0, "kilo.json registration must not warn");
+    // The registration itself does not warn; the two warnings are the
+    // missing rules file and `instructions` entry (#1255), which a
+    // hand-written registration does not have.
+    assert_eq!(dc.warnings, 2, "only the readiness checks warn");
 
     assert!(
         !config_dir.join("kilo.jsonc").exists(),
@@ -1110,6 +1113,124 @@ fn test_kilo_doctor_accepts_kilo_json_registration() {
         original,
         "doctor must not modify kilo.json"
     );
+}
+
+/// #1255: install also gives Kilo the rules (managed `tokensave.md` listed in
+/// `instructions`) and allows the server's tools, keeping the user's own
+/// entries; reinstall is idempotent and uninstall removes only what it added.
+#[test]
+fn test_kilo_install_wires_rules_and_permission() {
+    let dir = TempDir::new().expect("temp home");
+    let home = dir.path();
+    let config_dir = home.join(".config").join("kilo");
+    std::fs::create_dir_all(&config_dir).expect("create kilo config dir");
+    let config_path = config_dir.join("kilo.jsonc");
+    std::fs::write(
+        &config_path,
+        r#"{
+  // the user's own rules
+  "instructions": ["CONTRIBUTING.md"],
+  "permission": { "*": "ask", "bash": "allow", "tokensave_tokensave_context": "ask" }
+}
+"#,
+    )
+    .expect("seed kilo.jsonc");
+    let ctx = make_install_ctx(home);
+    let rules_path = config_dir.join("tokensave.md");
+    let entry = rules_path.to_string_lossy().into_owned();
+
+    KiloIntegration.install(&ctx).expect("install");
+    KiloIntegration.install(&ctx).expect("reinstall");
+    let config = load_jsonc_file(&config_path);
+    assert_eq!(
+        config["instructions"],
+        serde_json::json!(["CONTRIBUTING.md", entry]),
+        "the rules file is listed once, after the user's entries"
+    );
+    let rules = config["permission"].as_object().expect("permission object");
+    assert_eq!(
+        rules["tokensave_tokensave_search"], "allow",
+        "read-only tool allowed"
+    );
+    assert_eq!(
+        rules["tokensave_tokensave_context"], "ask",
+        "the user's choice is kept"
+    );
+    assert!(
+        !rules.contains_key("tokensave_tokensave_str_replace")
+            && !rules.contains_key("tokensave_*"),
+        "no write tool and no wildcard is approved"
+    );
+    assert!(
+        rules
+            .keys()
+            .last()
+            .is_some_and(|k| k.starts_with("tokensave_")),
+        "the grants come last, since Kilo applies the last match"
+    );
+    assert_eq!(rules["*"], "ask");
+    let body = std::fs::read_to_string(&rules_path).expect("rules file");
+    assert!(
+        body.contains("tokensave_tokensave_context"),
+        "Kilo overlay present"
+    );
+
+    let mut dc = DoctorCounters::new();
+    let hctx = HealthcheckContext {
+        home: home.to_path_buf(),
+        project_path: home.join("other-project"),
+    };
+    KiloIntegration.healthcheck(&mut dc, &hctx);
+    assert_eq!(
+        (dc.issues, dc.warnings),
+        (0, 0),
+        "a fresh install is healthy"
+    );
+
+    KiloIntegration.uninstall(&ctx).expect("uninstall");
+    let config = load_jsonc_file(&config_path);
+    assert_eq!(
+        config["instructions"],
+        serde_json::json!(["CONTRIBUTING.md"])
+    );
+    assert_eq!(
+        config["permission"],
+        serde_json::json!({ "*": "ask", "bash": "allow", "tokensave_tokensave_context": "ask" })
+    );
+    assert!(config["mcp"].get("tokensave").is_none());
+    assert!(!rules_path.exists(), "managed rules file removed");
+}
+
+/// A single-string `permission` is the user's whole policy: install leaves it.
+#[test]
+fn test_kilo_install_keeps_string_permission() {
+    let dir = TempDir::new().expect("temp home");
+    let home = dir.path();
+    let config_dir = home.join(".config").join("kilo");
+    std::fs::create_dir_all(&config_dir).expect("create kilo config dir");
+    let config_path = config_dir.join("kilo.jsonc");
+    std::fs::write(&config_path, r#"{"permission":"ask"}"#).expect("seed kilo.jsonc");
+    KiloIntegration
+        .install(&make_install_ctx(home))
+        .expect("install");
+    assert_eq!(load_jsonc_file(&config_path)["permission"], "ask");
+}
+
+/// `manage_permissions = false` leaves Kilo's `permission` alone (#1067).
+#[test]
+fn test_kilo_install_respects_manage_permissions_off() {
+    let dir = TempDir::new().expect("temp home");
+    let home = dir.path();
+    let cfg_dir = home.join(".tokensave");
+    std::fs::create_dir_all(&cfg_dir).expect("create .tokensave");
+    std::fs::write(cfg_dir.join("config.toml"), "manage_permissions = false\n")
+        .expect("write manage_permissions = false");
+    KiloIntegration
+        .install(&make_install_ctx(home))
+        .expect("install");
+    let config = load_jsonc_file(&home.join(".config").join("kilo").join("kilo.jsonc"));
+    assert!(config.get("permission").is_none(), "no permission written");
+    assert!(config["mcp"].get("tokensave").is_some());
 }
 
 /// Both Kilo configs exist: a registration in either one counts, and a

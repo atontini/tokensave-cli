@@ -9,6 +9,15 @@
 //! `kilo.jsonc`, with `kilo.jsonc` taking precedence. Install only writes
 //! `kilo.jsonc`; the doctor check, `has_tokensave` and uninstall also handle a
 //! registration found in `kilo.json` (#1259).
+//!
+//! Registering the server alone left the model with the tools but no reason
+//! to use them (#1255). Install therefore also writes the managed rules file
+//! `~/.config/kilo/tokensave.md`, lists it in the `instructions` array, and
+//! (unless `manage_permissions` is off) allows the read-only tools by exact
+//! name in `permission`, with Kilo's `{server}_{tool}` naming. Kilo
+//! plugins (`tool.execute.before`) could steer native searches, but whether
+//! that hook sees MCP calls is undocumented, so no guardrail is installed and
+//! doctor says so.
 
 use std::path::Path;
 
@@ -32,6 +41,122 @@ const KILO_JSONC_FILE: &str = "kilo.jsonc";
 /// Plain JSON global config that Kilo also reads. The installer never writes
 /// it, but a user may have registered tokensave there.
 const KILO_JSON_FILE: &str = "kilo.json";
+
+/// Managed rules file, next to the config and referenced by absolute path
+/// from `instructions`: Kilo does not document what a relative entry is
+/// resolved against.
+const RULES_FILE: &str = "tokensave.md";
+
+/// Kilo names an MCP tool `{server}_{tool}`: this server's tools are
+/// `tokensave_<tool name>` in `permission`.
+const PERMISSION_PREFIX: &str = "tokensave_";
+const PERMISSION_ALLOW: &str = "allow";
+/// A blanket rule an earlier hand-written config may hold. Never written by
+/// install, since it would approve write tools; removed by a reset.
+const PERMISSION_WILDCARD: &str = "tokensave_*";
+
+fn kilo_rules_path(home: &Path) -> std::path::PathBuf {
+    kilo_config_dir(home).join(RULES_FILE)
+}
+
+fn instructions_entry(home: &Path) -> String {
+    kilo_rules_path(home).to_string_lossy().into_owned()
+}
+
+/// Adds `entry` to the `instructions` array, creating it if needed. Returns
+/// whether it changed. A non-array value is the user's: left alone.
+fn add_instructions_entry(settings: &mut serde_json::Value, entry: &str) -> bool {
+    match settings.get_mut("instructions") {
+        None => {
+            settings["instructions"] = json!([entry]);
+            true
+        }
+        Some(serde_json::Value::Array(items)) => {
+            if items.iter().any(|v| v.as_str() == Some(entry)) {
+                false
+            } else {
+                items.push(json!(entry));
+                true
+            }
+        }
+        Some(_) => false,
+    }
+}
+
+/// Removes `entry` from `instructions`, dropping an emptied array.
+fn remove_instructions_entry(settings: &mut serde_json::Value, entry: &str) -> bool {
+    let Some(items) = settings
+        .get_mut("instructions")
+        .and_then(serde_json::Value::as_array_mut)
+    else {
+        return false;
+    };
+    let before = items.len();
+    items.retain(|v| v.as_str() != Some(entry));
+    let removed = items.len() != before;
+    if removed && items.is_empty() {
+        if let Some(obj) = settings.as_object_mut() {
+            obj.remove("instructions");
+        }
+    }
+    removed
+}
+
+/// Allows each tool in `approved` (exact MCP tool names) unless the user
+/// already set a rule for it. A `permission` that is a single string
+/// (`"allow"` / `"ask"` for everything) is the user's policy: left alone.
+/// `reset` first drops `TokenSave` grants that say `allow`, including a
+/// blanket `tokensave_*`, as `--reset-tool-approvals` does for other agents.
+fn add_permissions(settings: &mut serde_json::Value, approved: &[String], reset: bool) -> bool {
+    if settings.get("permission").is_none() {
+        settings["permission"] = json!({});
+    }
+    let Some(rules) = settings
+        .get_mut("permission")
+        .and_then(serde_json::Value::as_object_mut)
+    else {
+        return false;
+    };
+    let mut changed = false;
+    if reset {
+        let before = rules.len();
+        rules.retain(|key, value| {
+            !(key.starts_with(PERMISSION_PREFIX) && value.as_str() == Some(PERMISSION_ALLOW))
+        });
+        changed |= rules.len() != before;
+    }
+    for name in approved {
+        // Kilo applies the last matching rule, so new entries go last.
+        let key = format!("{PERMISSION_PREFIX}{name}");
+        if !rules.contains_key(&key) {
+            rules.insert(key, json!(PERMISSION_ALLOW));
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// Removes every `TokenSave` grant that still says `allow`: the exact entries
+/// install adds, and a blanket `tokensave_*`. Other values are the user's.
+fn remove_permissions(settings: &mut serde_json::Value) -> bool {
+    let Some(rules) = settings
+        .get_mut("permission")
+        .and_then(serde_json::Value::as_object_mut)
+    else {
+        return false;
+    };
+    let before = rules.len();
+    rules.retain(|key, value| {
+        !(key.starts_with(PERMISSION_PREFIX) && value.as_str() == Some(PERMISSION_ALLOW))
+    });
+    let removed = rules.len() != before;
+    if removed && rules.is_empty() {
+        if let Some(obj) = settings.as_object_mut() {
+            obj.remove("permission");
+        }
+    }
+    removed
+}
 
 fn kilo_config_path(home: &Path) -> std::path::PathBuf {
     kilo_config_dir(home).join(KILO_JSONC_FILE)
@@ -91,12 +216,37 @@ impl AgentIntegration for KiloIntegration {
             "command": [bin, "serve"],
             "enabled": true
         });
+        let rules_path = kilo_rules_path(&ctx.home);
+        let rules_managed = crate::agents::rules_management_enabled();
+        if rules_managed {
+            add_instructions_entry(&mut settings, &instructions_entry(&ctx.home));
+        }
+        let permissions_managed = crate::agents::permissions_management_enabled(&ctx.home);
+        let approved = crate::agents::approved_tool_names(&ctx.tool_permissions);
+        if permissions_managed {
+            add_permissions(&mut settings, &approved, ctx.force_permission_style);
+        }
 
         safe_write_json_file(&config_path, &settings, backup.as_deref())?;
         crate::agent_note!(
             "\x1b[32m✔\x1b[0m Added tokensave MCP server to {}",
             config_path.display()
         );
+        if permissions_managed {
+            crate::agent_note!(
+                "\x1b[32m✔\x1b[0m Allowed {} read-only tokensave tools in {}",
+                approved.len(),
+                config_path.display()
+            );
+        } else {
+            crate::agent_note!("{PERMISSIONS_USER_MANAGED_NOTE}");
+        }
+        if write_managed_rules_file(&rules_path, &rules_for_agent("kilo")?)? {
+            crate::agent_note!(
+                "\x1b[32m✔\x1b[0m Wrote tokensave rules to {}",
+                rules_path.display()
+            );
+        }
 
         crate::agent_note!();
         crate::agent_note!("Setup complete. Next steps:");
@@ -107,11 +257,19 @@ impl AgentIntegration for KiloIntegration {
 
     fn uninstall(&self, ctx: &InstallContext) -> Result<()> {
         let config_path = kilo_config_path(&ctx.home);
+        let entry = instructions_entry(&ctx.home);
+        let permissions_managed = crate::agents::permissions_management_enabled(&ctx.home);
+        for path in kilo_registration_paths(&ctx.home) {
+            if path.exists() {
+                uninstall_settings(&path, &entry, permissions_managed);
+            }
+        }
         uninstall_mcp_server(&config_path);
         let json_path = kilo_json_path(&ctx.home);
         if json_path.exists() {
             uninstall_mcp_server(&json_path);
         }
+        remove_managed_rules_file(&kilo_rules_path(&ctx.home));
 
         crate::agent_note!();
         crate::agent_note!("Uninstall complete. Tokensave has been removed from Kilo CLI.");
@@ -124,15 +282,31 @@ impl AgentIntegration for KiloIntegration {
         ctx: &InstallContext,
         plan: &mut crate::agents::uninstall::UninstallPlan,
     ) -> Result<()> {
-        let config_path = kilo_config_path(&ctx.home);
-        plan.mcp(&config_path, &["mcp"], true);
-        plan.mcp(&kilo_json_path(&ctx.home), &["mcp"], true);
+        let entry = instructions_entry(&ctx.home);
+        let permissions_managed = crate::agents::permissions_management_enabled(&ctx.home);
+        for path in kilo_registration_paths(&ctx.home) {
+            let entry = entry.clone();
+            plan.json(
+                "MCP server, instructions reference and tool permission",
+                &path,
+                true,
+                move |config| {
+                    let mcp = crate::agents::uninstall::remove_mcp(config, &["mcp"]);
+                    let instructions = crate::agents::rules_management_enabled()
+                        && remove_instructions_entry(config, &entry);
+                    let permission = permissions_managed && remove_permissions(config);
+                    mcp || instructions || permission
+                },
+            );
+        }
+        plan.managed_rules(&kilo_rules_path(&ctx.home));
         Ok(())
     }
 
     fn healthcheck(&self, dc: &mut DoctorCounters, ctx: &HealthcheckContext) {
         crate::agent_note!("\n\x1b[1mKilo CLI integration\x1b[0m");
         doctor_check_settings(dc, &ctx.home);
+        doctor_check_readiness(dc, &ctx.home);
     }
 
     fn is_detected(&self, home: &Path) -> bool {
@@ -153,6 +327,20 @@ impl AgentIntegration for KiloIntegration {
 // ---------------------------------------------------------------------------
 // Uninstall helpers
 // ---------------------------------------------------------------------------
+
+/// Removes the instructions entry and permission rule install added.
+fn uninstall_settings(config_path: &Path, entry: &str, permissions_managed: bool) {
+    let mut settings = load_jsonc_file(config_path);
+    let instructions = crate::agents::rules_management_enabled()
+        && remove_instructions_entry(&mut settings, entry);
+    let permission = permissions_managed && remove_permissions(&mut settings);
+    if (instructions || permission) && backup_and_write_json(config_path, &settings) {
+        crate::agent_note!(
+            "\x1b[32m✔\x1b[0m Removed tokensave instructions and permission from {}",
+            config_path.display()
+        );
+    }
+}
 
 fn uninstall_mcp_server(config_path: &Path) {
     if !config_path.exists() {
@@ -231,4 +419,87 @@ fn doctor_check_settings(dc: &mut DoctorCounters, home: &Path) {
         "MCP server NOT registered in {} — run `tokensave install --agent kilo`",
         first.display()
     ));
+}
+
+/// Whether every read-only tool is allowed by some Kilo config.
+fn doctor_check_permissions(dc: &mut DoctorCounters, configs: &[serde_json::Value]) {
+    let allowed = |name: &String| {
+        configs.iter().any(|c| match c.get("permission") {
+            Some(serde_json::Value::String(all)) => all == PERMISSION_ALLOW,
+            Some(serde_json::Value::Object(rules)) => [
+                format!("{PERMISSION_PREFIX}{name}"),
+                PERMISSION_WILDCARD.to_string(),
+            ]
+            .iter()
+            .any(|key| rules.get(key).and_then(|v| v.as_str()) == Some(PERMISSION_ALLOW)),
+            _ => false,
+        })
+    };
+    let missing = crate::agents::read_only_tool_names()
+        .iter()
+        .filter(|name| !allowed(name))
+        .count();
+    if missing == 0 {
+        dc.pass("Read-only tokensave tools allowed in \"permission\"");
+    } else {
+        dc.info(&format!(
+            "{missing} read-only tokensave tool(s) not allowed in \"permission\" — Kilo asks \
+             before those calls; `tokensave install --agent kilo` adds them"
+        ));
+    }
+}
+
+/// What decides whether the model uses the tools, beyond registration
+/// (#1255): the rules file and its `instructions` entry, the tool
+/// permission, and what doctor cannot check.
+fn doctor_check_readiness(dc: &mut DoctorCounters, home: &Path) {
+    let configs: Vec<serde_json::Value> = kilo_registration_paths(home)
+        .iter()
+        .filter(|p| p.exists())
+        .map(|p| load_jsonc_file(p))
+        .collect();
+    if configs.is_empty() {
+        return;
+    }
+
+    if crate::agents::rules_management_enabled() {
+        let rules_path = kilo_rules_path(home);
+        if rules_path.exists() {
+            check_managed_rules_file(dc, &rules_path, "kilo");
+        } else {
+            dc.warn(&format!(
+                "{} missing — Kilo gets no TokenSave guidance; run `tokensave install --agent kilo`",
+                rules_path.display()
+            ));
+        }
+        let entry = instructions_entry(home);
+        let wired = configs.iter().any(|c| {
+            c.get("instructions")
+                .and_then(|v| v.as_array())
+                .is_some_and(|items| items.iter().any(|v| v.as_str() == Some(entry.as_str())))
+        });
+        if wired {
+            dc.pass("\"instructions\" includes tokensave.md");
+        } else {
+            dc.warn(
+                "\"instructions\" does not list tokensave.md — run `tokensave install --agent kilo`",
+            );
+        }
+    } else {
+        dc.info("Rules are user-managed (manage_rules = false): not checked");
+    }
+
+    if crate::agents::permissions_management_enabled(home) {
+        doctor_check_permissions(dc, &configs);
+    } else {
+        dc.pass(PERMISSIONS_USER_MANAGED_DOCTOR);
+    }
+
+    dc.info(
+        "Search guardrail: not installed (Kilo plugin hooks are not verified to see MCP calls)",
+    );
+    dc.info(
+        "Not verified by doctor: that the model sees and calls the tools — run `kilo mcp list`, \
+         then ask a fresh session to call tokensave_tokensave_status",
+    );
 }
