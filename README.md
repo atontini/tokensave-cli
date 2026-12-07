@@ -180,8 +180,7 @@ from any subdirectory of the project. See
 
 ## Documentation
 
-The full documentation lives in [`docs/guide/`](docs/guide/README.md) and is
-mirrored to the [GitHub Wiki](https://github.com/tokensave-dev/tokensave/wiki).
+The full documentation is available at [docs.tokensave.dev](https://docs.tokensave.dev/).
 
 | Topic | What it covers |
 |---|---|
