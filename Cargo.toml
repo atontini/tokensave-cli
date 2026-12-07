@@ -305,6 +305,9 @@ path = "tests/core_default_host_version_test.rs"
 # `tests/vendored_libsql_test.rs` fails if the two drift apart.
 [patch.crates-io]
 libsql = { path = "vendor/libsql" }
+# TEMPORARY, remove before merge: builds against tokensave-dev/tokensave-mcp#27
+# (Kilo CLI guardrail decision) until a tokensave-mcp release contains it.
+tokensave-mcp = { git = "https://github.com/atontini/tokensave-mcp.git", branch = "feat/kilo-pre-tool-use" }
 
 # Faster test compilation, reduced debuginfo bloat (216.7 MiB vs 395.3 MiB per test binary, -45%),
 # while preserving line tables for backtraces and panic locations.

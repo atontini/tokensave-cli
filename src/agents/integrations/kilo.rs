@@ -14,10 +14,14 @@
 //! to use them (#1255). Install therefore also writes the managed rules file
 //! `~/.config/kilo/tokensave.md`, lists it in the `instructions` array, and
 //! (unless `manage_permissions` is off) allows the read-only tools by exact
-//! name in `permission`, with Kilo's `{server}_{tool}` naming. Kilo
-//! plugins (`tool.execute.before`) could steer native searches, but whether
-//! that hook sees MCP calls is undocumented, so no guardrail is installed and
-//! doctor says so.
+//! name in `permission`, with Kilo's `{server}_{tool}` naming.
+//!
+//! Kilo has no shell hooks, but it calls a plugin's `tool.execute.before` for
+//! native and MCP tool calls alike (#1392). Install writes the managed plugin
+//! `~/.config/kilo/plugin/tokensave.ts` (`kilo_plugin.ts`), which relays the
+//! native `grep`, `glob` and `bash` calls to `hook-kilo-pre-tool-use` and
+//! blocks a code-symbol search the same way the Pi extension does. The
+//! classification stays in Rust.
 
 use std::path::Path;
 
@@ -57,6 +61,85 @@ const PERMISSION_WILDCARD: &str = "tokensave_*";
 
 fn kilo_rules_path(home: &Path) -> std::path::PathBuf {
     kilo_config_dir(home).join(RULES_FILE)
+}
+
+/// Directory of a Kilo config directory that Kilo loads `*.ts` and `*.js`
+/// plugins from (it also accepts `plugins`).
+const PLUGIN_DIR: &str = "plugin";
+
+/// Managed guardrail plugin file name.
+const PLUGIN_FILE: &str = "tokensave.ts";
+
+/// First line of the managed plugin, used to refuse overwriting or deleting a
+/// file tokensave did not write.
+const PLUGIN_MARKER: &str = "// tokensave-managed plugin";
+
+/// The plugin source, with `__TOKENSAVE_BIN__` standing in for the binary.
+const PLUGIN_SOURCE: &str = include_str!("kilo_plugin.ts");
+
+/// Placeholder in [`PLUGIN_SOURCE`] for the JSON-quoted binary path.
+const PLUGIN_BIN_PLACEHOLDER: &str = "\"__TOKENSAVE_BIN__\"";
+
+fn kilo_plugin_dir(home: &Path) -> std::path::PathBuf {
+    kilo_config_dir(home).join(PLUGIN_DIR)
+}
+
+fn kilo_plugin_path(home: &Path) -> std::path::PathBuf {
+    kilo_plugin_dir(home).join(PLUGIN_FILE)
+}
+
+/// Renders the managed plugin for a given binary path.
+fn kilo_plugin_source(tokensave_bin: &str) -> String {
+    let bin = serde_json::Value::String(tokensave_bin.to_string()).to_string();
+    PLUGIN_SOURCE.replace(PLUGIN_BIN_PLACEHOLDER, &bin)
+}
+
+/// Writes the guardrail plugin, or refreshes it when it is ours.
+///
+/// A file at that path that tokensave did not write is left alone: it is the
+/// user's plugin, and replacing it would silently delete their behaviour.
+fn install_guardrail_plugin(home: &Path, tokensave_bin: &str) -> Result<()> {
+    let path = kilo_plugin_path(home);
+    let body = kilo_plugin_source(tokensave_bin);
+
+    if let Ok(existing) = std::fs::read_to_string(&path) {
+        if existing == body {
+            return Ok(());
+        }
+        if !existing.starts_with(PLUGIN_MARKER) {
+            crate::agent_note!(
+                "  {} exists and was not written by tokensave, leaving it unchanged",
+                path.display()
+            );
+            return Ok(());
+        }
+    }
+
+    std::fs::create_dir_all(kilo_plugin_dir(home))?;
+    std::fs::write(&path, &body)?;
+    crate::agent_note!(
+        "\x1b[32m✔\x1b[0m Added search guardrail plugin to {}",
+        path.display()
+    );
+    Ok(())
+}
+
+/// Removes the guardrail plugin, and its directory when tokensave's file was
+/// the only one in it.
+fn uninstall_guardrail_plugin(home: &Path) {
+    let path = kilo_plugin_path(home);
+    let is_ours = std::fs::read_to_string(&path).is_ok_and(|c| c.starts_with(PLUGIN_MARKER));
+    if is_ours && std::fs::remove_file(&path).is_ok() {
+        crate::agent_note!(
+            "\x1b[32m✔\x1b[0m Removed guardrail plugin {}",
+            path.display()
+        );
+        let dir = kilo_plugin_dir(home);
+        let is_empty = std::fs::read_dir(&dir).is_ok_and(|mut e| e.next().is_none());
+        if is_empty {
+            std::fs::remove_dir(&dir).ok();
+        }
+    }
 }
 
 fn instructions_entry(home: &Path) -> String {
@@ -243,6 +326,7 @@ impl AgentIntegration for KiloIntegration {
         }
         // `write_managed_rules_file` reports the write itself.
         write_managed_rules_file(&rules_path, &rules_for_agent("kilo")?)?;
+        install_guardrail_plugin(&ctx.home, &bin)?;
 
         crate::agent_note!();
         crate::agent_note!("Setup complete. Next steps:");
@@ -266,6 +350,7 @@ impl AgentIntegration for KiloIntegration {
             uninstall_mcp_server(&json_path);
         }
         remove_managed_rules_file(&kilo_rules_path(&ctx.home));
+        uninstall_guardrail_plugin(&ctx.home);
 
         crate::agent_note!();
         crate::agent_note!("Uninstall complete. Tokensave has been removed from Kilo CLI.");
@@ -296,6 +381,11 @@ impl AgentIntegration for KiloIntegration {
             );
         }
         plan.managed_rules(&kilo_rules_path(&ctx.home));
+        plan.inspect("Guardrail plugin", &kilo_plugin_path(&ctx.home), |text| {
+            Ok(text
+                .starts_with(PLUGIN_MARKER)
+                .then_some(crate::agents::uninstall::Removal::Delete))
+        });
         Ok(())
     }
 
@@ -491,11 +581,43 @@ fn doctor_check_readiness(dc: &mut DoctorCounters, home: &Path) {
         dc.pass(PERMISSIONS_USER_MANAGED_DOCTOR);
     }
 
-    dc.info(
-        "Search guardrail: not installed (Kilo plugin hooks are not verified to see MCP calls)",
-    );
+    doctor_check_plugin(dc, home, &configs);
     dc.info(
         "Not verified by doctor: that the model sees and calls the tools — run `kilo mcp list`, \
          then ask a fresh session to call tokensave_tokensave_status",
     );
+}
+
+/// Checks that the guardrail plugin is installed and current, comparing it
+/// against the binary the registered MCP server runs.
+fn doctor_check_plugin(dc: &mut DoctorCounters, home: &Path, configs: &[serde_json::Value]) {
+    let path = kilo_plugin_path(home);
+    let Ok(contents) = std::fs::read_to_string(&path) else {
+        dc.warn(&format!(
+            "{} not found — install the search guardrail with `tokensave install --agent kilo`",
+            path.display()
+        ));
+        return;
+    };
+    if !contents.starts_with(PLUGIN_MARKER) {
+        dc.info(&format!(
+            "{} was not written by tokensave: search guardrail not managed",
+            path.display()
+        ));
+        return;
+    }
+    let registered_bin = configs.iter().find_map(|c| {
+        c.pointer("/mcp/tokensave/command/0")
+            .and_then(serde_json::Value::as_str)
+    });
+    match registered_bin {
+        None => dc.warn("cannot verify the guardrail plugin without a registered binary"),
+        Some(bin) if contents == kilo_plugin_source(bin) => {
+            dc.pass(&format!("Search guardrail installed ({})", path.display()));
+        }
+        Some(_) => dc.fail(&format!(
+            "Search guardrail at {} is stale — reinstall it with `tokensave install --agent kilo`",
+            path.display()
+        )),
+    }
 }

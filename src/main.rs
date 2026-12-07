@@ -1732,6 +1732,12 @@ async fn run(cli: Cli) -> tokensave::errors::Result<()> {
         Commands::HookPiStop => {
             tokensave::accounting::receipt::hook_pi_stop().await;
         }
+        Commands::HookKiloPreToolUse => {
+            let code = tokensave::hooks::hook_kilo_pre_tool_use();
+            if code != 0 {
+                process::exit(code);
+            }
+        }
         Commands::Serve {
             path,
             timings,
@@ -2388,6 +2394,7 @@ fn should_skip_agent_install_maintenance(command: &Commands) -> bool {
             | Commands::HookDroidPreToolUse
             | Commands::HookPiPreToolUse
             | Commands::HookPiStop
+            | Commands::HookKiloPreToolUse
     )
 }
 
@@ -2720,6 +2727,7 @@ mod startup_tests {
             Commands::HookDroidPreToolUse,
             Commands::HookPiPreToolUse,
             Commands::HookPiStop,
+            Commands::HookKiloPreToolUse,
         ] {
             assert!(
                 should_skip_agent_install_maintenance(&command),
