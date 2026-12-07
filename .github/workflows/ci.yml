@@ -32,15 +32,26 @@ jobs:
       contents: read
       pull-requests: read # paths-filter lists PR files through the API
     outputs:
-      fmt: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.fmt == 'true' }}
-      check: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.check == 'true' }}
-      clippy: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.clippy == 'true' }}
-      test: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.test == 'true' }}
-      pi: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.pi == 'true' }}
-      agent_bench: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.agent_bench == 'true' }}
-      caveman_bench: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.caveman_bench == 'true' }}
+      fmt: ${{ steps.noncode.outputs.skip_checks != 'true' && (github.event_name == 'workflow_dispatch' || steps.filter.outputs.fmt == 'true') }}
+      check: ${{ steps.noncode.outputs.skip_checks != 'true' && (github.event_name == 'workflow_dispatch' || steps.filter.outputs.check == 'true') }}
+      clippy: ${{ steps.noncode.outputs.skip_checks != 'true' && (github.event_name == 'workflow_dispatch' || steps.filter.outputs.clippy == 'true') }}
+      test: ${{ steps.noncode.outputs.skip_checks != 'true' && (github.event_name == 'workflow_dispatch' || steps.filter.outputs.test == 'true') }}
+      pi: ${{ steps.noncode.outputs.skip_checks != 'true' && (github.event_name == 'workflow_dispatch' || steps.filter.outputs.pi == 'true') }}
+      agent_bench: ${{ steps.noncode.outputs.skip_checks != 'true' && (github.event_name == 'workflow_dispatch' || steps.filter.outputs.agent_bench == 'true') }}
+      caveman_bench: ${{ steps.noncode.outputs.skip_checks != 'true' && (github.event_name == 'workflow_dispatch' || steps.filter.outputs.caveman_bench == 'true') }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      # A change that touches no code (documentation, or a release PR that
+      # bumps only the crate version) skips every gated job: the code it
+      # ships was already tested when it merged. See the script for the
+      # exact rules. Any other change goes through the filters below.
+      - id: noncode
+        if: github.event_name != 'workflow_dispatch'
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+        run: bash .github/scripts/non-code-only.sh "$BASE" HEAD >> "$GITHUB_OUTPUT"
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: filter
         if: github.event_name != 'workflow_dispatch'
