@@ -1,5 +1,10 @@
 # Database evaluation progress
 
+> The harness, scripts and raw results this page refers to moved to
+> [tokensave-benchmarks](https://github.com/tokensave-dev/tokensave-benchmarks) (#1371). Paths such as `benchmarks/...` and
+> `benches/...` below are relative to that repository; recorded results are
+> under its `historical/` directory.
+
 Tracks the multi-PR investigation for #739 (Turso), #741 (embedded backends)
 and #742 (client/server backends). Status changes here only when GitHub
 confirms them. A merged PR does not complete an issue; issue closure is left to

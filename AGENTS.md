@@ -460,7 +460,7 @@ settings such as `auto_init`, `caveman_compatibility` and
 
 TokenSave has adopted [Google's Rust Style Guide](https://google.github.io/styleguide/rustguide.html)
 for Rust code on `master` (#845). It applies to every new or modified Rust
-file in `src/`, `tests/`, `benches/`, `examples/` and `build.rs`. `vendor/`,
+file in `src/`, `tests/`, `examples/` and `build.rs`. `vendor/`,
 the `codegraph/` submodule and generated or vendored grammar sources are
 excluded. This section is an intentional difference between the branches. Do
 not copy it, the matching CONTRIBUTING.md section or the style cleanup to
@@ -547,7 +547,6 @@ portable string formats, and documented path-syntax test fixtures.
 - `cargo fmt --all -- --check`.
 - RustSec advisories: `cargo audit` (install with `cargo install cargo-audit --locked`) from the repository root. `.cargo/audit.toml` sets the policy and lists ignored advisories, each with a written rationale and tracking issue. `.github/workflows/advisories.yml` runs it daily on `master` and `beta` and on changes to `Cargo.lock`/`Cargo.toml`; it is not part of `CI OK`. Run it locally when a change adds or upgrades dependencies, and report new findings in the PR.
 - Pi extension prompt/relay tests: `node --experimental-strip-types --test tests/pi_extension_test.mjs` (Node 22.6+ with TypeScript stripping support; separate from Cargo tests; run by the `Pi extension` CI job).
-- Python comparison benchmark tests: `python3 -B -m unittest discover -s benchmarks/tests -v` (POSIX, Python 3.12 in CI; no repository downloads or benchmark binaries; run by the `Python comparison benchmark` CI job).
 - Documentation checks: `python3 scripts/wiki/sync_wiki.py check` (links, anchors, wiki sidebar) and `python3 -m unittest discover -s scripts/wiki`; preview the wiki with `python3 scripts/wiki/sync_wiki.py build --out /tmp/tokensave-wiki`. Run by `.github/workflows/wiki.yml`, separate from Cargo tests.
 - Windows Cargo upgrade tests: after building the `tokensave` binary, set `TOKENSAVE_TEST_EXE` to its path and run `python tests/windows_cargo_upgrade_test.py`. The tests use disposable install roots and a local Cargo fixture.
 - `src/lib.rs` denies `clippy::all`, `clippy::unwrap_used`, and `clippy::expect_used`, and warns on `clippy::pedantic` — avoid `unwrap()`/`expect()` in library code.
@@ -569,10 +568,10 @@ portable string formats, and documented path-syntax test fixtures.
 - Tree-sitter grammar AddressSanitizer evaluation (#958): `python3 scripts/grammar-sanitizer/grammar_sanitizer.py --work-dir /private/dir --output /private/result.json`; see `scripts/grammar-sanitizer/README.md`. Requires Linux, the pinned nightly and a private work directory outside every checkout. It is manual and informational; the `workflow_dispatch` workflow is never part of normal CI. Preserve the JSON and logs, report resource costs and limitations, and open separate issues for confirmed native crashes with sensitive inputs removed.
 - Pi real-model routing evaluation: `python3 scripts/pi-eval/run.py --help`; see `scripts/pi-eval/README.md` for the pinned Pi 1.4.0 environment, provider prerequisites, paid-run scope and evidence limits. Offline runner checks: `python3 -m unittest discover -s tests/pi-eval -p 'test_*.py' -v` and `node --test tests/pi-eval/observer_test.mjs`. These checks do not establish model behavior.
 
-- Criterion bench against large real repos: `TOKENSAVE_BENCH_REPOS_DIR=~/tokensave-bench-cache cargo bench --bench large_repos`. Without `TOKENSAVE_BENCH_REPOS_DIR` it registers zero benchmarks. Filter with `cargo bench --bench large_repos -- 'scipy/tokensave_search'`. Repos and pinned refs are in `benches/repos.rs`; delete the `<repo>/.bench-ref` marker to force a re-fetch.
+- Criterion benchmarks, the database workload harness, the retrieval, MCP footprint and startup scripts, the token-savior comparison and their recorded results live in [tokensave-benchmarks](https://github.com/tokensave-dev/tokensave-benchmarks) (moved in #1371). Change and run them there; this repository keeps `tokensave bench` and its default query set (`src/resources/default-bench-queries.toml`).
 - MCP test-matrix probe: `cargo build --release --bin tokensave && python3 scripts/mcp_probe/probe.py && python3 scripts/mcp_probe/build_matrix.py > matrix.md`. `scripts/mcp_probe/repos.toml` lists target repos (override with `TOKENSAVE_PROBE_REPOS`).
 - `tokensave bench` is a separate CLI benchmark (fixed query set, retrieval-savings report).
-- MCP footprint baseline (#917): `python3 benchmarks/mcp_footprint.py --binary target/release/tokensave --repo . --rev <commit> --output-dir benchmarks/mcp-footprint`. Stdlib only, any OS; optional `tiktoken` adds token counts. Results feed `docs/MCP-FOOTPRINT-BASELINE.md`; when a change moves the default `tools/list` or `initialize` instructions size, update that report and `DEFAULT_FOOTPRINT_BYTES` in `src/mcp/server.rs` together, with a reason in the PR.
+- MCP footprint baseline (#917): measured with `benchmarks/mcp_footprint.py` in [tokensave-benchmarks](https://github.com/tokensave-dev/tokensave-benchmarks). Results feed `docs/MCP-FOOTPRINT-BASELINE.md`; when a change moves the default `tools/list` or `initialize` instructions size, update that report and `DEFAULT_FOOTPRINT_BYTES` in tokensave-mcp together, with a reason in the PR.
 
 ## Experimental Graphify export (master candidate)
 
@@ -679,7 +678,7 @@ integration tests. See [the integration guide](docs/TOKENSAVE-CORE.md).
 - `TOKENSAVE_MANAGE_PERMISSIONS` — per-run override of the user-level `manage_permissions` setting (#1067; same parsing). When off, every agent integration leaves its tool approvals (Claude `permissions.allow`, Codex `approval_mode`, Gemini/Qwen `trust`, Kiro `allowedTools`) alone; check `crate::agents::permissions_management_enabled` before writing or removing one.
 - `TOKENSAVE_USER_CONFIG_DIR` — optional absolute override for machine configuration files and locks, used by isolated release smoke runs. Set the agent home separately for isolated integration configuration.
 - `TOKENSAVE_STATE_DIR` — base directory for project state (#919), overriding `state_dir` in `~/.tokensave/config.toml`; empty selects the in-repo `.tokensave/` default. Resolution lives in `tokensave-core/src/state_dir.rs` behind `config::get_tokensave_dir`; home-directory (global) state must use `config::get_global_tokensave_dir`, which is never relocated. `.cargo/config.toml` sets it empty (`force = false`) so tests ignore a developer's `state_dir`.
-- Bench vars: `TOKENSAVE_BENCH_REPOS_DIR` (required), `TOKENSAVE_BENCH_REPOS`, `TOKENSAVE_BENCH_SKIP_CLONE`; probe: `TOKENSAVE_PROBE_REPOS`.
+- Probe var: `TOKENSAVE_PROBE_REPOS`.
 
 ## Gotchas and workflow quirks
 

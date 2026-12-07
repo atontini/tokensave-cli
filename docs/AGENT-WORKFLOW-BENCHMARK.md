@@ -155,7 +155,7 @@ tokensave-guided).
    trials. The tool definitions and instructions carried on every turn are the
    likely source, as in the pilot; this run did not measure them separately.
 4. **Context retrieval vs end-to-end.** The retrieval benchmark
-   ([`benchmarks/retrieval/`](../benchmarks/retrieval/README.md)) shows 96–98%
+   ([`benchmarks/retrieval/`](https://github.com/tokensave-dev/tokensave-benchmarks/blob/main/benchmarks/retrieval/README.md)) shows 96–98%
    less code to read per question. On these short tasks (median 3 model calls)
    that does not become a lower total cost, because the agents read little code
    either way and the fixed per-turn overhead dominates. Longer sessions with

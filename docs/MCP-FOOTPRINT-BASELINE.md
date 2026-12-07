@@ -4,7 +4,7 @@ A baseline of what a default tokensave MCP server costs an agent: the bytes and
 tokens of the `initialize` result and of `tools/list`, cold start, full index
 time and size, and the latency of a fixed query set (#917, part of #916). Every
 number below was produced by the command in [Reproducing](#reproducing) and is
-copied from its raw output in [`benchmarks/mcp-footprint/`](../benchmarks/mcp-footprint/).
+copied from its raw output in [`benchmarks/mcp-footprint/`](https://github.com/tokensave-dev/tokensave-benchmarks/tree/main/historical/mcp/footprint/).
 Nothing is estimated from other sources.
 
 ## Setup
@@ -43,7 +43,7 @@ Claude count.
 ## Payload size
 
 Bytes are UTF-8 bytes of the compact JSON of each `result` object. The
-`initialize` payloads are retained in [`benchmarks/mcp-footprint/`](../benchmarks/mcp-footprint/);
+`initialize` payloads are retained in [`benchmarks/mcp-footprint/`](https://github.com/tokensave-dev/tokensave-benchmarks/tree/main/historical/mcp/footprint/);
 the larger `tools/list` payloads can be regenerated with the probe.
 "Instructions" is the `instructions` string alone.
 
@@ -135,7 +135,7 @@ a fresh home.
 One server process on the indexed project. Each query is sent once to warm up,
 then five timed times; latency is from writing the request to reading its
 response. The queries are `tokensave_context` for each task in
-[`benchmarks/queries/default.toml`](../benchmarks/queries/default.toml) and
+[`benchmarks/queries/default.toml`](../src/resources/default-bench-queries.toml) and
 `tokensave_search` for five fixed names. Result bytes are the compact JSON of
 the last response.
 
@@ -165,20 +165,24 @@ outside this baseline.
 ## Not covered
 
 - A Claude token count (see [Tokenizers](#tokenizers)).
-- Idle CPU, RSS, and disk growth over time. `benchmarks/mcp_startup.py`
-  measures RSS and idle CPU on Linux; this probe does not.
+- Idle CPU, RSS, and disk growth over time. `benchmarks/mcp_startup.py` in
+  [tokensave-benchmarks](https://github.com/tokensave-dev/tokensave-benchmarks) measures RSS and idle CPU on Linux; this probe does not.
 - More than one indexed repository, and Linux or macOS hosts.
 - Incremental sync time.
 
 ## Reproducing
 
+The probe lives in [tokensave-benchmarks](https://github.com/tokensave-dev/tokensave-benchmarks) (moved in #1371). Run it from
+a checkout of that repository, with `--binary` pointing at the `tokensave`
+build to measure:
+
 ```sh
-cargo build --release --locked --bin tokensave
+cargo build --release --locked --bin tokensave   # in tokensave-cli
 python -m venv .venv && .venv/bin/python -m pip install tiktoken==0.14.0   # optional
 .venv/bin/python benchmarks/mcp_footprint.py \
-  --binary target/release/tokensave \
-  --repo . --rev cb57475c201fcbac1688b24c8db023247a392b5d \
-  --output-dir benchmarks/mcp-footprint --runs 10 --query-runs 5
+  --binary /path/to/tokensave-cli/target/release/tokensave \
+  --repo /path/to/tokensave-cli --rev cb57475c201fcbac1688b24c8db023247a392b5d \
+  --output-dir /tmp/mcp-footprint --runs 10 --query-runs 5
 ```
 
 On Windows the binary is `target/release/tokensave.exe` and the interpreter
