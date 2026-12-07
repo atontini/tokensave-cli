@@ -10,8 +10,6 @@ and this project uses [maintenance-based versioning](TOKENSAVE-VERSIONING.md), n
 ### Fixed
 
 - MCP: `tokensave_context` and `tokensave_read` no longer publish a top-level `anyOf`/`allOf` in their input schemas. Strict function-calling providers rejected every request that carried them (HTTP 400), which kept agents such as Kilo CLI from using TokenSave; the handlers still enforce the same argument rules (#1381, #1255; tokensave-mcp 0.2.3).
-### Fixed
-
 - Kilo CLI: a fresh `tokensave install --agent kilo` reports writing the rules file once instead of twice (#1255).
 
 ## [8.0.0-rc.4] - 2026-12-07
