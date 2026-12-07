@@ -277,9 +277,9 @@ overwritten.
   the same change as the version update.
 - Before finishing, review the diff and the changelog entries for
   user-visible changes. In the pull request description, list the guide pages
-  updated, or state that none was needed and why. Merging a change to
-  `docs/guide/` is what regenerates the wiki: a change that leaves the guide
-  untouched leaves the wiki unchanged.
+  updated, or state that none was needed and why. On `master`, only a change
+  to `docs/guide/` regenerates the wiki, so a missed update also leaves the
+  wiki out of date.
 - Keep one authoritative page per documentation topic. Link to it from the
   README, contributor guidance, and other docs. Keep the installation commands
   consistent between the README and [the installation guide](docs/guide/INSTALLATION.md),

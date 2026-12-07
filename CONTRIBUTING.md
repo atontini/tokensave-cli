@@ -452,9 +452,9 @@ edit made directly in the wiki is overwritten.
   version: read its changelog and document the user-visible changes in the
   pull request that updates the version.
 - **Say what you documented.** The pull request description lists the guide
-  pages updated, or states that none was needed and why. The wiki is
-  regenerated only when `docs/guide/` changes, so a missed update also leaves
-  the wiki out of date.
+  pages updated, or states that none was needed and why. On `master`, the wiki
+  is regenerated only when `docs/guide/` changes, so a missed update also
+  leaves the wiki out of date.
 - **One place per fact.** Explain each topic on one guide page and link to it
   from other pages instead of copying it. The installation commands are the one
   intended duplicate: every method in `README.md` must appear unchanged in
