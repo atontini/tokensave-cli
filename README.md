@@ -12,7 +12,7 @@
   <a href="https://github.com/tokensave-dev/tokensave-cli/stargazers"><img src="https://img.shields.io/github/stars/tokensave-dev/tokensave-cli?logo=github&color=brightgreen" alt="GitHub stars"></a>
   <a href="https://crates.io/crates/tokensave"><img src="https://img.shields.io/crates/v/tokensave.svg" alt="crates.io"></a>
   <a href="https://opensource.org/licenses/MIT"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT"></a>
-  <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/Rust-1.70+-orange.svg" alt="Rust"></a>
+  <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/Rust-1.95+-orange.svg" alt="Rust"></a>
   <a href="https://ai.enzolombardi.net/"><img src="https://img.shields.io/badge/built%20with-AI-D97757?style=flat-square&labelColor=101010&logo=anthropic&logoColor=white" alt="Built with AI — part of Enzo Lombardi's AI portfolio"></a>
 </p>
 
@@ -37,70 +37,43 @@ AI coding agents waste tokens exploring codebases. Every grep, glob, and file re
 ### How It Works
 
 ```mermaid
-flowchart TB
-    subgraph agent["AI Coding Agent (Claude Code, Codex, Gemini, Cursor, ...)"]
-        task["Implement user authentication"]
-        first["Sub-agent"]
-        second["Sub-agent"]
-        task --> first
-        task --> second
-        first --- second
-    end
+flowchart TD
+    agent["AI coding agent"]
+    query["Search, callers or task context"]
+    mcp["MCP tools"]
+    core["Core graph queries"]
+    db[("Local libSQL graph")]
 
-    subgraph server["tokensave MCP Server"]
-        search["Search: auth"]
-        callers["Callers: login()"]
-        context["Context for task"]
-        db[("libSQL Graph DB<br/>Instant lookups<br/>FTS5 search")]
-        search --> db
-        callers --> db
-        context --> db
-    end
-
-    first --> search
-    first --> callers
-    second --> context
+    agent --> query
+    query --> mcp
+    mcp --> core
+    core --> db
 ```
 
 **Without tokensave:** Agents use `grep`, `glob`, and `Read` to scan files -- many API calls, high token usage.
 
-**With tokensave:** Agents query the graph via MCP tools -- instant results, local processing, fewer tokens.
+**With tokensave:** Agents query the graph via MCP tools -- instant results, local processing, fewer tokens. The tools use the shared core engine rather than accessing the graph database directly.
 
 ### Architecture
 
-Since 8.0, tokensave is built from three Rust crates, each in its own repository and published to crates.io. Each layer depends only on the one below it and pins it to an exact version, so the `tokensave` binary you install is still a single executable.
+Since 8.0, tokensave is built from three Rust crates, each in its own repository and published to crates.io. The CLI depends directly on both shared crates, and the MCP crate depends on the core engine. The CLI pins both dependencies to exact versions, so the `tokensave` binary you install is still a single executable. Native agent plugins use the shared MCP layer without requiring the standalone CLI executable.
 
 ```mermaid
-flowchart TB
-    agents["AI coding agents<br/>(Claude Code, Codex, Gemini, Cursor, Kilo, ...)"]
+flowchart TD
+    agents["AI coding agents"]
+    cli["tokensave CLI<br/>Commands, serve, installation and host services"]
+    plugins["Native agent plugins<br/>Preview"]
+    mcp["tokensave-mcp<br/>MCP tools, hook decisions and registry"]
+    core["tokensave-core<br/>Extraction, resolution, indexing and graph queries"]
+    db[("Local libSQL graph")]
 
-    subgraph cli["tokensave (this repository)"]
-        cmds["CLI commands, serve"]
-        install["Agent integrations, rules,<br/>permissions, git hooks"]
-        host["Accounting, upgrades,<br/>telemetry, packaging"]
-    end
-
-    subgraph mcp["tokensave-mcp"]
-        server["MCP server and tools"]
-        hooks["Agent hook decisions"]
-        registry["Cross-project registry<br/>and savings ledger"]
-    end
-
-    subgraph core["tokensave-core"]
-        extract["Extraction (50+ languages)"]
-        resolve["Reference resolution"]
-        graph["Graph queries, context,<br/>indexing and sync"]
-        db[("libSQL graph DB")]
-    end
-
-    plugins["tokensave-plugins<br/>(native agent plugins, preview)"]
-
-    agents -->|MCP / hooks| cli
-    agents -.->|native plugin| plugins
+    agents -->|MCP and hooks| cli
+    agents -.->|Native integration| plugins
     cli --> mcp
     plugins --> mcp
-    mcp --> core
     cli --> core
+    mcp --> core
+    core --> db
 ```
 
 | Repository | Owns |
