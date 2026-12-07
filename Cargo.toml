@@ -131,7 +131,7 @@ required-features = ["full"]
 # are forwarded from this crate; `clap` adds `ValueEnum` derives.
 tokensave-core = { version = "=0.1.6", default-features = false, features = ["clap"] }
 # MCP server, agent hooks and project registry, shared with the agent plugins.
-tokensave-mcp = "=0.2.2"
+tokensave-mcp = "=0.2.3"
 # Only the local-file engine (`core`). libsql's default `replication`,
 # `remote`, `sync` and `tls` features pull in a hyper 0.14 / rustls 0.22 /
 # tonic network stack that tokensave never uses (it only calls
