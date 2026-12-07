@@ -17,7 +17,8 @@ at `e920051`, using:
 
 The complete normalized inputs, language-server responses, tokensave rename
 plans and aggregates are retained in
-`benchmarks/resolver-precision/baseline.json`. The command was:
+[`historical/resolver-precision/baseline.json`](https://github.com/tokensave-dev/tokensave-benchmarks/blob/main/historical/resolver-precision/baseline.json)
+in tokensave-benchmarks (moved in #1371). The command was:
 
 ```text
 python scripts/resolver-precision/resolver_precision.py \

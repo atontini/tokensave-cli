@@ -33,7 +33,7 @@ Build tokensave and run:
 cargo build --locked
 python3 scripts/resolver-precision/resolver_precision.py \
   --tokensave target/debug/tokensave \
-  --output benchmarks/resolver-precision/baseline.json \
+  --output /tmp/resolver-precision.json \
   --markdown /tmp/resolver-precision.md
 ```
 
@@ -42,7 +42,8 @@ replaced. The JSON retains each raw oracle response after path normalization and
 the complete tokensave rename plan. The Markdown file is generated from the same
 aggregates. The committed narrative baseline is
 `docs/RESOLVER-PRECISION-BASELINE.md`; update it only from a complete three-
-language run and retain the generated JSON under `benchmarks/resolver-precision/`.
+language run and retain the generated JSON under `historical/resolver-precision/` in
+[tokensave-benchmarks](https://github.com/tokensave-dev/tokensave-benchmarks).
 
 Run the matching tests with:
 
