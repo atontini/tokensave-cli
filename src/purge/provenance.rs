@@ -63,6 +63,21 @@ pub struct Provenance {
     pub executable: Option<PathBuf>,
 }
 
+impl Provenance {
+    /// Compact evidence for verbose version output.
+    pub fn short_evidence(&self) -> &'static str {
+        match self.evidence {
+            "Cargo install manifest for the running executable" => "manifest",
+            "Homebrew receipt for aovestdipaperino/tap" => "receipt",
+            "matching Scoop app manifest" => "manifest",
+            "recorded and verified against the current installer receipt" => "verified record",
+            "conflicting installer receipts for the running executable" => "conflicting receipts",
+            "no installer evidence found for the running executable" => "no evidence",
+            _ => self.evidence,
+        }
+    }
+}
+
 pub(super) const INSTALLATION_RECORD: &str = "installation.json";
 const INSTALLATION_SCHEMA_VERSION: u32 = 1;
 const HOMEBREW_RECEIPT: &str = "INSTALL_RECEIPT.json";
