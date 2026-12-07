@@ -27,8 +27,18 @@ fn version_output_is_concise_and_verbose_metadata_needs_no_project() {
             .strip_prefix("install-method: ")
             .expect("install method");
         assert!(
-            !method.contains('('),
-            "install method must omit detection evidence: {method}"
+            [
+                "cargo (manifest)",
+                "homebrew (receipt)",
+                "scoop (manifest)",
+                "cargo (verified record)",
+                "homebrew (verified record)",
+                "scoop (verified record)",
+                "unknown (conflicting receipts)",
+                "unknown (no evidence)",
+            ]
+            .contains(&method),
+            "unexpected install method evidence: {method}"
         );
         assert_eq!(lines[0], format!("tokensave {}", env!("CARGO_PKG_VERSION")));
         for (line, prefix) in lines[1..].iter().zip([
