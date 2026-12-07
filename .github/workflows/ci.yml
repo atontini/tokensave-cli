@@ -39,7 +39,6 @@ jobs:
       pi: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.pi == 'true' }}
       agent_bench: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.agent_bench == 'true' }}
       caveman_bench: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.caveman_bench == 'true' }}
-      comparison_bench: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.comparison_bench == 'true' }}
     steps:
       - uses: actions/checkout@v5
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3

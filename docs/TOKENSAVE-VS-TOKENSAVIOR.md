@@ -176,7 +176,7 @@ tokensave bench       # built-in retrieval benchmark
 ### 1.10 Reproducible benchmark harness
 
 `tokensave bench` ships with a default TOML query set
-(`benchmarks/queries/default.toml`) and emits a colored table or JSON of
+(`src/resources/default-bench-queries.toml`) and emits a colored table or JSON of
 retrieval-savings ratios for the current project. token-savior's benchmarks
 are external (`Mibayy/tsbench`) and require a synthetic project.
 
@@ -264,8 +264,8 @@ a long-lived `tokensave serve --timings` session — the per-query column
 reports the handler's `_meta.duration_us`, stripping JSON-RPC / stdio /
 Python-parse overhead. token-savior runs in-process.
 
-Script: [`benchmarks/run_benchmarks.py`](../benchmarks/run_benchmarks.py).
-Latest report: [`benchmarks/comparison-report.md`](../benchmarks/comparison-report.md).
+Script: [`benchmarks/run_benchmarks.py`](https://github.com/tokensave-dev/tokensave-benchmarks/blob/main/benchmarks/run_benchmarks.py).
+Latest report: [`benchmarks/comparison-report.md`](https://github.com/tokensave-dev/tokensave-benchmarks/blob/main/historical/token-savior/comparison-report.md).
 
 | Metric | token-savior | tokensave | Delta |
 |---|---:|---:|---:|
@@ -355,9 +355,9 @@ Our adaptation:
   minutes wall time across one Max OAuth session.
 
 Reproduction harness, patch, and full per-task summary in
-[`benchmarks/tsbench/`](../benchmarks/tsbench/) — see
-[`benchmarks/tsbench/SUMMARY.md`](../benchmarks/tsbench/SUMMARY.md) and
-[`benchmarks/tsbench/README.md`](../benchmarks/tsbench/README.md).
+[`benchmarks/tsbench/`](https://github.com/tokensave-dev/tokensave-benchmarks/tree/main/benchmarks/tsbench/) — see
+[`benchmarks/tsbench/SUMMARY.md`](https://github.com/tokensave-dev/tokensave-benchmarks/blob/main/historical/tsbench/SUMMARY.md) and
+[`benchmarks/tsbench/README.md`](https://github.com/tokensave-dev/tokensave-benchmarks/blob/main/benchmarks/tsbench/README.md).
 
 ---
 

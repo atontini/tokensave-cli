@@ -1,5 +1,10 @@
 # Turso native FTS vs SQLite FTS5: methodology
 
+> The harness, scripts and raw results this page refers to moved to
+> [tokensave-benchmarks](https://github.com/tokensave-dev/tokensave-benchmarks) (#1371). Paths such as `benchmarks/...` and
+> `benches/...` below are relative to that repository; recorded results are
+> under its `historical/` directory.
+
 Companion to [turso-fts-report.md](turso-fts-report.md). It covers what is
 compared, how the workloads are kept equivalent, how results are judged, and
 how to reproduce them. No production code or dependency is changed. The harness

@@ -136,9 +136,9 @@ on disk, measured separately with `du -sk`; it is not included in graph storage.
 The fixture's symbol queries took 0.09 seconds for TokenSave search and 0.30 for
 Graphify explain; they return different information and are not retrieval-quality
 comparisons. Tiny-fixture rename/update costs and raw measurements are retained
-in [the repository run](../benchmarks/graphify-791-repository.json).
+in [the repository run](https://github.com/tokensave-dev/tokensave-benchmarks/blob/main/historical/graphify/graphify-791-repository.json).
 The final probe, including provenance and future-schema observations, passed in
-[a separate fixture run](../benchmarks/graphify-791-fixture.json). The larger run
+[a separate fixture run](https://github.com/tokensave-dev/tokensave-benchmarks/blob/main/historical/graphify/graphify-791-fixture.json). The larger run
 predates those two added assertions; both use the same pinned Graphify build.
 
 `explain` accepted schema 999 in that fixture. This is an observation of a
@@ -191,7 +191,7 @@ requires Python >=3.10 and a separate Python dependency environment, including
 NetworkX, NumPy, and language parsers; extras add model/provider and server
 dependencies. Dependency resolutions are not fully pinned by this probe;
 environment versions from this run are recorded in
-[the environment snapshot](../benchmarks/graphify-791-environment.json). Linux
+[the environment snapshot](https://github.com/tokensave-dev/tokensave-benchmarks/blob/main/historical/graphify/graphify-791-environment.json). Linux
 x86_64 was exercised; Windows and macOS remain untested. The upstream
 [LICENSE](https://github.com/Graphify-Labs/graphify/blob/92741d162b2094ffc2fed58cfbd8ee823e9da62c/LICENSE)
 and [NOTICE](https://github.com/Graphify-Labs/graphify/blob/92741d162b2094ffc2fed58cfbd8ee823e9da62c/NOTICE)

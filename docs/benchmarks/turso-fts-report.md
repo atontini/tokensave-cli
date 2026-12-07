@@ -1,10 +1,15 @@
 # Turso native FTS (Tantivy) vs SQLite FTS5 for tokensave
 
+> The harness, scripts and raw results this page refers to moved to
+> [tokensave-benchmarks](https://github.com/tokensave-dev/tokensave-benchmarks) (#1371). Paths such as `benchmarks/...` and
+> `benches/...` below are relative to that repository; recorded results are
+> under its `historical/` directory.
+
 Status: evaluation for #739. Nothing is migrated. The harness is
 `benchmarks/db-compat` (`fts_compare`), the method is in
 [turso-fts-methodology.md](turso-fts-methodology.md), and the raw results are in
-[`benchmarks/db-compat/results/fts/`](../../benchmarks/db-compat/results/fts/),
-including the generated [`summary.md`](../../benchmarks/db-compat/results/fts/summary.md)
+[`benchmarks/db-compat/results/fts/`](https://github.com/tokensave-dev/tokensave-benchmarks/tree/main/historical/db-compat/results/fts/),
+including the generated [`summary.md`](https://github.com/tokensave-dev/tokensave-benchmarks/blob/main/historical/db-compat/results/fts/summary.md)
 and CSV files.
 
 ## 1. Executive summary
@@ -138,7 +143,7 @@ Differences that can't be made equivalent:
 41 scenarios on a hand-built fixture. Each expectation was derived from the
 fixture text, and the libsql control passes all 39 that apply to it.
 Full table:
-[`functional-turso-0.8.3.md`](../../benchmarks/db-compat/results/fts/functional-turso-0.8.3.md).
+[`functional-turso-0.8.3.md`](https://github.com/tokensave-dev/tokensave-benchmarks/blob/main/historical/db-compat/results/fts/functional-turso-0.8.3.md).
 
 | Arm (turso 0.8.3) | pass | expected-semantic | configurable | approximation | unsupported | hazard | correctness-failure |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -186,7 +191,7 @@ because n-grams keep separators: `"run loo"*` cannot match `run_loop`.
 40 queries per intent per corpus, about 2,500 per arm in exact mode over 8
 corpora. Judgments are rule-based and independent of both engines; libsql's
 ranking is not ground truth. Macro-averages over corpora, from
-[`summary.md`](../../benchmarks/db-compat/results/fts/summary.md):
+[`summary.md`](https://github.com/tokensave-dev/tokensave-benchmarks/blob/main/historical/db-compat/results/fts/summary.md):
 
 **Exact mode** (quoted terms, phrases and booleans that both engines support):
 
@@ -250,7 +255,7 @@ alphanumeric run over 40 bytes / with one in the name:
 
 All numbers are medians of 3 repetitions in fresh processes, shown as
 libsql / turso. Per-repetition ranges are in
-[`summary.md`](../../benchmarks/db-compat/results/fts/summary.md) and the
+[`summary.md`](https://github.com/tokensave-dev/tokensave-benchmarks/blob/main/historical/db-compat/results/fts/summary.md) and the
 CSV files. Every update, rename, docstring-update and delete check passed on
 both engines for every corpus. Ratios marked `~` in `summary.md` have
 overlapping ranges and are not claimed.

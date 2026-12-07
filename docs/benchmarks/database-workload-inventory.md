@@ -1,5 +1,10 @@
 # Database workload and compatibility inventory
 
+> The harness, scripts and raw results this page refers to moved to
+> [tokensave-benchmarks](https://github.com/tokensave-dev/tokensave-benchmarks) (#1371). Paths such as `benchmarks/...` and
+> `benches/...` below are relative to that repository; recorded results are
+> under its `historical/` directory.
+
 Status: reference inventory for the database backend investigation
 (#739, #741, #742). It describes the storage layer as it exists; it does not
 propose or measure anything.

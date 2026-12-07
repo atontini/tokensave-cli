@@ -1,5 +1,10 @@
 # Turso compatibility probes
 
+> The harness, scripts and raw results this page refers to moved to
+> [tokensave-benchmarks](https://github.com/tokensave-dev/tokensave-benchmarks) (#1371). Paths such as `benchmarks/...` and
+> `benches/...` below are relative to that repository; recorded results are
+> under its `historical/` directory.
+
 Status: executable compatibility check for #739. No production code changes and
 no migration. Performance is not measured here.
 
@@ -79,10 +84,10 @@ Outcomes: `pass`, `mismatch` (ran, wrong result), `error`, `panic`, `timeout`
 
 Full per-probe tables and JSON, including error messages:
 
-- [`results/turso-0.8.3.md`](../../benchmarks/db-compat/results/turso-0.8.3.md),
-  [`.json`](../../benchmarks/db-compat/results/turso-0.8.3.json)
-- [`results/turso-0.9.0-pre.1.md`](../../benchmarks/db-compat/results/turso-0.9.0-pre.1.md),
-  [`.json`](../../benchmarks/db-compat/results/turso-0.9.0-pre.1.json)
+- [`results/turso-0.8.3.md`](https://github.com/tokensave-dev/tokensave-benchmarks/blob/main/historical/db-compat/results/turso-0.8.3.md),
+  [`.json`](https://github.com/tokensave-dev/tokensave-benchmarks/blob/main/historical/db-compat/results/turso-0.8.3.json)
+- [`results/turso-0.9.0-pre.1.md`](https://github.com/tokensave-dev/tokensave-benchmarks/blob/main/historical/db-compat/results/turso-0.9.0-pre.1.md),
+  [`.json`](https://github.com/tokensave-dev/tokensave-benchmarks/blob/main/historical/db-compat/results/turso-0.9.0-pre.1.json)
 
 | Gate (probes) | libsql | turso 0.8.3 | turso 0.9.0-pre.1 |
 | --- | --- | --- | --- |

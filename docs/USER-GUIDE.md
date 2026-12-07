@@ -1563,7 +1563,8 @@ with a server's own synchronous sync; resource availability for other requests
 and processes still depends on workload and scheduling.
 
 For reproducible Linux resource measurements, build the original and candidate
-with identical Cargo flags and run:
+with identical Cargo flags and run, from a checkout of
+[tokensave-benchmarks](https://github.com/tokensave-dev/tokensave-benchmarks):
 
 ```bash
 python3 benchmarks/cpu_profiles.py \
@@ -1627,7 +1628,7 @@ finish indexing. Higher concurrency did not consistently improve completion
 time: `performance` was slower than the original on the real-source workload.
 These measurements demonstrate resource tradeoffs, not a universal speedup.
 All 72 operation measurements preserved graph hashes and completed concurrent
-MCP searches successfully. [Raw measurements and all sync summaries](../benchmarks/cpu-profile-results.json)
+MCP searches successfully. [Raw measurements and all sync summaries](https://github.com/tokensave-dev/tokensave-benchmarks/blob/main/historical/profiles/cpu-profile-results.json)
 include full indexing, 16-file edits and unchanged sync. Sequential database
 work can dominate unchanged sync and is unaffected by worker limits.
 
@@ -1775,7 +1776,7 @@ concurrent scans can contribute to the same snapshot. Existing unsupported
 extension summaries remain available. Normal and machine-readable outputs keep
 their existing shape. Benchmark the synthetic 10,000 recognized-file and
 500 unknown-file workloads with `cargo bench --bench language_detection --
-recognized-off` (also `recognized-on`, `unknown-off`, `unknown-on`).
+recognized-off` in tokensave-benchmarks (also `recognized-on`, `unknown-off`, `unknown-on`).
 
 ### Optional: `.tokensave/project.json` — explicit index entries
 

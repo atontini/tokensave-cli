@@ -1,5 +1,10 @@
 # Database workload benchmark harness
 
+> The harness, scripts and raw results this page refers to moved to
+> [tokensave-benchmarks](https://github.com/tokensave-dev/tokensave-benchmarks) (#1371). Paths such as `benchmarks/...` and
+> `benches/...` below are relative to that repository; recorded results are
+> under its `historical/` directory.
+
 Status: measurement infrastructure for #741 and #742. It times tokensave's
 current storage paths through the public `TokenSave` API. Comparing backends
 and recording baselines are separate follow-up PRs.
