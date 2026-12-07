@@ -23,6 +23,13 @@ fn version_output_is_concise_and_verbose_metadata_needs_no_project() {
         let text = String::from_utf8(output.stdout).expect("UTF-8 output");
         let lines: Vec<_> = text.lines().collect();
         assert_eq!(lines.len(), 6);
+        let method = lines[5]
+            .strip_prefix("install-method: ")
+            .expect("install method");
+        assert!(
+            !method.contains('('),
+            "install method must omit detection evidence: {method}"
+        );
         assert_eq!(lines[0], format!("tokensave {}", env!("CARGO_PKG_VERSION")));
         for (line, prefix) in lines[1..].iter().zip([
             "commit: ",
