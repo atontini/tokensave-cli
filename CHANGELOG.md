@@ -7,8 +7,25 @@ and this project uses [maintenance-based versioning](TOKENSAVE-VERSIONING.md), n
 
 ## [Unreleased]
 
+
+## [8.0.0-rc.4] - 2026-12-07
+
+Fourth release candidate for 8.0.0, built on `tokensave-core` 0.1.6 and
+`tokensave-mcp` 0.2.2. It fixes the `global.db` corruption seen with several
+MCP servers running at once (#1372), so upgrade from rc.3 if you run more than
+one agent session. Like the earlier candidates it is a GitHub and crates.io
+prerelease; Homebrew and Scoop stay on 7.19.1. Install it with
+`tokensave upgrade` when release candidates are enabled
+(`upgrade_prerelease = true` or `TOKENSAVE_UPGRADE_PRERELEASE=1`) or with
+`cargo install tokensave --version 8.0.0-rc.4`. The database schema is
+unchanged since rc.2, so existing `.tokensave/beta/` indexes are kept; C#
+projects get the new overload and `partial` links on their next sync.
+
 ### Fixed
 
+- Concurrent MCP servers no longer corrupt `~/.tokensave/global.db`. The WAL page-size check opened and closed the database file, which released the POSIX locks SQLite held on it in the same process; it now reads through a handle that stays open, and the MCP server reuses one global-database connection instead of opening one per tool call (#1372; tokensave-core 0.1.6, tokensave-mcp 0.2.2).
+- Files excluded by `.gitignore` are no longer reported as stale, so reading one no longer triggers a needless sync or a "read it natively" fallback (#1316; tokensave-core 0.1.6).
+- C#: a call to an overloaded method of the same type now links to the overload whose parameters fit the arguments instead of being ambiguous; the parts of a `partial` class, struct, interface or record are linked across files with `reopens` edges; file-scoped namespaces (`namespace X;`) now appear in qualified names, so those names change on the next sync (#1310; tokensave-core 0.1.6).
 - Kilo CLI: install now writes managed TokenSave rules (`~/.config/kilo/tokensave.md`, listed in `instructions`) and allows the read-only tools by exact name in `permission`, so Kilo has a reason to prefer TokenSave over native search. `tokensave doctor --agent kilo` reports rules, instructions and permissions separately from the registration and names the checks it cannot run. Uninstall removes only what install added (#1255).
 
 ## [8.0.0-rc.3] - 2026-12-06
@@ -2669,3 +2686,4 @@ tokensave sync --force           # re-index to pick up new language extractors
 [8.0.0-rc.3]: https://github.com/tokensave-dev/tokensave-cli/releases/tag/v8.0.0-rc.3
 [8.0.0-rc.2]: https://github.com/tokensave-dev/tokensave-cli/releases/tag/v8.0.0-rc.2
 [8.0.0-rc.1]: https://github.com/tokensave-dev/tokensave-cli/releases/tag/v8.0.0-rc.1
+[8.0.0-rc.4]: https://github.com/tokensave-dev/tokensave-cli/releases/tag/v8.0.0-rc.4
