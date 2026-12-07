@@ -30,17 +30,17 @@ first use, so try it on a disposable checkout first. Builds with isolated
 storage require a fresh beta initialization under `.tokensave/beta/`; see the
 [database compatibility guide](../DATABASE-COMPATIBILITY.md) before
 transitioning existing indexes. To go back to stable, reinstall with one of the
-commands in the [`master` installation guide](https://github.com/aovestdipaperino/tokensave/blob/master/docs/guide/INSTALLATION.md#installing).
+commands in the [`main` installation guide](https://github.com/aovestdipaperino/tokensave/blob/main/docs/guide/INSTALLATION.md#installing).
 
-### Installing from upstream master
+### Installing from upstream main
 
-To install the latest unreleased code directly from the upstream `master` branch instead of the published crates.io release:
+To install the latest unreleased code directly from the upstream `main` branch instead of the published crates.io release:
 
 ```bash
-cargo install --git https://github.com/aovestdipaperino/tokensave.git --branch master --locked --force
+cargo install --git https://github.com/aovestdipaperino/tokensave.git --branch main --locked --force
 ```
 
-This builds the current `master` branch from source. It may include changes not yet published in a stable release and requires the Rust toolchain.
+This builds the current `main` branch from source. It may include changes not yet published in a stable release and requires the Rust toolchain.
 
 ### Language tiers and release archives
 

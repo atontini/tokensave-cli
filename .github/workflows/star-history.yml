@@ -22,7 +22,7 @@ concurrency:
 jobs:
   star-history:
     # Publish only from the upstream default-branch workflow.
-    if: github.repository == 'tokensave-dev/tokensave' && github.ref == 'refs/heads/master'
+    if: github.repository == 'tokensave-dev/tokensave' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - name: Verify stargazer access
@@ -43,6 +43,6 @@ jobs:
       - uses: narayann7/star-history-action@29310fc87122228fe128d811f14027be3ca99601 # v1.0.3
         with:
           repos: tokensave-dev/tokensave
-          # The README links to the generated branch from master and beta.
+          # The README links to the generated branch from main and beta.
           update-readme: false
           token: ${{ secrets.STAR_HISTORY_TOKEN }}

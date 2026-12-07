@@ -6,7 +6,7 @@ This file provides guidance to the agent when working with code in this reposito
 
 - Create new work branches in the user's fork rather than in the upstream
   repository. This rule applies to every fork. Use a work branch instead of
-  working directly on `master`, unless the user explicitly requests a direct
+  working directly on `main`, unless the user explicitly requests a direct
   commit.
 - Name branches `<type>/<short-description>`, using the same Conventional
   Commits types as commit messages (for example `feat/dart-annotations`,
@@ -22,16 +22,16 @@ This file provides guidance to the agent when working with code in this reposito
 
 ## Keeping agent guidance current
 
-Treat `AGENTS.md` on the original repository's `master` branch
+Treat `AGENTS.md` on the original repository's `main` branch
 (`aovestdipaperino/tokensave`) as the baseline for shared repository guidance.
 Before changing this file or preparing a branch for merge, compare it with the
-latest upstream `master` version and incorporate missing shared instructions.
+latest upstream `main` version and incorporate missing shared instructions.
 Preserve branch-specific instructions and intentional differences; do not
 blindly replace the file. If upstream cannot be checked, disclose that limit.
 
 Update this file in the same change whenever build/test commands, architecture,
 tooling, contributor policies, or release workflows make its guidance outdated.
-Keep shared rules synchronized between `master` and `beta`, and verify the
+Keep shared rules synchronized between `main` and `beta`, and verify the
 instructions against the affected branch's files before committing. Report any
 remaining differences and why they are needed in the handoff.
 
@@ -39,7 +39,7 @@ remaining differences and why they are needed in the handoff.
 
 The executable-identity changes in [PR #802](https://github.com/aovestdipaperino/tokensave/pull/802)
 (Refs #801) MUST remain exclusively on `beta`. Merge that PR only into `beta`;
-do not backport, cherry-pick, or otherwise propagate these changes to `master`
+do not backport, cherry-pick, or otherwise propagate these changes to `main`
 or any other branch.
 
 This restriction includes the beta executable names, icons, application and
@@ -53,7 +53,7 @@ exceptions to the shared-guidance synchronization rule above. Do not copy them
 to other branches while synchronizing shared instructions.
 
 The `beta` README header uses `src/resources/logo-beta.png` with
-`TokenSave Beta` alt text; `master` retains its original logo. This header
+`TokenSave Beta` alt text; `main` retains its original logo. This header
 difference is an intentional exception to the README consistency rule below.
 Preserve it when synchronizing branches; do not port the beta logo header to
 other branches.
@@ -74,22 +74,22 @@ replace its history with a fork's stars. Keep chart regeneration restricted to
 the upstream repository, and verify the configuration and generated assets
 when changing the chart or its workflow. Preserve the daily/manual schedule and
 avoid star-triggered runs unless a deliberate change is made (see #265).
-The workflow (`.github/workflows/star-history.yml`) runs from `master`,
+The workflow (`.github/workflows/star-history.yml`) runs from `main`,
 validates both SVGs and publishes them to the `star-history-assets` branch
 only when the star data changed; a failed run leaves the published charts
 untouched. Both README versions load the charts from that branch through
 `https://raw.githubusercontent.com/tokensave-dev/tokensave-cli/star-history-assets/`.
 A manual run with `publish` off renders and validates without publishing.
-Keep this shared rule aligned between `master` and `beta`.
+Keep this shared rule aligned between `main` and `beta`.
 
 ## README consistency and installation
 
-Keep `README.md` synchronized between `master` and `beta`. Installation
+Keep `README.md` synchronized between `main` and `beta`. Installation
 instructions are the only permitted branch-specific difference in README
 content; keep all other content the same.
 Record this rule identically in both branches' `AGENTS.md` files.
 
-- On `master`, preserve the stable installation guide: Homebrew
+- On `main`, preserve the stable installation guide: Homebrew
   (`brew install aovestdipaperino/tap/tokensave`), crates.io
   (`cargo install tokensave`), `cargo binstall tokensave`, Windows Scoop
   (add `https://github.com/aovestdipaperino/scoop-bucket` as the `tokensave`
@@ -104,7 +104,7 @@ Record this rule identically in both branches' `AGENTS.md` files.
   Keep the explanation that Homebrew, Scoop, crates.io, cargo-binstall, and
   published release binaries install stable releases; no prebuilt beta
   archives are published. Preserve the schema-migration/full-reindex notice,
-  disposable-checkout advice, and link to the master guide for returning
+  disposable-checkout advice, and link to the main guide for returning
   to stable.
 - Preserve these installation differences when merging or synchronizing the
   branches.
@@ -112,7 +112,7 @@ Record this rule identically in both branches' `AGENTS.md` files.
 ## Beta announcement
 
 `README.md` carries no beta announcement. The beta is described in the
-"Trying the beta" section of `docs/guide/INSTALLATION.md` on `master`, which
+"Trying the beta" section of `docs/guide/INSTALLATION.md` on `main`, which
 also shows the explicit beta installation command. Keep that section current
 with the new release features available on `beta`: when adding or changing
 beta features, update its highlights and links, and describe only features
@@ -127,7 +127,7 @@ User documentation is published both as Markdown in `docs/guide/` and as the
 [GitHub Wiki](https://github.com/aovestdipaperino/tokensave/wiki), and the two
 MUST stay aligned. `docs/guide/` is the single source:
 `.github/workflows/wiki.yml` regenerates the whole wiki from it with
-`scripts/wiki/sync_wiki.py` on every relevant push to `master`. Never edit the
+`scripts/wiki/sync_wiki.py` on every relevant push to `main`. Never edit the
 wiki directly, and never copy wiki content back by hand; direct wiki edits are
 overwritten.
 
@@ -147,7 +147,7 @@ overwritten.
   the same change as the version update.
 - Before finishing, review the diff and the changelog entries for
   user-visible changes. In the pull request description, list the guide pages
-  updated, or state that none was needed and why. On `master`, only a change
+  updated, or state that none was needed and why. On `main`, only a change
   to `docs/guide/` regenerates the wiki, so a missed update also leaves the
   wiki out of date.
 - Describe each topic on one guide page and link to it elsewhere. The
@@ -155,16 +155,16 @@ overwritten.
   `docs/guide/INSTALLATION.md` consistent with the README installation guide
   and the branch-specific installation rules above. The README keeps only the
   common methods; less common ones, such as installing from upstream
-  `master`, live only in `docs/guide/INSTALLATION.md` and are linked from the
+  `main`, live only in `docs/guide/INSTALLATION.md` and are linked from the
   README.
 - New guide pages use uppercase, hyphenated file names, a single `# Title`
   (the wiki page is named after it), and an entry in both the `wiki-sidebar`
   list in `docs/guide/README.md` and the README documentation table.
 - Before finishing, run `python3 scripts/wiki/sync_wiki.py check` and
   `python3 -m unittest discover -s scripts/wiki`, and report the results.
-- The wiki describes `master` (stable) only. On `beta`, `docs/guide/` describes
+- The wiki describes `main` (stable) only. On `beta`, `docs/guide/` describes
   beta behavior and is not published; keep its page structure the same as on
-  `master` so the branches can be synchronized like `README.md`.
+  `main` so the branches can be synchronized like `README.md`.
 - Design notes, evaluations, and reports remain in `docs/` outside
   `docs/guide/` and are not published to the wiki.
 
@@ -342,7 +342,7 @@ portable string formats, and documented path-syntax test fixtures.
 - MCP test-matrix probe: `cargo build --release --bin tokensave && python3 scripts/mcp_probe/probe.py && python3 scripts/mcp_probe/build_matrix.py > matrix.md`. `scripts/mcp_probe/repos.toml` lists target repos (override with `TOKENSAVE_PROBE_REPOS`).
 - `tokensave bench` is a separate CLI benchmark (fixed query set, retrieval-savings report).
 
-## Experimental Graphify export (master candidate)
+## Experimental Graphify export (main candidate)
 
 - Optional external-reader validation: `python3 scripts/graphify/run.py --help`.
   Follow `scripts/graphify/README.md` for pinned offline prerequisites and the
