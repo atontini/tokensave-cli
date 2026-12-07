@@ -50,6 +50,8 @@ The Pi extension and Pi session-accounting details below describe stable builds;
 
 Each agent gets its MCP server registered in the native config format. Claude Code additionally gets a PreToolUse hook (blocks wasteful Explore agents), a UserPromptSubmit hook, a Stop hook, prompt rules in CLAUDE.md, and auto-allowed tool permissions. Pi gets `"exposure": "direct"` on its MCP entry -- Pi otherwise defaults a server to `codemode`, which declares none of its tools to the model -- prompt rules in `AGENTS.md`, and a managed TypeScript extension that supplies the same guardrail, savings reset, and session receipt, because Pi has no shell hooks. Kiro gets global MCP config, `tokensave.md` steering loaded as a resource, and a tokensave-managed default agent with per-tool read-only approvals, delegation guardrail hooks, and post-write sync; user-managed Kiro agents are preserved.
 
+Kilo CLI gets its MCP server in `~/.config/kilo/kilo.jsonc`, a managed `~/.config/kilo/tokensave.md` rules file listed in that config's `instructions` array, and exact `permission` entries for the read-only tools. Kilo names MCP tools `{server}_{tool}`, so they appear as `tokensave_tokensave_search` and so on; the rules say so. Kilo plugins could steer native searches, but whether their `tool.execute.before` hook sees MCP calls is not documented, so no guardrail is installed. `tokensave doctor --agent kilo` reports the registration, the rules and `instructions` entry, the tool permissions, and lists what it cannot verify: that the model actually calls the tools.
+
 Global OMP installs target the profile reported by bare `omp config path`, writing `<resolved-agent-dir>/mcp.json` and `<resolved-agent-dir>/rules/tokensave.md`. Export `OMP_PROFILE` or OMP's compatible `PI_PROFILE` when installing into a named profile; OMP's resolver also honors `PI_CONFIG_DIR` and `PI_CODING_AGENT_DIR`. Tokensave trusts that native resolver rather than duplicating OMP's profile logic. Tokensave installs MCP and advisory rules for OMP; it does not install OMP hook enforcement.
 
 All changes are idempotent -- safe to run again after upgrading. After agent setup, you'll be offered global git post-commit and post-checkout hooks. `tokensave uninstall` removes those hooks along with the agent integrations; pass `--keep-git-hooks` to leave them, or manage them on their own with `tokensave githooks`. `uninstall` keeps every index and setting; to delete those as well, see [Uninstalling](INSTALLATION.md#uninstalling).
@@ -64,6 +66,7 @@ Fresh installations auto-approve only classified read-only tools where per-tool 
 | Antigravity CLI | Exact read-only `mcp(tokensave/<tool>)` entries in `~/.gemini/antigravity-cli/settings.json` (`permissions.allow`) |
 | Codex CLI | `approval_mode = "auto"` for exact read-only tools |
 | Kiro CLI 2.x | Exact read-only MCP selectors in the TokenSave profile's `allowedTools` |
+| Kilo CLI | Exact read-only `"tokensave_<tool>": "allow"` entries in `kilo.jsonc` `permission` (a single-string `permission` is left alone) |
 | Gemini CLI and Qwen Code | Leave whole-server trust unset so the agent can prompt |
 | Other integrations | Leave approvals to the agent's policy |
 

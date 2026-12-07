@@ -7,6 +7,10 @@ and this project uses [maintenance-based versioning](TOKENSAVE-VERSIONING.md), n
 
 ## [Unreleased]
 
+### Fixed
+
+- Kilo CLI: install now writes managed TokenSave rules (`~/.config/kilo/tokensave.md`, listed in `instructions`) and allows the read-only tools by exact name in `permission`, so Kilo has a reason to prefer TokenSave over native search. `tokensave doctor --agent kilo` reports rules, instructions and permissions separately from the registration and names the checks it cannot run. Uninstall removes only what install added (#1255).
+
 ## [8.0.0-rc.3] - 2026-12-06
 
 Third release candidate for 8.0.0, built on `tokensave-core` 0.1.5 and

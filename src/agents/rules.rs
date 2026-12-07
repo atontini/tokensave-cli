@@ -188,6 +188,15 @@ Do not call an unqualified `tokensave_context` through the execution tool. \
 If Code Mode is disabled and TokenSave tools appear directly in the tool list, \
 invoke the exact names shown there.\n";
 
+/// The Kilo CLI overlay (#1255). Kilo names an MCP tool `{server}_{tool}`, so
+/// the `TokenSave` tools appear with a second `tokensave_` prefix.
+const KILO_OVERLAY_MARKDOWN: &str = "## Calling TokenSave tools in Kilo CLI\n\n\
+Kilo CLI lists MCP tools under their server name, so TokenSave's tools appear as \
+`tokensave_tokensave_context`, `tokensave_tokensave_search` and so on. Call the \
+exact names shown in your tool list. On an indexed project (`.tokensave/` exists), \
+start code navigation with these tools before native Read or Grep, which stay right \
+for regex searches, documentation and files the index does not cover.\n";
+
 /// The Claude-specific overlay at the top of Claude's rules file.
 const CLAUDE_OVERLAY_MARKDOWN: &str =
     "## MANDATORY: No Explore Agents When Tokensave Is Available\n\n\
@@ -353,6 +362,10 @@ pub fn expected_rules_markdown(agent_id: &str) -> Option<String> {
         )),
         "opencode" => Some(format!(
             "{OPENCODE_OVERLAY_MARKDOWN}\n\n{}",
+            canonical_rules_markdown()
+        )),
+        "kilo" => Some(format!(
+            "{KILO_OVERLAY_MARKDOWN}\n\n{}",
             canonical_rules_markdown()
         )),
         "antigravity" => Some(format!(
