@@ -446,8 +446,15 @@ edit made directly in the wiki is overwritten.
   that topic, or add a page if no existing page fits.
 - **Update the docs with the code.** A change that adds, removes, or changes a
   command, flag, MCP tool, configuration field, environment variable, supported
-  agent, or language updates the affected guide pages (and `README.md`, if it is
-  mentioned there) in the same pull request.
+  agent, language, or default updates the affected guide pages (and
+  `README.md`, if it is mentioned there) in the same pull request. This
+  includes behavior brought in by a new `tokensave-core` or `tokensave-mcp`
+  version: read its changelog and document the user-visible changes in the
+  pull request that updates the version.
+- **Say what you documented.** The pull request description lists the guide
+  pages updated, or states that none was needed and why. On `master`, the wiki
+  is regenerated only when `docs/guide/` changes, so a missed update also
+  leaves the wiki out of date.
 - **One place per fact.** Explain each topic on one guide page and link to it
   from other pages instead of copying it. The installation commands are the one
   intended duplicate: every method in `README.md` must appear unchanged in
