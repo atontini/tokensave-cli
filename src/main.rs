@@ -220,7 +220,7 @@ async fn main() {
             env!("TOKENSAVE_BUILD_TARGET"),
             env!("TOKENSAVE_BUILD_RUSTC"),
             provenance.method.label(),
-            provenance.evidence,
+            provenance.short_evidence(),
         );
         return;
     }
