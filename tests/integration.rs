@@ -8,7 +8,6 @@
 //! be added below (or there) because `autotests = false`.
 
 mod common;
-mod db_bench_stats_test;
 
 mod abap_extraction_test;
 mod accounting_test;
@@ -27,7 +26,6 @@ mod bare_name_reachability_test;
 mod bash_extraction_test;
 mod bash_search_classification_test;
 mod batch_extraction_test;
-mod bench_repo_cleanup_test;
 mod bench_test;
 mod body_candidates_651_test;
 mod borrowed_branch_index_test;

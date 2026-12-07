@@ -211,7 +211,6 @@ rustls-native-certs = "0.8"
 tempfile = "3"
 # Paused-clock tests of the filesystem watcher's debounce loop (#937).
 tokio = { version = "1", features = ["test-util"] }
-criterion = { version = "0.5", features = ["async_tokio", "html_reports"] }
 regex = "1"
 # Registers the CLI version with tokensave-core before any test runs, as
 # `main` does (tests/common/mod.rs).
@@ -289,14 +288,6 @@ path = "tests/tls_root_fallback_test.rs"
 name = "core_default_host_version_test"
 path = "tests/core_default_host_version_test.rs"
 
-[[bench]]
-name = "language_detection"
-harness = false
-
-[[bench]]
-name = "large_repos"
-harness = false
-
 # libsql 0.10.0 is the first release that stops closing every local
 # connection twice (#367, upstream libsql#2251 / libsql#2261). Requiring it is
 # what fixes published builds: `cargo package` strips this `[patch]` table, so
@@ -331,9 +322,3 @@ incremental = false
 lto = true
 codegen-units = 1
 strip = "symbols"
-
-
-[[bench]]
-name = "db_workloads"
-path = "benches/db_workloads/main.rs"
-harness = false

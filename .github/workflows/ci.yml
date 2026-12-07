@@ -63,7 +63,6 @@ jobs:
             # (src/resources/**, pi_extension.ts, the default bench queries).
             lib: &lib
               - 'src/**'
-              - 'benchmarks/queries/**'
 
             # rustfmt formats Rust sources only; a toolchain bump changes rustfmt.
             fmt:
@@ -84,7 +83,6 @@ jobs:
               - *cargo
               - *lib
               - 'tests/**/*.rs'
-              - 'benches/**'
               - 'examples/**'
             # Full test matrix and feature tiers. Tests read fixtures through
             # include_str! and CARGO_MANIFEST_DIR, and env_var_namespace_test
@@ -95,8 +93,6 @@ jobs:
               - *cargo
               - *lib
               - 'tests/**'
-              - 'benches/**'
-              - 'benchmarks/**'
               - 'examples/**'
               - '**/*.rs'
               - 'scripts/upgrade-windows.ps1'
@@ -110,10 +106,6 @@ jobs:
             caveman_bench:
               - *ci
               - 'scripts/caveman_bench/**'
-            comparison_bench:
-              - *ci
-              - 'benchmarks/run_benchmarks.py'
-              - 'benchmarks/tests/**'
 
   test:
     name: Test ${{ matrix.name }}
@@ -283,24 +275,12 @@ jobs:
           python-version: '3.12'
       - run: python3 -B -m unittest discover -s scripts/caveman_bench -p 'test_*.py' -v
 
-  comparison-bench:
-    name: Python comparison benchmark
-    needs: changes
-    if: needs.changes.outputs.comparison_bench == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - run: python3 -B -m unittest discover -s benchmarks/tests -v
-
   # Single required check. A skipped matrix job reports under its unexpanded
   # name (`Test ${{ matrix.name }}`), so per-platform checks can't be required.
   ci-ok:
     name: CI OK
     if: always()
-    needs: [changes, test, test-macos, clippy, msrv, fmt, features, pi-extension, agent-bench, caveman-bench, comparison-bench]
+    needs: [changes, test, test-macos, clippy, msrv, fmt, features, pi-extension, agent-bench, caveman-bench]
     runs-on: ubuntu-latest
     steps:
       - name: Fail if a gated job failed

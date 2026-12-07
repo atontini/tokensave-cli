@@ -72,7 +72,7 @@ impl Default for BenchOptions {
 
 /// The embedded default query set. Compiled into the binary so `tokensave bench`
 /// works without any external file dependency.
-pub const DEFAULT_QUERIES_TOML: &str = include_str!("../benchmarks/queries/default.toml");
+pub const DEFAULT_QUERIES_TOML: &str = include_str!("resources/default-bench-queries.toml");
 
 /// Run the bench from a TOML query file on disk.
 pub async fn run_bench(
