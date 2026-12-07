@@ -7,6 +7,9 @@ and this project uses [maintenance-based versioning](TOKENSAVE-VERSIONING.md), n
 
 ## [Unreleased]
 
+### Fixed
+
+- Kilo CLI: a fresh `tokensave install --agent kilo` reports writing the rules file once instead of twice (#1255).
 
 ## [8.0.0-rc.4] - 2026-12-07
 

@@ -1201,6 +1201,34 @@ fn test_kilo_install_wires_rules_and_permission() {
     assert!(!rules_path.exists(), "managed rules file removed");
 }
 
+/// A fresh Kilo install reports the rules file once: `write_managed_rules_file`
+/// already prints the line, so the integration must not repeat it.
+#[test]
+fn test_kilo_install_reports_rules_file_once() {
+    const RULES_NOTE: &str = "Wrote tokensave rules to";
+    let home = TempDir::new().expect("temp home");
+    let user_config = TempDir::new().expect("temp user config");
+    std::fs::create_dir_all(home.path().join(".config").join("kilo"))
+        .expect("create kilo config dir");
+
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_tokensave"))
+        .args(["install", "--agent", "kilo", "--git-hook", "no"])
+        .env("HOME", home.path())
+        .env("USERPROFILE", home.path())
+        .env("TOKENSAVE_USER_CONFIG_DIR", user_config.path())
+        .env_remove("XDG_CONFIG_HOME")
+        .output()
+        .expect("run tokensave install");
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "stderr: {stderr}");
+    assert_eq!(
+        stderr.matches(RULES_NOTE).count(),
+        1,
+        "rules file reported once; stderr:\n{stderr}"
+    );
+}
+
 /// A single-string `permission` is the user's whole policy: install leaves it.
 #[test]
 fn test_kilo_install_keeps_string_permission() {

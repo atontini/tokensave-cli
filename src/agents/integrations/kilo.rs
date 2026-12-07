@@ -241,12 +241,8 @@ impl AgentIntegration for KiloIntegration {
         } else {
             crate::agent_note!("{PERMISSIONS_USER_MANAGED_NOTE}");
         }
-        if write_managed_rules_file(&rules_path, &rules_for_agent("kilo")?)? {
-            crate::agent_note!(
-                "\x1b[32m✔\x1b[0m Wrote tokensave rules to {}",
-                rules_path.display()
-            );
-        }
+        // `write_managed_rules_file` reports the write itself.
+        write_managed_rules_file(&rules_path, &rules_for_agent("kilo")?)?;
 
         crate::agent_note!();
         crate::agent_note!("Setup complete. Next steps:");
