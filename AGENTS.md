@@ -140,6 +140,16 @@ overwritten.
   README if it mentions the behavior, in the same change. A pull request that
   changes such behavior without the matching documentation update is
   incomplete.
+- The rule also covers behavior that reaches users through a dependency
+  update, such as a new exact `tokensave-core` or `tokensave-mcp` version.
+  Read that release's changelog and document each user-visible change it
+  brings (for example a new MCP tool, argument, schema shape or default) in
+  the same change as the version update.
+- Before finishing, review the diff and the changelog entries for
+  user-visible changes. In the pull request description, list the guide pages
+  updated, or state that none was needed and why. On `master`, only a change
+  to `docs/guide/` regenerates the wiki, so a missed update also leaves the
+  wiki out of date.
 - Describe each topic on one guide page and link to it elsewhere. The
   installation commands are the one intended duplicate: keep
   `docs/guide/INSTALLATION.md` consistent with the README installation guide
