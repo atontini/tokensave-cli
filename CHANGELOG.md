@@ -7,6 +7,10 @@ and this project uses [maintenance-based versioning](TOKENSAVE-VERSIONING.md), n
 
 ## [Unreleased]
 
+### Changed
+
+- The repository's default branch is now `main` instead of `master`. Install unreleased code with `cargo install --git https://github.com/tokensave-dev/tokensave-cli.git --branch main --locked --force`; for an install made from `--branch master`, `tokensave --version --verbose` and `tokensave purge` now print that command.
+
 ### Fixed
 
 - MCP: `tokensave_context` and `tokensave_read` no longer publish a top-level `anyOf`/`allOf` in their input schemas. Strict function-calling providers rejected every request that carried them (HTTP 400), which kept agents such as Kilo CLI from using TokenSave; the handlers still enforce the same argument rules (#1381, #1255; tokensave-mcp 0.2.3).

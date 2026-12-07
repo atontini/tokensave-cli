@@ -5,7 +5,7 @@ name: Star History
 # embed. A dedicated collaborator token authenticates stargazer reads.
 #
 # The charts are published to the `star-history-assets` branch, which the
-# README on `master` and on `beta` loads them from. They always chart the
+# README on `main` and on `beta` loads them from. They always chart the
 # upstream repository (#1036): only the upstream repository publishes, never
 # a fork.
 #

@@ -2,7 +2,7 @@ name: Security advisories
 
 # RustSec advisory check (#956): runs `cargo audit` against Cargo.lock.
 # GitHub runs scheduled workflows only from the default branch, so scheduled
-# and manual runs audit both `master` and `beta`. Push and pull request runs
+# and manual runs audit both `main` and `beta`. Push and pull request runs
 # audit the changed ref when its dependency set or the audit configuration
 # changes. Ignored advisories and the failure policy live in
 # .cargo/audit.toml, which local `cargo audit` runs also read.
@@ -14,14 +14,14 @@ on:
   schedule:
     - cron: '41 5 * * *' # daily
   push:
-    branches: [master, beta]
+    branches: [main, beta]
     paths:
       - 'Cargo.lock'
       - 'Cargo.toml'
       - '.cargo/audit.toml'
       - '.github/workflows/advisories.yml'
   pull_request:
-    branches: [master, beta]
+    branches: [main, beta]
     paths:
       - 'Cargo.lock'
       - 'Cargo.toml'
@@ -46,7 +46,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        ref: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["master","beta"]' || format('["{0}"]', github.ref)) }}
+        ref: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["main","beta"]' || format('["{0}"]', github.ref)) }}
     steps:
       - uses: actions/checkout@v5
         with:

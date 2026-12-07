@@ -9,13 +9,13 @@ it by default load it through thin pointer files: `CLAUDE.md` (Claude Code,
 via `@AGENTS.md`), `GEMINI.md` (Gemini CLI), `.github/copilot-instructions.md`
 (GitHub Copilot) and `.cursor/rules/agents.mdc` (Cursor). Keep those files as
 pointers only: never add rules to them, and put every change here. Keep the
-same pointer files on `master` and `beta`.
+same pointer files on `main` and `beta`.
 
 ## Fork-specific branch workflow
 
 - Create new work branches in the user's fork rather than in the upstream
   repository. This rule applies to every fork. Use a work branch instead of
-  working directly on `master`, unless the user explicitly requests a direct
+  working directly on `main`, unless the user explicitly requests a direct
   commit.
 - Push every modification to the user's fork, never to a branch in a
   `tokensave-dev` repository. This includes new work, follow-up commits and
@@ -175,16 +175,16 @@ tokensave-mcp's `AGENTS.md` carries the reverse rule.
 
 ## Keeping agent guidance current
 
-Treat `AGENTS.md` on the original repository's `master` branch
+Treat `AGENTS.md` on the original repository's `main` branch
 (`tokensave-dev/tokensave`) as the baseline for shared repository guidance.
 Before changing this file or preparing a branch for merge, compare it with the
-latest upstream `master` version and incorporate missing shared instructions.
+latest upstream `main` version and incorporate missing shared instructions.
 Preserve branch-specific instructions and intentional differences; do not
 blindly replace the file. If upstream cannot be checked, disclose that limit.
 
 Update this file in the same change whenever build/test commands, architecture,
 tooling, contributor policies, or release workflows make its guidance outdated.
-Keep shared rules synchronized between `master` and `beta`, and verify the
+Keep shared rules synchronized between `main` and `beta`, and verify the
 instructions against the affected branch's files before committing. Report any
 remaining differences and why they are needed in the handoff.
 
@@ -204,22 +204,22 @@ replace its history with a fork's stars. Keep chart regeneration restricted to
 the upstream repository, and verify the configuration and generated assets
 when changing the chart or its workflow. Preserve the daily/manual schedule and
 avoid star-triggered runs unless a deliberate change is made (see #265).
-The workflow (`.github/workflows/star-history.yml`) runs from `master`,
+The workflow (`.github/workflows/star-history.yml`) runs from `main`,
 validates both SVGs and publishes them to the `star-history-assets` branch
 only when the star data changed; a failed run leaves the published charts
 untouched. Both README versions load the charts from that branch through
 `https://raw.githubusercontent.com/tokensave-dev/tokensave-cli/star-history-assets/`.
 A manual run with `publish` off renders and validates without publishing.
-Keep this shared rule aligned between `master` and `beta`.
+Keep this shared rule aligned between `main` and `beta`.
 
 ## README consistency and installation
 
-Keep `README.md` synchronized between `master` and `beta`. Installation
+Keep `README.md` synchronized between `main` and `beta`. Installation
 instructions are the only permitted branch-specific difference in README
 content; keep all other content the same.
 Record this rule identically in both branches' `AGENTS.md` files.
 
-- On `master`, preserve the stable installation guide: Homebrew
+- On `main`, preserve the stable installation guide: Homebrew
   (`brew install aovestdipaperino/tap/tokensave`), crates.io
   (`cargo install tokensave`), `cargo binstall tokensave`, Windows Scoop
   (add `https://github.com/aovestdipaperino/scoop-bucket` as the `tokensave`
@@ -234,7 +234,7 @@ Record this rule identically in both branches' `AGENTS.md` files.
   Keep the explanation that Homebrew, Scoop, crates.io, cargo-binstall, and
   published release binaries install stable releases; no prebuilt beta
   archives are published. Preserve the schema-migration/full-reindex notice,
-  disposable-checkout advice, and link to the master guide for returning
+  disposable-checkout advice, and link to the main guide for returning
   to stable.
 - Preserve these installation differences when merging or synchronizing the
   branches.
@@ -242,7 +242,7 @@ Record this rule identically in both branches' `AGENTS.md` files.
 ## Beta announcement
 
 `README.md` carries no beta announcement. The beta is described in the
-"Trying the beta" section of `docs/guide/INSTALLATION.md` on `master`, which
+"Trying the beta" section of `docs/guide/INSTALLATION.md` on `main`, which
 also shows the explicit beta installation command. Keep that section current
 with the new release features available on `beta`: when adding or changing
 beta features, update its highlights and links, and describe only features
@@ -257,7 +257,7 @@ User documentation is published both as Markdown in `docs/guide/` and as the
 [GitHub Wiki](https://github.com/tokensave-dev/tokensave/wiki), and the two
 MUST stay aligned. `docs/guide/` is the single source:
 `.github/workflows/wiki.yml` regenerates the whole wiki from it with
-`scripts/wiki/sync_wiki.py` on every relevant push to `master`. Never edit the
+`scripts/wiki/sync_wiki.py` on every relevant push to `main`. Never edit the
 wiki directly, and never copy wiki content back by hand; direct wiki edits are
 overwritten.
 
@@ -277,7 +277,7 @@ overwritten.
   the same change as the version update.
 - Before finishing, review the diff and the changelog entries for
   user-visible changes. In the pull request description, list the guide pages
-  updated, or state that none was needed and why. On `master`, only a change
+  updated, or state that none was needed and why. On `main`, only a change
   to `docs/guide/` regenerates the wiki, so a missed update also leaves the
   wiki out of date.
 - Keep one authoritative page per documentation topic. Link to it from the
@@ -285,7 +285,7 @@ overwritten.
   consistent between the README and [the installation guide](docs/guide/INSTALLATION.md),
   as required by the branch-specific installation rules above.
   The README covers common methods. Less common methods, such as installing
-  from upstream `master`, belong in the installation guide.
+  from upstream `main`, belong in the installation guide.
 - When moving or replacing documentation, carry over any unique, current
   guidance, update incoming links and indexes, and remove the superseded page
   in the same change. See [the language guide feedback](https://github.com/tokensave-dev/tokensave-cli/pull/1131#issuecomment-7230363454).
@@ -294,9 +294,9 @@ overwritten.
   list in `docs/guide/README.md` and the README documentation table.
 - Before finishing, run `python3 scripts/wiki/sync_wiki.py check` and
   `python3 -m unittest discover -s scripts/wiki`, and report the results.
-- The wiki describes `master` (stable) only. On `beta`, `docs/guide/` describes
+- The wiki describes `main` (stable) only. On `beta`, `docs/guide/` describes
   beta behavior and is not published; keep its page structure the same as on
-  `master` so the branches can be synchronized like `README.md`.
+  `main` so the branches can be synchronized like `README.md`.
 - Design notes, evaluations, and reports remain in `docs/` outside
   `docs/guide/` and are not published to the wiki.
 
@@ -466,10 +466,10 @@ settings such as `auto_init`, `caveman_compatibility` and
 - Do not add a CLI flag as the only way to turn a feature on. Keep
   existing flags unless a change deliberately removes them.
 
-## Rust style guide (master only)
+## Rust style guide (main only)
 
 TokenSave has adopted [Google's Rust Style Guide](https://google.github.io/styleguide/rustguide.html)
-for Rust code on `master` (#845). It applies to every new or modified Rust
+for Rust code on `main` (#845). It applies to every new or modified Rust
 file in `src/`, `tests/`, `examples/` and `build.rs`. `vendor/`,
 the `codegraph/` submodule and generated or vendored grammar sources are
 excluded. This section is an intentional difference between the branches. Do
@@ -555,7 +555,7 @@ portable string formats, and documented path-syntax test fixtures.
 - `cargo test --workspace --locked --features test-transport` is the CI test command; CI also runs `cargo test --workspace --locked --no-default-features --features lite` and `cargo check --workspace --all-targets --locked --no-default-features --features medium` on Linux. On Windows set `RUST_MIN_STACK=8388608` (CI does this; async-heavy tests overflow the 1 MB MSVC default).
 - `cargo clippy --workspace --all-targets` (CI runs it with `continue-on-error: true`).
 - `cargo fmt --all -- --check`.
-- RustSec advisories: `cargo audit` (install with `cargo install cargo-audit --locked`) from the repository root. `.cargo/audit.toml` sets the policy and lists ignored advisories, each with a written rationale and tracking issue. `.github/workflows/advisories.yml` runs it daily on `master` and `beta` and on changes to `Cargo.lock`/`Cargo.toml`; it is not part of `CI OK`. Run it locally when a change adds or upgrades dependencies, and report new findings in the PR.
+- RustSec advisories: `cargo audit` (install with `cargo install cargo-audit --locked`) from the repository root. `.cargo/audit.toml` sets the policy and lists ignored advisories, each with a written rationale and tracking issue. `.github/workflows/advisories.yml` runs it daily on `main` and `beta` and on changes to `Cargo.lock`/`Cargo.toml`; it is not part of `CI OK`. Run it locally when a change adds or upgrades dependencies, and report new findings in the PR.
 - Pi extension prompt/relay tests: `node --experimental-strip-types --test tests/pi_extension_test.mjs` (Node 22.6+ with TypeScript stripping support; separate from Cargo tests; run by the `Pi extension` CI job).
 - Documentation checks: `python3 scripts/wiki/sync_wiki.py check` (links, anchors, wiki sidebar) and `python3 -m unittest discover -s scripts/wiki`; preview the wiki with `python3 scripts/wiki/sync_wiki.py build --out /tmp/tokensave-wiki`. Run by `.github/workflows/wiki.yml`, separate from Cargo tests.
 - Windows Cargo upgrade tests: after building the `tokensave` binary, set `TOKENSAVE_TEST_EXE` to its path and run `python tests/windows_cargo_upgrade_test.py`. The tests use disposable install roots and a local Cargo fixture.
@@ -583,7 +583,7 @@ portable string formats, and documented path-syntax test fixtures.
 - `tokensave bench` is a separate CLI benchmark (fixed query set, retrieval-savings report).
 - MCP footprint baseline (#917): measured with `benchmarks/mcp_footprint.py` in [tokensave-benchmarks](https://github.com/tokensave-dev/tokensave-benchmarks). Results feed `docs/MCP-FOOTPRINT-BASELINE.md`; when a change moves the default `tools/list` or `initialize` instructions size, update that report and `DEFAULT_FOOTPRINT_BYTES` in tokensave-mcp together, with a reason in the PR.
 
-## Experimental Graphify export (master candidate)
+## Experimental Graphify export (main candidate)
 
 - Optional external-reader validation: `python3 scripts/graphify/run.py --help`.
   Follow `scripts/graphify/README.md` for pinned offline prerequisites and the
@@ -597,7 +597,7 @@ portable string formats, and documented path-syntax test fixtures.
   branch-specific until the implementation is merged; do not copy commands to
   branches that lack the implementation.
 
-## Periodic integrity checks (master candidate)
+## Periodic integrity checks (main candidate)
 
 - `tokensave integrity-check <database> [--full|--status]` uses a bounded,
   read-only child and never invokes recovery or migrations. Keep child timeout,
@@ -608,7 +608,7 @@ portable string formats, and documented path-syntax test fixtures.
   `doctor` reports the interval and last result. See [docs/DATABASE-INTEGRITY.md](docs/DATABASE-INTEGRITY.md).
 - Focused tests: `cargo test --test integration integrity_test::`.
   This guidance is branch-specific until merged; beta lacks this implementation.
-## Experimental SCIP comparison (master candidate)
+## Experimental SCIP comparison (main candidate)
 
 - `tokensave scip-compare` (#1100) requires `"enable_scip": true` in the project
   configuration and reads the SCIP index and graph read-only:

@@ -116,8 +116,8 @@ Choose one installation method:
 
 You can also download a [prebuilt binary](https://github.com/tokensave-dev/tokensave-cli/releases/latest) and add it to your `PATH`.
 
-To build unreleased code from the upstream `master` branch, see
-[Installing from upstream master](docs/guide/INSTALLATION.md#installing-from-upstream-master).
+To build unreleased code from the upstream `main` branch, see
+[Installing from upstream main](docs/guide/INSTALLATION.md#installing-from-upstream-main).
 
 <details>
 <summary>Installation alternatives and language tiers</summary>

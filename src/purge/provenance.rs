@@ -237,6 +237,19 @@ pub fn upgrade_guidance(installation: &Provenance, beta: bool) -> &'static str {
 const TOKENSAVE_GIT_SOURCE: &str = "git+https://github.com/tokensave-dev/tokensave-cli.git";
 const LEGACY_TOKENSAVE_GIT_SOURCE: &str = "git+https://github.com/aovestdipaperino/tokensave.git";
 const ORIGINAL_CARGO_GUIDANCE: &str = "Repeat the original cargo install command with --locked --force. Keep its registry, Git URL and ref or source checkout, feature flags and installation root.";
+/// The repository's default branch.
+const MAIN_BRANCH: &str = "main";
+/// The default branch's name before it was renamed to [`MAIN_BRANCH`].
+/// Installs made from it still record it in Cargo's metadata, but the ref no
+/// longer exists, so they are pointed at [`MAIN_BRANCH`].
+const LEGACY_MAIN_BRANCH: &str = "master";
+const BETA_BRANCH: &str = "beta";
+
+/// Whether `source` is a Cargo Git install of the default branch, under its
+/// current or its former name.
+fn main_branch_source(source: &str) -> bool {
+    git_branch_source(source, MAIN_BRANCH) || git_branch_source(source, LEGACY_MAIN_BRANCH)
+}
 
 fn cargo_upgrade_guidance(installation: &Provenance, beta: bool) -> &'static str {
     let source = installation
@@ -245,8 +258,8 @@ fn cargo_upgrade_guidance(installation: &Provenance, beta: bool) -> &'static str
         .and_then(cargo_default_source);
     match (source.as_deref(), beta) {
         (Some(CARGO_CRATES_IO_SOURCE), false) => "Upgrade with Cargo using the same installation root: cargo install tokensave --locked --force",
-        (Some(source), true) if git_branch_source(source, "beta") => "Upgrade the beta checkout using the same Cargo installation root: cargo install --git https://github.com/tokensave-dev/tokensave-cli.git --branch beta --locked --force",
-        (Some(source), false) if git_branch_source(source, "master") => "Upgrade the master checkout using the same Cargo installation root: cargo install --git https://github.com/tokensave-dev/tokensave-cli.git --branch master --locked --force",
+        (Some(source), true) if git_branch_source(source, BETA_BRANCH) => "Upgrade the beta checkout using the same Cargo installation root: cargo install --git https://github.com/tokensave-dev/tokensave-cli.git --branch beta --locked --force",
+        (Some(source), false) if main_branch_source(source) => "Upgrade the main checkout using the same Cargo installation root: cargo install --git https://github.com/tokensave-dev/tokensave-cli.git --branch main --locked --force",
         _ => ORIGINAL_CARGO_GUIDANCE,
     }
 }
@@ -775,6 +788,20 @@ mod tests {
             "git+https://github.com/other/tokensave.git?branch=master",
             "master"
         ));
+    }
+
+    #[test]
+    fn main_branch_source_accepts_the_current_and_former_name() {
+        for repository in [TOKENSAVE_GIT_SOURCE, LEGACY_TOKENSAVE_GIT_SOURCE] {
+            for branch in [MAIN_BRANCH, LEGACY_MAIN_BRANCH] {
+                assert!(main_branch_source(&format!(
+                    "{repository}?branch={branch}#abc123"
+                )));
+            }
+            assert!(!main_branch_source(&format!(
+                "{repository}?branch={BETA_BRANCH}#abc123"
+            )));
+        }
     }
 
     #[test]

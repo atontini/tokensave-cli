@@ -8,7 +8,7 @@ the details.
 <!-- wiki:omit-start -->
 This directory is the source of the
 [GitHub Wiki](https://github.com/tokensave-dev/tokensave/wiki). The wiki is
-generated from it on every change to `master`; edit the files here, not the
+generated from it on every change to `main`; edit the files here, not the
 wiki.
 <!-- wiki:omit-end -->
 
