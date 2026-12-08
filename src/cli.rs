@@ -408,6 +408,9 @@ pub enum Commands {
     /// Pi session-settled handler (called by the Pi extension, not by users directly)
     #[command(name = "hook-pi-stop", hide = true)]
     HookPiStop,
+    /// Kilo CLI tool-call guardrail handler (called by the Kilo plugin, not by users directly)
+    #[command(name = "hook-kilo-pre-tool-use", hide = true)]
+    HookKiloPreToolUse,
     /// Start MCP server over stdio
     Serve {
         /// Project path

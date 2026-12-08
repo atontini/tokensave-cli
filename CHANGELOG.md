@@ -10,6 +10,7 @@ and this project uses [maintenance-based versioning](TOKENSAVE-VERSIONING.md), n
 ### Added
 
 - MCP: `tokensave_callees` on a type (class, struct, interface, trait, enum, union, `impl`) lists the external calls of its members instead of an empty result, with `via`/`reached_via` naming the members, `aggregated_from_members` and a `note`. The parts of a C# `partial` type and a Rust struct's `impl` blocks count as one type, linked through `reopens` edges; Rust `impl` blocks get those edges on their next extraction (`tokensave sync -f` for an existing index). See [MCP tools](docs/guide/MCP-TOOLS.md#call-graph--impact) (#1234; tokensave-core 0.1.7, tokensave-mcp 0.2.4).
+- Kilo CLI: `tokensave install --agent kilo` installs a managed plugin, `~/.config/kilo/plugin/tokensave.ts`, with the search guardrail. It sends Kilo's native `grep`, `glob` and `bash` calls to the new hidden `hook-kilo-pre-tool-use` command and blocks code-symbol searches, as the other agents' guardrails do. `doctor --agent kilo` reports whether the plugin is current, and uninstall removes it (#1392; tokensave-mcp 0.2.4).
 
 ### Changed
 

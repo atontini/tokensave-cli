@@ -1099,10 +1099,10 @@ fn test_kilo_doctor_accepts_kilo_json_registration() {
     };
     KiloIntegration.healthcheck(&mut dc, &hctx);
     assert_eq!(dc.issues, 0, "kilo.json registration must pass doctor");
-    // The registration itself does not warn; the two warnings are the
-    // missing rules file and `instructions` entry (#1255), which a
-    // hand-written registration does not have.
-    assert_eq!(dc.warnings, 2, "only the readiness checks warn");
+    // The registration itself does not warn; the three warnings are the
+    // missing rules file, `instructions` entry (#1255) and guardrail plugin
+    // (#1392), which a hand-written registration does not have.
+    assert_eq!(dc.warnings, 3, "only the readiness checks warn");
 
     assert!(
         !config_dir.join("kilo.jsonc").exists(),
@@ -1199,6 +1199,106 @@ fn test_kilo_install_wires_rules_and_permission() {
     );
     assert!(config["mcp"].get("tokensave").is_none());
     assert!(!rules_path.exists(), "managed rules file removed");
+    assert!(
+        !config_dir.join("plugin").exists(),
+        "managed guardrail plugin and its emptied directory removed"
+    );
+}
+
+/// #1392: install writes the managed guardrail plugin for the registered
+/// binary, which relays Kilo's native search tools to
+/// `hook-kilo-pre-tool-use`.
+#[test]
+fn test_kilo_install_writes_guardrail_plugin() {
+    let dir = TempDir::new().expect("temp home");
+    let home = dir.path();
+    let ctx = make_install_ctx(home);
+    KiloIntegration.install(&ctx).expect("install");
+
+    let plugin_path = home
+        .join(".config")
+        .join("kilo")
+        .join("plugin")
+        .join("tokensave.ts");
+    let plugin = std::fs::read_to_string(&plugin_path).expect("plugin written");
+    assert!(plugin.starts_with("// tokensave-managed plugin"));
+    assert!(plugin.contains("hook-kilo-pre-tool-use"));
+    assert!(plugin.contains("\"tool.execute.before\""));
+    let quoted_bin = serde_json::Value::String(ctx.tokensave_bin.clone()).to_string();
+    assert!(
+        plugin.contains(&format!("const TOKENSAVE_BIN = {quoted_bin};")),
+        "the plugin runs the registered binary; got:\n{plugin}"
+    );
+    assert!(
+        !plugin.contains("__TOKENSAVE_BIN__"),
+        "placeholder replaced"
+    );
+}
+
+/// A plugin file at the managed path that tokensave did not write is the
+/// user's: install keeps it, doctor does not call it stale, and uninstall
+/// leaves it.
+#[test]
+fn test_kilo_guardrail_plugin_keeps_user_file() {
+    let dir = TempDir::new().expect("temp home");
+    let home = dir.path();
+    let plugin_dir = home.join(".config").join("kilo").join("plugin");
+    std::fs::create_dir_all(&plugin_dir).expect("create plugin dir");
+    let plugin_path = plugin_dir.join("tokensave.ts");
+    let user_plugin = "export const Mine = async () => ({});\n";
+    std::fs::write(&plugin_path, user_plugin).expect("seed user plugin");
+    let ctx = make_install_ctx(home);
+
+    KiloIntegration.install(&ctx).expect("install");
+    assert_eq!(
+        std::fs::read_to_string(&plugin_path).expect("read plugin"),
+        user_plugin
+    );
+    let mut dc = DoctorCounters::new();
+    let hctx = HealthcheckContext {
+        home: home.to_path_buf(),
+        project_path: home.join("other-project"),
+    };
+    KiloIntegration.healthcheck(&mut dc, &hctx);
+    assert_eq!(dc.issues, 0, "a user plugin is not a failure");
+
+    KiloIntegration.uninstall(&ctx).expect("uninstall");
+    assert_eq!(
+        std::fs::read_to_string(&plugin_path).expect("user plugin kept"),
+        user_plugin
+    );
+}
+
+/// Doctor fails a managed plugin that no longer matches the registered
+/// binary, and a reinstall repairs it.
+#[test]
+fn test_kilo_doctor_reports_stale_guardrail_plugin() {
+    let dir = TempDir::new().expect("temp home");
+    let home = dir.path();
+    let ctx = make_install_ctx(home);
+    KiloIntegration.install(&ctx).expect("install");
+    let plugin_path = home
+        .join(".config")
+        .join("kilo")
+        .join("plugin")
+        .join("tokensave.ts");
+    let stale = std::fs::read_to_string(&plugin_path)
+        .expect("read plugin")
+        .replace("hook-kilo-pre-tool-use", "hook-kilo-old");
+    std::fs::write(&plugin_path, stale).expect("make plugin stale");
+    let hctx = HealthcheckContext {
+        home: home.to_path_buf(),
+        project_path: home.join("other-project"),
+    };
+
+    let mut dc = DoctorCounters::new();
+    KiloIntegration.healthcheck(&mut dc, &hctx);
+    assert_eq!(dc.issues, 1, "a stale managed plugin fails doctor");
+
+    KiloIntegration.install(&ctx).expect("reinstall");
+    let mut dc = DoctorCounters::new();
+    KiloIntegration.healthcheck(&mut dc, &hctx);
+    assert_eq!((dc.issues, dc.warnings), (0, 0), "reinstall repairs it");
 }
 
 /// A fresh Kilo install reports the rules file once: `write_managed_rules_file`
