@@ -267,11 +267,13 @@ issue at https://github.com/tokensave-dev/tokensave-cli with sensitive code remo
 /// closes on Claude Code.
 const PI_OVERLAY_MARKDOWN: &str =
     "## MANDATORY: No research subagents when tokensave is available\n\n\
-Pi declares this server's tools as `mcp__tokensave__<tool>`, for example \
-`mcp__tokensave__tokensave_search`; when `pi-mcp-adapter` owns MCP they are \
-reached through its `mcp` proxy instead, as `mcp({ tool: \"tokensave_search\", \
-args: { ... } })`. Tokensave is available when those tools are in your tool list \
-and the project has an index (`.tokensave/` exists); no call is needed to check. \
+Pi declares this server's tools under the names the session lists, usually the \
+bare `tokensave_search` or `tokensave_read`, or `mcp__tokensave__tokensave_search`; \
+when `pi-mcp-adapter` owns MCP they are reached through its `mcp` proxy instead, as \
+`mcp({ tool: \"tokensave_search\", args: { ... } })`. Call the names the session \
+declares and do not invent tool names. Tokensave is available when those tools are \
+in your tool list and the project has an index (`.tokensave/` exists); no call is \
+needed to check. \
 In such a project, **do not delegate code research, exploration, or code \
 analysis to a subagent unless the user asks for one.** Use `tokensave_context`, \
 `tokensave_search`, `tokensave_callers`, `tokensave_callees`, `tokensave_impact`, \
