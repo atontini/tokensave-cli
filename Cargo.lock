@@ -1208,7 +1208,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "23347fa4a29a440eebf045d0bc21da465c0dc70434c2a4bcdfcc658f16c9e27e"
 dependencies = [
  "bstr",
- "hashbrown 0.15.5",
+ "hashbrown 0.17.1",
 ]
 
 [[package]]
@@ -3275,6 +3275,7 @@ dependencies = [
  "ctor",
  "dekobon-tree-sitter-groovy",
  "dirs",
+ "dunce",
  "flate2",
  "fs2",
  "getrandom 0.2.17",
@@ -3321,9 +3322,9 @@ dependencies = [
 
 [[package]]
 name = "tokensave-core"
-version = "0.1.6"
+version = "0.1.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "af584b8ed418491d659e0d831a44a221b52c3c8c831871d6a52eb0f97b0654fb"
+checksum = "6ef3a0871156a576cc78a7a8024014048d47169f72545312a4fea4f476d09bb3"
 dependencies = [
  "bincode",
  "cc",
@@ -3422,11 +3423,12 @@ dependencies = [
 
 [[package]]
 name = "tokensave-mcp"
-version = "0.2.3"
+version = "0.2.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1bcbf8a7af3d0835b6f941d1d43d6487ac42ca6424c28193e98e2217fbd00d15"
+checksum = "35ebd56b202bea6dc676df57d36635199b73c3b37f91608b0aa6081ca7e1e089"
 dependencies = [
  "dekobon-tree-sitter-groovy",
+ "dunce",
  "gix",
  "glob",
  "hex",

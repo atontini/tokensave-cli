@@ -7,6 +7,10 @@ and this project uses [maintenance-based versioning](TOKENSAVE-VERSIONING.md), n
 
 ## [Unreleased]
 
+### Added
+
+- MCP: `tokensave_callees` on a type (class, struct, interface, trait, enum, union, `impl`) lists the external calls of its members instead of an empty result, with `via`/`reached_via` naming the members, `aggregated_from_members` and a `note`. The parts of a C# `partial` type and a Rust struct's `impl` blocks count as one type, linked through `reopens` edges; Rust `impl` blocks get those edges on their next extraction (`tokensave sync -f` for an existing index). See [MCP tools](docs/guide/MCP-TOOLS.md#call-graph--impact) (#1234; tokensave-core 0.1.7, tokensave-mcp 0.2.4).
+
 ### Changed
 
 - The repository's default branch is now `main` instead of `master`. Install unreleased code with `cargo install --git https://github.com/tokensave-dev/tokensave-cli.git --branch main --locked --force`; for an install made from `--branch master`, `tokensave --version --verbose` and `tokensave purge` now print that command.
@@ -15,6 +19,9 @@ and this project uses [maintenance-based versioning](TOKENSAVE-VERSIONING.md), n
 
 - MCP: `tokensave_context` and `tokensave_read` no longer publish a top-level `anyOf`/`allOf` in their input schemas. Strict function-calling providers rejected every request that carried them (HTTP 400), which kept agents such as Kilo CLI from using TokenSave; the handlers still enforce the same argument rules (#1381, #1255; tokensave-mcp 0.2.3).
 - Kilo CLI: a fresh `tokensave install --agent kilo` reports writing the rules file once instead of twice (#1255).
+- MCP: results from an index that is still being built or synced no longer read as complete. While another process holds the project's sync lock, graph tool results start with `WARNING: index: building.` and carry `_meta.index_building: true`, and a `tokensave_search` miss that allows a native search says `index: building.` in its fallback note. Opening a project while another process indexes it no longer prints "previous operation was interrupted — checking database integrity…" (#1385; tokensave-core 0.1.7, tokensave-mcp 0.2.4).
+- Hooks: on Windows, search redirects name `graph_root` as a plain `C:\...` path instead of the verbatim `\\?\C:\...` form agents copied into their next call. This affects every agent that uses the shared hook decision (#1394; tokensave-mcp 0.2.4).
+- Hooks: `hook-prompt-submit` (Claude Code, Pi, Kiro) no longer waits on SQLite's two-minute busy timeout while another process holds the database write lock. The per-prompt counter reset gets 2 seconds and is skipped when it cannot finish, so the hook returns well within the agent's 30-second timeout (#1389; tokensave-mcp 0.2.4).
 
 ## [8.0.0-rc.4] - 2026-12-07
 

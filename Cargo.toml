@@ -129,9 +129,9 @@ required-features = ["full"]
 [dependencies]
 # Keep release builds pinned to the reviewed engine crate. Language features
 # are forwarded from this crate; `clap` adds `ValueEnum` derives.
-tokensave-core = { version = "=0.1.6", default-features = false, features = ["clap"] }
+tokensave-core = { version = "=0.1.7", default-features = false, features = ["clap"] }
 # MCP server, agent hooks and project registry, shared with the agent plugins.
-tokensave-mcp = "=0.2.3"
+tokensave-mcp = "=0.2.4"
 # Only the local-file engine (`core`). libsql's default `replication`,
 # `remote`, `sync` and `tls` features pull in a hyper 0.14 / rustls 0.22 /
 # tonic network stack that tokensave never uses (it only calls
@@ -215,6 +215,9 @@ regex = "1"
 # Registers the CLI version with tokensave-core before any test runs, as
 # `main` does (tests/common/mod.rs).
 ctor = "1.0.14"
+# Expected `graph_root` in hook redirects: tokensave-mcp names a plain path
+# instead of a Windows verbatim one (#1394) with the same crate.
+dunce = "1"
 
 # All integration tests share one binary (tests/integration.rs). The targets
 # after it stay separate because they mutate process-global state that the
