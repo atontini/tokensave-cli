@@ -2043,7 +2043,7 @@ fn test_claude_bash_suggests_scoped_definitions_without_deciding_permission() {
         assert_eq!(args["query"], "verify");
         assert_eq!(
             args["graph_root"],
-            serde_json::json!(root.canonicalize().expect("canonical root"))
+            serde_json::json!(dunce::canonicalize(&root).expect("canonical root"))
         );
         assert_eq!(args["path_include"], serde_json::json!([scope]));
         assert!(advice.contains("stale or unavailable"));
@@ -2104,7 +2104,7 @@ async fn claude_bash_advises_on_indexed_javascript_declarations() {
         let scope = format!("src{}example.js", std::path::MAIN_SEPARATOR);
         let args = serde_json::json!({
             "query": symbol,
-            "graph_root": root.canonicalize().expect("canonical project root"),
+            "graph_root": dunce::canonicalize(root).expect("canonical project root"),
             "path_include": [scope],
         });
         let advice = output["additionalContext"].as_str().expect("search advice");
@@ -2232,7 +2232,7 @@ async fn grep_denial_distinguishes_definitions_from_text_references() {
 
     let env = env_rooted_at(root);
     // The redirect names the hook's project (#1352).
-    let graph_root = root.canonicalize().expect("canonical project root");
+    let graph_root = dunce::canonicalize(root).expect("canonical project root");
     for symbol in ["EXAMPLE_VALUE", "currentValue", "readValue"] {
         let input = serde_json::json!({
             "pattern": symbol,
@@ -2812,7 +2812,7 @@ fn bash_advice_targets_the_project_that_owns_an_absolute_target() {
     assert_eq!(args["query"], "verify");
     assert_eq!(
         args["graph_root"],
-        serde_json::json!(b.canonicalize().expect("canonical b"))
+        serde_json::json!(dunce::canonicalize(&b).expect("canonical b"))
     );
     assert_eq!(
         args["path_include"],
@@ -2868,7 +2868,7 @@ fn bash_advice_follows_a_linked_worktree() {
     let args = advised_search(&result);
     assert_eq!(
         args["graph_root"],
-        serde_json::json!(linked.canonicalize().expect("canonical worktree"))
+        serde_json::json!(dunce::canonicalize(&linked).expect("canonical worktree"))
     );
     assert_eq!(
         args["path_include"],
@@ -2891,7 +2891,7 @@ fn bash_advice_uses_the_innermost_project_for_a_nested_worktree() {
     ));
     assert_eq!(
         args["graph_root"],
-        serde_json::json!(nested.canonicalize().expect("canonical nested"))
+        serde_json::json!(dunce::canonicalize(&nested).expect("canonical nested"))
     );
     assert_eq!(
         args["path_include"],

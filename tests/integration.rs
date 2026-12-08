@@ -176,6 +176,7 @@ mod powershell_extraction_test;
 mod profile_cli_test;
 mod project_manifest_test;
 mod project_root_discovery_test;
+mod prompt_submit_deadline_test;
 mod proto_extraction_test;
 mod purge_test;
 mod python_bug224_test;

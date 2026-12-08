@@ -1,6 +1,6 @@
 # tokensave SQL query inventory
 
-Snapshot: existing branch inventory with #835 compatibility changes inspected on 2026-10-27. Unaffected entries retain their prior coverage. The reopens entries (Q0089–Q0093, Q0439) were updated for tokensave-core 0.1.6 on 2026-12-07 and link to that revision; other engine entries still link to the earlier pinned revision.
+Snapshot: existing branch inventory with #835 compatibility changes inspected on 2026-10-27. Unaffected entries retain their prior coverage. The reopens entries (Q0089–Q0093, Q0439) were updated for tokensave-core 0.1.7 on 2026-12-08 (Q0090 keeps Rust `impl` reopenings) and link to that revision; other engine entries still link to the earlier pinned revision.
 
 ## Scope and reading guide
 
@@ -107,7 +107,7 @@ unchanged.
 | [src/db/connection.rs](https://github.com/tokensave-dev/tokensave-core/blob/97ae508cc47ce648079dce7f88c7f6ad3f6cb250/src/db/connection.rs) | 19 |
 | [src/db/migrations.rs](https://github.com/tokensave-dev/tokensave-core/blob/97ae508cc47ce648079dce7f88c7f6ad3f6cb250/src/db/migrations.rs) | 57 |
 | [src/db/queries/clear.rs](https://github.com/tokensave-dev/tokensave-core/blob/97ae508cc47ce648079dce7f88c7f6ad3f6cb250/src/db/queries/clear.rs) | 1 |
-| [src/db/queries/edges.rs](https://github.com/tokensave-dev/tokensave-core/blob/ffe89ba5b666c94a86956ed6454f17a393b9a3e0/src/db/queries/edges.rs) | 52 |
+| [src/db/queries/edges.rs](https://github.com/tokensave-dev/tokensave-core/blob/7b2849ef0909c33b792fa530e4414f573db556c0/src/db/queries/edges.rs) | 52 |
 | [src/db/queries/files.rs](https://github.com/tokensave-dev/tokensave-core/blob/97ae508cc47ce648079dce7f88c7f6ad3f6cb250/src/db/queries/files.rs) | 9 |
 | [src/db/queries/fingerprints.rs](https://github.com/tokensave-dev/tokensave-core/blob/97ae508cc47ce648079dce7f88c7f6ad3f6cb250/src/db/queries/fingerprints.rs) | 3 |
 | [src/db/queries/metadata.rs](https://github.com/tokensave-dev/tokensave-core/blob/97ae508cc47ce648079dce7f88c7f6ad3f6cb250/src/db/queries/metadata.rs) | 5 |
@@ -1581,7 +1581,7 @@ DELETE FROM vectors;
 
 #### Q0089 — `rebuild_reopenings`
 
-Source: [src/db/queries/edges.rs:51](https://github.com/tokensave-dev/tokensave-core/blob/ffe89ba5b666c94a86956ed6454f17a393b9a3e0/src/db/queries/edges.rs#L51).
+Source: [src/db/queries/edges.rs:53](https://github.com/tokensave-dev/tokensave-core/blob/7b2849ef0909c33b792fa530e4414f573db556c0/src/db/queries/edges.rs#L53).
 
 ```sql
 BEGIN
@@ -1589,15 +1589,18 @@ BEGIN
 
 #### Q0090 — `rebuild_reopenings`
 
-Source: [src/db/queries/edges.rs:61](https://github.com/tokensave-dev/tokensave-core/blob/ffe89ba5b666c94a86956ed6454f17a393b9a3e0/src/db/queries/edges.rs#L61).
+Source: [src/db/queries/edges.rs:63](https://github.com/tokensave-dev/tokensave-core/blob/7b2849ef0909c33b792fa530e4414f573db556c0/src/db/queries/edges.rs#L63).
 
 ```sql
 DELETE FROM edges WHERE kind = 'reopens'
+                       AND source NOT IN (SELECT id FROM nodes WHERE kind = 'impl')
 ```
+
+Rust `impl` blocks link to their type with `reopens` edges that the extractor records as references (tokensave-dev/tokensave-core#32), so the rebuild keeps them.
 
 #### Q0091 — `rebuild_reopenings`
 
-Source: [src/db/queries/edges.rs:65](https://github.com/tokensave-dev/tokensave-core/blob/ffe89ba5b666c94a86956ed6454f17a393b9a3e0/src/db/queries/edges.rs#L65).
+Source: [src/db/queries/edges.rs:70](https://github.com/tokensave-dev/tokensave-core/blob/7b2849ef0909c33b792fa530e4414f573db556c0/src/db/queries/edges.rs#L70).
 
 ```sql
 INSERT INTO edges (source, target, kind, line)
@@ -1629,7 +1632,7 @@ INSERT INTO edges (source, target, kind, line)
 
 #### Q0439 — `rebuild_reopenings`: C# `partial` type parts (#1310)
 
-Source: [src/db/queries/edges.rs:101](https://github.com/tokensave-dev/tokensave-core/blob/ffe89ba5b666c94a86956ed6454f17a393b9a3e0/src/db/queries/edges.rs#L101).
+Source: [src/db/queries/edges.rs:106](https://github.com/tokensave-dev/tokensave-core/blob/7b2849ef0909c33b792fa530e4414f573db556c0/src/db/queries/edges.rs#L106).
 
 ```sql
 INSERT INTO edges (source, target, kind, line)
@@ -1658,7 +1661,7 @@ INSERT INTO edges (source, target, kind, line)
 
 #### Q0092 — `rebuild_reopenings`
 
-Source: [src/db/queries/edges.rs:133](https://github.com/tokensave-dev/tokensave-core/blob/ffe89ba5b666c94a86956ed6454f17a393b9a3e0/src/db/queries/edges.rs#L133).
+Source: [src/db/queries/edges.rs:139](https://github.com/tokensave-dev/tokensave-core/blob/7b2849ef0909c33b792fa530e4414f573db556c0/src/db/queries/edges.rs#L139).
 
 ```sql
 COMMIT
@@ -1666,7 +1669,7 @@ COMMIT
 
 #### Q0093 — `rebuild_reopenings`
 
-Source: [src/db/queries/edges.rs:141](https://github.com/tokensave-dev/tokensave-core/blob/ffe89ba5b666c94a86956ed6454f17a393b9a3e0/src/db/queries/edges.rs#L141).
+Source: [src/db/queries/edges.rs:147](https://github.com/tokensave-dev/tokensave-core/blob/7b2849ef0909c33b792fa530e4414f573db556c0/src/db/queries/edges.rs#L147).
 
 ```sql
 ROLLBACK
@@ -6623,9 +6626,9 @@ Source: [src/db/queries/clear.rs:10](https://github.com/tokensave-dev/tokensave-
     }
 ```
 
-### `rebuild_reopenings` — src/db/queries/edges.rs:47
+### `rebuild_reopenings` — src/db/queries/edges.rs:49
 
-Source: [src/db/queries/edges.rs:47](https://github.com/tokensave-dev/tokensave-core/blob/ffe89ba5b666c94a86956ed6454f17a393b9a3e0/src/db/queries/edges.rs#L47).
+Source: [src/db/queries/edges.rs:49](https://github.com/tokensave-dev/tokensave-core/blob/7b2849ef0909c33b792fa530e4414f573db556c0/src/db/queries/edges.rs#L49).
 
 `rebuild_ruby_reopenings` remains as an alias that calls this function. Q0091 links Ruby class and module reopenings; Q0439 links the parts of C# `partial` classes, structs, interfaces and records, recognized by `partial` in the normalized signature and grouped by kind and type name.
 
@@ -6635,6 +6638,8 @@ Source: [src/db/queries/edges.rs:47](https://github.com/tokensave-dev/tokensave-
     /// class, struct, interface or record (#1310).
     /// Keep declaration nodes separate so their source locations and members survive.
     /// Recomputing the full relation after each Ruby or C# change also repairs links after deletions and moves.
+    /// Rust `impl` blocks also link to their type with `reopens` edges, but the
+    /// extractor records those as references, so they are kept here.
     pub async fn rebuild_reopenings(&self) -> Result<()> {
         let _write_guard = self.lock_writes().await;
         let tx_span = super::super::profiled::transaction_span();
@@ -6649,7 +6654,11 @@ Source: [src/db/queries/edges.rs:47](https://github.com/tokensave-dev/tokensave-
         // Ruby extraction currently writes file::file::name; the single-prefix branch accepts older or alternate rows, and ltrim removes the absolute :: marker from names such as class ::Entry.
         let result = async {
             self.conn()
-                .execute("DELETE FROM edges WHERE kind = 'reopens'", ())
+                .execute(
+                    "DELETE FROM edges WHERE kind = 'reopens'
+                       AND source NOT IN (SELECT id FROM nodes WHERE kind = 'impl')",
+                    (),
+                )
                 .await?;
             self.conn()
                 .execute(

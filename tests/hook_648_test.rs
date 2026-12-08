@@ -219,8 +219,9 @@ fn denial_names_the_symbol_from_each_shape() {
             .expect("definition lookup purpose");
         let arguments: serde_json::Value =
             serde_json::from_str(arguments).expect("copyable JSON arguments");
-        // The redirect names the hook's project (tokensave-dev/tokensave-cli#1352).
-        let graph_root = root.canonicalize().expect("canonical project root");
+        // The redirect names the hook's project (tokensave-dev/tokensave-cli#1352)
+        // as a plain path, not a Windows verbatim one (#1394).
+        let graph_root = dunce::canonicalize(&root).expect("canonical project root");
         assert_eq!(
             arguments,
             serde_json::json!({ "query": symbol, "graph_root": graph_root }),
