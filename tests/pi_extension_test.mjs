@@ -10,32 +10,94 @@ function extension() {
   return handlers;
 }
 
-test("initial and subsequent runs contribute one section without replacing prompt state", async () => {
+const DIRECT_TOOLS = [
+  "tokensave_context",
+  "tokensave_search",
+  "tokensave_callers",
+  "tokensave_callees",
+  "tokensave_impact",
+  "tokensave_files",
+  "tokensave_read",
+];
+
+/** Options shaped like Pi's, with the native guidelines Pi builds for these tools. */
+function promptOptions(selectedTools) {
+  return {
+    customPrompt: "User's custom prefix",
+    selectedTools,
+    promptGuidelines: ["User guideline"],
+    toolGuidelines: {
+      read: ["Use read to examine files instead of cat or sed."],
+      grep: ["Use grep to search files"],
+      find: ["Use find to list files"],
+      bash: ["Use bash for shell commands"],
+      edit: ["Use edit to change files"],
+    },
+    sections: { mcp_servers: "Adapter-owned server inventory" },
+  };
+}
+
+test("adds one retrieval section and one redirect per shadowed native tool", async () => {
   const handler = extension().get("before_agent_start");
-  for (const messageType of ["user", "user", "custom"]) {
-    const options = {
-      customPrompt: "User's custom prefix",
-      selectedTools: ["read", "bash", "mcp"],
-      promptGuidelines: ["User guideline"],
-      sections: { mcp_servers: "Adapter-owned server inventory" },
-    };
-    const original = structuredClone(options);
-    assert.equal(await handler({ messageType, systemPromptOptions: options }), undefined);
-    const guidance = options.sections.tokensave_retrieval;
-    assert.match(guidance, /prefer tokensave when its tools are reachable/);
-    assert.match(guidance, /appropriate project index/);
-    assert.match(guidance, /mcp__tokensave__<tool>/);
-    assert.match(guidance, /pi-mcp-adapter/);
-    assert.match(guidance, /declared direct tools or mcp proxy/);
-    assert.match(guidance, /documentation, configuration, logs, unindexed/);
-    assert.match(guidance, /exact current-source verification/);
-    assert.match(guidance, /missing, stale, failing, or insufficient/);
-    assert.match(guidance, /empty index result/);
-    await handler({ messageType, systemPromptOptions: options });
-    assert.equal(options.sections.tokensave_retrieval, guidance);
-    delete options.sections.tokensave_retrieval;
-    assert.deepEqual(options, original);
+  const options = promptOptions(["read", "bash", "grep", "find", ...DIRECT_TOOLS]);
+  const original = structuredClone(options);
+  assert.equal(await handler({ messageType: "user", systemPromptOptions: options }), undefined);
+
+  const guidance = options.sections.tokensave_retrieval;
+  assert.match(guidance, /prefer tokensave when its tools are reachable/);
+  assert.match(guidance, /appropriate project index/);
+  assert.match(guidance, /This session declares `tokensave_context`, `tokensave_search`/);
+  assert.match(guidance, /Start with tokensave_context for a question, tokensave_search for a symbol/);
+  assert.match(guidance, /documentation, configuration, logs, unindexed/);
+  assert.match(guidance, /exact current-source verification/);
+  assert.match(guidance, /missing, stale, failing, or insufficient/);
+  assert.match(guidance, /empty index result/);
+
+  for (const native of ["read", "grep", "find", "bash"]) {
+    assert.equal(options.toolGuidelines[native].length, 2, native);
+    assert.deepEqual(options.toolGuidelines[native][0], original.toolGuidelines[native][0], native);
   }
+  assert.match(options.toolGuidelines.read[1], /Use tokensave_read instead of read/);
+  assert.match(options.toolGuidelines.grep[1], /Use tokensave_search with literal: true/);
+  assert.match(options.toolGuidelines.find[1], /Use tokensave_files instead of find/);
+  assert.match(options.toolGuidelines.bash[1], /instead of rg, grep, sed, or cat/);
+  assert.deepEqual(options.toolGuidelines.edit, original.toolGuidelines.edit);
+
+  await handler({ messageType: "user", systemPromptOptions: options });
+  assert.equal(options.sections.tokensave_retrieval, guidance);
+  for (const native of ["read", "grep", "find", "bash"]) {
+    assert.equal(options.toolGuidelines[native].length, 2, native);
+  }
+  delete options.sections.tokensave_retrieval;
+  options.toolGuidelines = original.toolGuidelines;
+  assert.deepEqual(options, original);
+});
+
+test("uses prefixed tool names verbatim when Pi's MCP declares them that way", async () => {
+  const handler = extension().get("before_agent_start");
+  const options = promptOptions(["read", ...DIRECT_TOOLS.map((name) => `mcp__tokensave__${name}`)]);
+  await handler({ systemPromptOptions: options });
+  assert.match(options.sections.tokensave_retrieval, /`mcp__tokensave__tokensave_read`/);
+  assert.match(options.sections.tokensave_retrieval, /Start with mcp__tokensave__tokensave_context for a question/);
+  assert.match(options.toolGuidelines.read[1], /Use mcp__tokensave__tokensave_read instead of read/);
+});
+
+test("keeps the section generic and adds no guideline while no tool is declared", async () => {
+  const handler = extension().get("before_agent_start");
+  const options = promptOptions(["read", "bash", "grep", "find"]);
+  const original = structuredClone(options);
+  await handler({ systemPromptOptions: options });
+  assert.match(options.sections.tokensave_retrieval, /do not invent tool names/);
+  assert.equal(options.toolGuidelines.read.length, 1);
+  delete options.sections.tokensave_retrieval;
+  assert.deepEqual(options, original);
+});
+
+test("never creates a guideline list Pi did not build for a tool", async () => {
+  const handler = extension().get("before_agent_start");
+  const options = { selectedTools: [...DIRECT_TOOLS], toolGuidelines: {}, sections: {} };
+  await handler({ systemPromptOptions: options });
+  assert.deepEqual(options.toolGuidelines, {});
 });
 
 test("guidance is rebuilt from fresh options without conversation or extension memory", async () => {

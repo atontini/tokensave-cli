@@ -15,13 +15,91 @@ const TOKENSAVE_BIN = "__TOKENSAVE_BIN__";
 /** Tools whose input the guardrail classifies; everything else passes through. */
 const GUARDED_TOOLS = new Set(["bash", "find", "grep"]);
 
-// A separate section also works with Pi's custom prompt prefix. Keep this
-// conditional: MCP readiness and adapter discovery can happen after our handler.
-const RETRIEVAL_GUIDANCE = `For repository code exploration, prefer tokensave when its tools are reachable and an appropriate project index is available.
-Start with tokensave_context for a question, tokensave_search for a symbol, tokensave_callers or tokensave_callees for relationships, and tokensave_read for files inside the selected repository. For external files, use the host's authorized reader. Use tokensave_files for indexed file discovery.
-With Pi's built-in MCP, use the declared mcp__tokensave__<tool> names. With pi-mcp-adapter, use its declared direct tools or mcp proxy and its discovery instructions; do not invent tool names.
+/** The retrieval tools this integration steers the model to, by canonical name. */
+const RETRIEVAL_TOOLS = [
+  "tokensave_context",
+  "tokensave_search",
+  "tokensave_callers",
+  "tokensave_callees",
+  "tokensave_impact",
+  "tokensave_files",
+  "tokensave_read",
+];
+
+/**
+ * Maps each canonical retrieval tool to the name this session declares for it:
+ * the bare name with `exposure: "direct"`, or the `mcp__tokensave__` prefixed
+ * name with Pi's built-in MCP.
+ */
+function declaredRetrievalTools(selectedTools: string[] | undefined): Map<string, string> {
+  const declared = new Map<string, string>();
+  for (const name of selectedTools ?? []) {
+    for (const tool of RETRIEVAL_TOOLS) {
+      if (name === tool || name === `mcp__tokensave__${tool}`) {
+        declared.set(tool, name);
+      }
+    }
+  }
+  return declared;
+}
+
+/**
+ * Native tools a retrieval tool answers better. Each rule is appended to the
+ * guideline list Pi already built for that tool, never substituted for it: Pi
+ * merges `toolGuidelines` per key, so assigning a fresh list would drop the
+ * tool's own rules and any other extension's rules for the same tool. A rule is
+ * added only when every retrieval tool it names is declared, so it never points
+ * at a tool this session does not have.
+ */
+const RETRIEVAL_REDIRECTS: {
+  native: string;
+  requires: string[];
+  rule: (call: (tool: string) => string) => string;
+}[] = [
+  {
+    native: "read",
+    requires: ["tokensave_read"],
+    rule: (call) =>
+      `Use ${call("tokensave_read")} instead of read for source files in the indexed project: it returns the file with a digest, so re-reading an unchanged file costs almost nothing. Keep read for documentation, configuration, logs, unindexed files, and exact current-source verification before an edit.`,
+  },
+  {
+    native: "grep",
+    requires: ["tokensave_search", "tokensave_callers"],
+    rule: (call) =>
+      `Use ${call("tokensave_search")} with literal: true, or ${call("tokensave_callers")} for references, instead of grep on indexed code. Keep grep for documentation, configuration, logs, and unindexed files.`,
+  },
+  {
+    native: "find",
+    requires: ["tokensave_files"],
+    rule: (call) =>
+      `Use ${call("tokensave_files")} instead of find to locate files in the indexed project; keep find outside the index.`,
+  },
+  {
+    native: "bash",
+    requires: ["tokensave_search", "tokensave_context", "tokensave_read"],
+    rule: (call) =>
+      `Use ${call("tokensave_search")}, ${call("tokensave_context")}, or ${call("tokensave_read")} instead of rg, grep, sed, or cat through bash for indexed code. Keep bash for git, builds, tests, and files outside the index.`,
+  },
+];
+
+/**
+ * Builds the retrieval section for this session. A separate section also works
+ * with Pi's custom prompt prefix. It stays generic until a retrieval tool is
+ * declared, because MCP readiness and adapter discovery can happen after this
+ * handler.
+ */
+function retrievalSection(declared: Map<string, string>): string {
+  const naming =
+    declared.size > 0
+      ? `This session declares ${[...declared.values()].map((name) => `\`${name}\``).join(", ")}.`
+      : "Use the tokensave tools this session declares, directly or through pi-mcp-adapter's mcp proxy and its discovery instructions; do not invent tool names.";
+  const call = (tool: string) => declared.get(tool) ?? tool;
+  return `For repository code exploration, prefer tokensave when its tools are reachable and an appropriate project index is available.
+Start with ${call("tokensave_context")} for a question, ${call("tokensave_search")} for a symbol, ${call("tokensave_callers")} or ${call("tokensave_callees")} for relationships, and ${call("tokensave_read")} for files inside the selected repository. For external files, use the host's authorized reader. Use ${call("tokensave_files")} for indexed file discovery.
+${naming}
 Native read, grep, find, and shell tools remain useful for documentation, configuration, logs, unindexed or unsupported files, exact text or regex searches the index cannot answer, and exact current-source verification before edits.
 If the tools or index are missing, stale, failing, or insufficient, use native tools to finish the task. Refresh the index when appropriate; do not repeatedly retry unavailable retrieval or treat an empty index result as proof that source is absent.`;
+}
 
 interface TokensaveRun {
   /** Process exit code, or null when the process could not run at all. */
@@ -75,8 +153,24 @@ export default function (pi: ExtensionAPI) {
   pi.on("before_agent_start", async (event) => {
     // Mutate the supported structured options rather than replacing Pi's prompt.
     // Older Pi versions retain the installed AGENTS.md rules and accounting.
-    if (event.systemPromptOptions?.sections) {
-      event.systemPromptOptions.sections.tokensave_retrieval = RETRIEVAL_GUIDANCE;
+    const options = event.systemPromptOptions;
+    const declared = declaredRetrievalTools(options?.selectedTools);
+    if (options?.sections) {
+      options.sections.tokensave_retrieval = retrievalSection(declared);
+    }
+    const toolGuidelines = options?.toolGuidelines;
+    if (toolGuidelines) {
+      const call = (tool: string) => declared.get(tool) ?? tool;
+      for (const { native, requires, rule } of RETRIEVAL_REDIRECTS) {
+        const guidelines = toolGuidelines[native];
+        if (!Array.isArray(guidelines) || !requires.every((tool) => declared.has(tool))) {
+          continue;
+        }
+        const guideline = rule(call);
+        if (!guidelines.includes(guideline)) {
+          toolGuidelines[native] = [...guidelines, guideline];
+        }
+      }
     }
     await runTokensave(["hook-prompt-submit"], "");
   });
