@@ -28,8 +28,6 @@ function promptOptions(selectedTools) {
     promptGuidelines: ["User guideline"],
     toolGuidelines: {
       read: ["Use read to examine files instead of cat or sed."],
-      grep: ["Use grep to search files"],
-      find: ["Use find to list files"],
       bash: ["Use bash for shell commands"],
       edit: ["Use edit to change files"],
     },
@@ -53,24 +51,29 @@ test("adds one retrieval section and one redirect per shadowed native tool", asy
   assert.match(guidance, /missing, stale, failing, or insufficient/);
   assert.match(guidance, /empty index result/);
 
-  for (const native of ["read", "grep", "find", "bash"]) {
+  for (const native of ["read", "bash"]) {
     assert.equal(options.toolGuidelines[native].length, 2, native);
     assert.deepEqual(options.toolGuidelines[native][0], original.toolGuidelines[native][0], native);
   }
+  // Pi builds no guideline list for grep and find, so the redirect is the only rule there.
+  for (const native of ["grep", "find"]) {
+    assert.equal(options.toolGuidelines[native].length, 1, native);
+  }
   assert.match(options.toolGuidelines.read[1], /Use tokensave_read instead of read/);
-  assert.match(options.toolGuidelines.grep[1], /Use tokensave_search with literal: true/);
-  assert.match(options.toolGuidelines.find[1], /Use tokensave_files instead of find/);
+  assert.match(options.toolGuidelines.grep[0], /Use tokensave_search with literal: true/);
+  assert.match(options.toolGuidelines.find[0], /Use tokensave_files instead of find/);
   assert.match(options.toolGuidelines.bash[1], /instead of rg, grep, sed, or cat/);
   assert.deepEqual(options.toolGuidelines.edit, original.toolGuidelines.edit);
 
+  // A host that reuses one options object must not accumulate a rule per turn.
   await handler({ messageType: "user", systemPromptOptions: options });
-  assert.equal(options.sections.tokensave_retrieval, guidance);
-  for (const native of ["read", "grep", "find", "bash"]) {
+  for (const native of ["read", "bash"]) {
     assert.equal(options.toolGuidelines[native].length, 2, native);
   }
-  delete options.sections.tokensave_retrieval;
-  options.toolGuidelines = original.toolGuidelines;
-  assert.deepEqual(options, original);
+  for (const native of ["grep", "find"]) {
+    assert.equal(options.toolGuidelines[native].length, 1, native);
+  }
+  assert.equal(options.sections.tokensave_retrieval, guidance);
 });
 
 test("uses prefixed tool names verbatim when Pi's MCP declares them that way", async () => {
@@ -91,13 +94,6 @@ test("keeps the section generic and adds no guideline while no tool is declared"
   assert.equal(options.toolGuidelines.read.length, 1);
   delete options.sections.tokensave_retrieval;
   assert.deepEqual(options, original);
-});
-
-test("never creates a guideline list Pi did not build for a tool", async () => {
-  const handler = extension().get("before_agent_start");
-  const options = { selectedTools: [...DIRECT_TOOLS], toolGuidelines: {}, sections: {} };
-  await handler({ systemPromptOptions: options });
-  assert.deepEqual(options.toolGuidelines, {});
 });
 
 test("guidance is rebuilt from fresh options without conversation or extension memory", async () => {

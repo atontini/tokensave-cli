@@ -28,8 +28,8 @@ const RETRIEVAL_TOOLS = [
 
 /**
  * Maps each canonical retrieval tool to the name this session declares for it:
- * the bare name with `exposure: "direct"`, or the `mcp__tokensave__` prefixed
- * name with Pi's built-in MCP.
+ * the bare name from `pi-mcp-adapter`'s direct tools, or the `mcp__tokensave__`
+ * prefixed name from Pi's built-in MCP.
  */
 function declaredRetrievalTools(selectedTools: string[] | undefined): Map<string, string> {
   const declared = new Map<string, string>();
@@ -88,12 +88,11 @@ const RETRIEVAL_REDIRECTS: {
  * declared, because MCP readiness and adapter discovery can happen after this
  * handler.
  */
-function retrievalSection(declared: Map<string, string>): string {
+function retrievalSection(declared: Map<string, string>, call: (tool: string) => string): string {
   const naming =
     declared.size > 0
       ? `This session declares ${[...declared.values()].map((name) => `\`${name}\``).join(", ")}.`
       : "Use the tokensave tools this session declares, directly or through pi-mcp-adapter's mcp proxy and its discovery instructions; do not invent tool names.";
-  const call = (tool: string) => declared.get(tool) ?? tool;
   return `For repository code exploration, prefer tokensave when its tools are reachable and an appropriate project index is available.
 Start with ${call("tokensave_context")} for a question, ${call("tokensave_search")} for a symbol, ${call("tokensave_callers")} or ${call("tokensave_callees")} for relationships, and ${call("tokensave_read")} for files inside the selected repository. For external files, use the host's authorized reader. Use ${call("tokensave_files")} for indexed file discovery.
 ${naming}
@@ -155,20 +154,19 @@ export default function (pi: ExtensionAPI) {
     // Older Pi versions retain the installed AGENTS.md rules and accounting.
     const options = event.systemPromptOptions;
     const declared = declaredRetrievalTools(options?.selectedTools);
+    const call = (tool: string) => declared.get(tool) ?? tool;
     if (options?.sections) {
-      options.sections.tokensave_retrieval = retrievalSection(declared);
+      options.sections.tokensave_retrieval = retrievalSection(declared, call);
     }
-    const toolGuidelines = options?.toolGuidelines;
-    if (toolGuidelines) {
-      const call = (tool: string) => declared.get(tool) ?? tool;
+    if (options?.toolGuidelines) {
       for (const { native, requires, rule } of RETRIEVAL_REDIRECTS) {
-        const guidelines = toolGuidelines[native];
-        if (!Array.isArray(guidelines) || !requires.every((tool) => declared.has(tool))) {
+        if (!requires.every((tool) => declared.has(tool))) {
           continue;
         }
+        const guidelines = (options.toolGuidelines[native] ??= []);
         const guideline = rule(call);
         if (!guidelines.includes(guideline)) {
-          toolGuidelines[native] = [...guidelines, guideline];
+          guidelines.push(guideline);
         }
       }
     }
