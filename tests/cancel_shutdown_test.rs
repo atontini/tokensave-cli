@@ -11,7 +11,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 use tokensave::mcp::transport::ChannelTransport;
-use tokensave::mcp::{McpServer, McpTransport};
+use tokensave::mcp::McpServer;
 use tokensave::tokensave::TokenSave;
 
 /// The cancellation flag is process-global, and `#[tokio::test]`s in one
@@ -48,11 +48,11 @@ async fn a_cancellation_request_leaves_a_run_loop_whose_stdin_never_closes() {
     let _serial = flag_lock().lock().await;
     tokensave::cancel::reset();
     let (_dir, server) = indexed_server().await;
-    let (mut transport, _held_open, _out) = ChannelTransport::new();
+    let (transport, _held_open, _out) = ChannelTransport::new();
     // Built up front: indexing is itself cancellable now, so a server created
     // after the request below would fail to index rather than fail to park.
     let (_dir2, server2) = indexed_server().await;
-    let (mut transport2, _held_open2, _out2) = ChannelTransport::new();
+    let (transport2, _held_open2, _out2) = ChannelTransport::new();
 
     let run = tokio::spawn(async move {
         server.run(transport).await.expect("run");

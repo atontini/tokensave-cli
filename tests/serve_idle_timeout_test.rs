@@ -77,7 +77,7 @@ async fn no_deadline_means_the_server_still_waits_indefinitely() {
 #[tokio::test]
 async fn each_request_restarts_the_window() {
     let (_dir, server) = indexed_server().await;
-    let (mut transport, tx, _rx) = ChannelTransport::new();
+    let (transport, tx, _rx) = ChannelTransport::new();
 
     let feeder = tokio::spawn(async move {
         // Four requests at 400 ms against a 1 s deadline: total elapsed time

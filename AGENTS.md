@@ -550,6 +550,15 @@ use one component per `Path`/`PathBuf` `join` or `push` call for hard-coded
 relative filesystem paths, as in PR #738. Preserve external path inputs,
 portable string formats, and documented path-syntax test fixtures.
 
+**Mandatory compiler-warning remediation:** When running tests, builds or
+Clippy, inspect compiler warnings and resolve actionable warnings in
+repository-owned code before completing the task. Remove unused imports,
+unnecessary mutable bindings and genuinely unused code when safe. For other
+warnings, fix the underlying cause rather than blindly deleting code. Do not
+suppress warnings merely to obtain a clean build. Preserve behavior, rerun the
+affected tests and verify the warnings are gone. If a warning cannot safely be
+resolved or originates from an external dependency, document it explicitly.
+
 - Toolchain is pinned by `rust-toolchain.toml` (Rust 1.100.1, clippy + rustfmt).
 - `cargo build` builds the default `full` feature set (50+ languages). For fast dev cycles use `cargo build --no-default-features --features lite` (or `medium`).
 - `cargo test --workspace --locked --features test-transport` is the CI test command; CI also runs `cargo test --workspace --locked --no-default-features --features lite` and `cargo check --workspace --all-targets --locked --no-default-features --features medium` on Linux. On Windows set `RUST_MIN_STACK=8388608` (CI does this; async-heavy tests overflow the 1 MB MSVC default).
