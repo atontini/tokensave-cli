@@ -378,6 +378,9 @@ pub enum Commands {
     /// PreToolUse hook handler (called by Claude Code, not by users directly)
     #[command(name = "hook-pre-tool-use", hide = true)]
     HookPreToolUse,
+    /// Restore Claude Code retrieval guidance at session start.
+    #[command(name = tokensave::agents::claude::SESSION_START_SUBCOMMAND, hide = true)]
+    HookClaudeSessionStart,
     /// Antigravity PreToolUse hook handler (called by Antigravity, not by users directly)
     #[command(name = "hook-pre-tool-use-antigravity", hide = true)]
     HookPreToolUseAntigravity,

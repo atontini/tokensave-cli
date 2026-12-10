@@ -15,6 +15,22 @@ use super::*;
 
 mod claude_settings {
     pub(super) const DISABLE_ALL_HOOKS: &str = "disableAllHooks";
+    pub(super) const SESSION_START: &str = "SessionStart";
+    pub(super) const SESSION_START_MATCHER: &str = "startup|clear|resume|compact";
+    pub(super) const HOOK_EVENTS: [&str; 4] =
+        ["PreToolUse", "UserPromptSubmit", "Stop", SESSION_START];
+}
+
+pub const SESSION_START_SUBCOMMAND: &str = "hook-claude-session-start";
+
+/// Restore concise retrieval guidance without reading or changing session state.
+pub fn session_start_context() -> serde_json::Value {
+    json!({
+        "hookSpecificOutput": {
+            "hookEventName": claude_settings::SESSION_START,
+            "additionalContext": "For code exploration in an indexed project, start with TokenSave. Use `tokensave_context` to explore a task, `tokensave_search` to look up a named symbol, and `tokensave_read` for line ranges or a symbol map. If the MCP tools are unavailable and the TokenSave CLI is available, use `tokensave tool context`, `tokensave tool search`, and `tokensave tool read` from the project. Use native Grep for regex searches and native Read for files you are about to edit. Use native tools when TokenSave is unavailable, the project is unindexed, or the index does not cover the request."
+        }
+    })
 }
 
 /// Claude Code agent.
@@ -72,7 +88,7 @@ impl AgentIntegration for ClaudeIntegration {
             |config| {
                 let mcp = crate::agents::uninstall::remove_mcp(config, &["mcpServers"]);
                 let mut hooks = false;
-                for event in ["PreToolUse", "UserPromptSubmit", "Stop"] {
+                for event in claude_settings::HOOK_EVENTS {
                     hooks |= crate::agents::uninstall::remove_grouped_hooks(
                         config,
                         event,
@@ -376,23 +392,16 @@ fn install_hook_quiet(settings: &mut serde_json::Value, tokensave_bin: &str) {
 }
 
 fn install_hook_inner(settings: &mut serde_json::Value, tokensave_bin: &str, quiet: bool) {
-    install_single_hook(
-        settings,
-        "PreToolUse",
-        tokensave_bin,
-        "hook-pre-tool-use",
-        expected_hook_matcher("PreToolUse"),
-        quiet,
-    );
-    install_single_hook(
-        settings,
-        "UserPromptSubmit",
-        tokensave_bin,
-        "hook-prompt-submit",
-        None,
-        quiet,
-    );
-    install_single_hook(settings, "Stop", tokensave_bin, "hook-stop", None, quiet);
+    for event in claude_settings::HOOK_EVENTS {
+        install_single_hook(
+            settings,
+            event,
+            tokensave_bin,
+            expected_hook_subcommand(event),
+            expected_hook_matcher(event),
+            quiet,
+        );
+    }
 }
 
 /// Install a single hook entry under `settings.hooks.<event>` (idempotent).
@@ -416,7 +425,7 @@ fn install_single_hook(
 
     let has_hook = hooks_arr
         .iter()
-        .any(|h| hook_entry_command(h).is_some_and(|c| c.contains("tokensave")));
+        .any(|wrapper| find_hook_handler(wrapper, event).is_some());
 
     if !has_hook {
         let mut new_hooks = hooks_arr;
@@ -440,14 +449,21 @@ fn install_single_hook(
     }
 }
 
-/// Extract the `command` string from a hook event entry (the wrapper that
-/// holds an `"hooks": [{...}]` array). Returns the first inner command.
-fn hook_entry_command(entry: &serde_json::Value) -> Option<&str> {
-    entry
-        .get("hooks")?
-        .as_array()?
-        .iter()
-        .find_map(|c| c.get("command").and_then(|v| v.as_str()))
+fn find_hook_handler<'a>(
+    wrapper: &'a serde_json::Value,
+    event: &str,
+) -> Option<&'a serde_json::Value> {
+    let handlers = wrapper.get("hooks")?.as_array()?;
+    if event == claude_settings::SESSION_START {
+        return handlers.iter().find(|handler| {
+            crate::agents::uninstall::is_tokensave_hook(handler, SESSION_START_SUBCOMMAND)
+        });
+    }
+    handlers.iter().find(|handler| {
+        handler["command"]
+            .as_str()
+            .is_some_and(|c| c.contains("tokensave"))
+    })
 }
 
 /// Parse a hook inner-entry into `(bin, subcommand)`.
@@ -478,11 +494,7 @@ fn find_tokensave_hook(
 ) -> Option<(String, String, bool)> {
     let arr = settings["hooks"][event].as_array()?;
     arr.iter().find_map(|wrapper| {
-        let cmd_entry = wrapper.get("hooks")?.as_array()?.first()?;
-        let raw_command = cmd_entry.get("command").and_then(|c| c.as_str())?;
-        if !raw_command.contains("tokensave") {
-            return None;
-        }
+        let cmd_entry = find_hook_handler(wrapper, event)?;
         let (bin, sub) = parse_hook_command(cmd_entry)?;
         let is_legacy = cmd_entry.get("args").is_none();
         Some((bin, sub, is_legacy))
@@ -728,7 +740,7 @@ fn uninstall_stale_mcp(settings: &mut serde_json::Value) -> bool {
 /// Remove all tokensave hooks. Returns true if modified.
 fn uninstall_hook(settings: &mut serde_json::Value) -> bool {
     let mut modified = false;
-    for event in &["PreToolUse", "UserPromptSubmit", "Stop"] {
+    for event in claude_settings::HOOK_EVENTS {
         modified |= uninstall_single_hook(settings, event);
     }
     modified
@@ -736,6 +748,28 @@ fn uninstall_hook(settings: &mut serde_json::Value) -> bool {
 
 /// Remove tokensave entries from a single hook event. Returns true if modified.
 fn uninstall_single_hook(settings: &mut serde_json::Value, event: &str) -> bool {
+    if event == claude_settings::SESSION_START {
+        let changed = crate::agents::uninstall::remove_grouped_hooks(
+            settings,
+            event,
+            SESSION_START_SUBCOMMAND,
+        );
+        if changed
+            && settings["hooks"][event]
+                .as_array()
+                .is_some_and(Vec::is_empty)
+        {
+            if let Some(hooks) = settings["hooks"].as_object_mut() {
+                hooks.remove(event);
+                if hooks.is_empty() {
+                    settings
+                        .as_object_mut()
+                        .map(|config| config.remove("hooks"));
+                }
+            }
+        }
+        return changed;
+    }
     let Some(arr) = settings["hooks"][event].as_array().cloned() else {
         return false;
     };
@@ -956,6 +990,7 @@ fn expected_hook_subcommand(event: &str) -> &'static str {
         "PreToolUse" => "hook-pre-tool-use",
         "UserPromptSubmit" => "hook-prompt-submit",
         "Stop" => "hook-stop",
+        claude_settings::SESSION_START => SESSION_START_SUBCOMMAND,
         _ => unreachable!("unexpected hook event: {event}"),
     }
 }
@@ -977,6 +1012,7 @@ fn expected_hook_subcommand(event: &str) -> &'static str {
 fn expected_hook_matcher(event: &str) -> Option<&'static str> {
     match event {
         "PreToolUse" => Some("Agent|Grep|Bash|Glob"),
+        claude_settings::SESSION_START => Some(claude_settings::SESSION_START_MATCHER),
         _ => None,
     }
 }
@@ -1023,11 +1059,7 @@ fn merged_hook_matcher(actual: Option<&str>, expected: &str) -> String {
 fn find_tokensave_hook_matcher(settings: &serde_json::Value, event: &str) -> Option<String> {
     let arr = settings["hooks"][event].as_array()?;
     arr.iter().find_map(|wrapper| {
-        let cmd = wrapper.get("hooks")?.as_array()?.first()?;
-        cmd.get("command")
-            .and_then(|c| c.as_str())?
-            .contains("tokensave")
-            .then_some(())?;
+        find_hook_handler(wrapper, event)?;
         wrapper
             .get("matcher")
             .and_then(|v| v.as_str())
@@ -1037,7 +1069,7 @@ fn find_tokensave_hook_matcher(settings: &serde_json::Value, event: &str) -> Opt
 
 /// Check all tokensave hooks in settings.
 fn doctor_check_hook(dc: &mut DoctorCounters, settings: &serde_json::Value) {
-    for event in &["PreToolUse", "UserPromptSubmit", "Stop"] {
+    for event in claude_settings::HOOK_EVENTS {
         doctor_check_single_hook(dc, settings, event);
     }
 }
@@ -1072,7 +1104,7 @@ fn doctor_check_single_hook(dc: &mut DoctorCounters, settings: &serde_json::Valu
         {
             dc.fail(&format!(
                 "{event} hook has stale matcher: {:?} (expected \"{expected_matcher}\") — \
-                 will be auto-repaired so the redirect catches every tool it covers",
+                 will be auto-repaired to cover the configured events",
                 actual.unwrap_or_default()
             ));
             return;
@@ -1106,7 +1138,7 @@ fn doctor_fix_hooks(dc: &mut DoctorCounters, settings_path: &Path, settings: &se
     let mut settings = settings.clone();
     let mut repaired = false;
 
-    for event in &["PreToolUse", "UserPromptSubmit", "Stop"] {
+    for event in claude_settings::HOOK_EVENTS {
         let expected_sub = expected_hook_subcommand(event);
         let expected_matcher = expected_hook_matcher(event);
 
@@ -1432,7 +1464,7 @@ fn normalize_hook_command_paths(settings: &mut serde_json::Value) {
     let Some(hooks) = settings.get_mut("hooks").and_then(|v| v.as_object_mut()) else {
         return;
     };
-    for entries in hooks.values_mut() {
+    for (event, entries) in hooks {
         let Some(arr) = entries.as_array_mut() else {
             continue;
         };
@@ -1441,6 +1473,11 @@ fn normalize_hook_command_paths(settings: &mut serde_json::Value) {
                 continue;
             };
             for cmd in cmds.iter_mut() {
+                if event == claude_settings::SESSION_START
+                    && !crate::agents::uninstall::is_tokensave_hook(cmd, SESSION_START_SUBCOMMAND)
+                {
+                    continue;
+                }
                 let Some(command_val) = cmd.get_mut("command") else {
                     continue;
                 };
@@ -1462,7 +1499,7 @@ fn normalize_hook_command_paths(settings: &mut serde_json::Value) {
 /// legacy single-string shape. Returns `None` if no tokensave hook is found.
 fn extract_tokensave_bin_from_hooks(settings: &serde_json::Value) -> Option<String> {
     let hooks = settings.get("hooks")?.as_object()?;
-    for entries in hooks.values() {
+    for (event, entries) in hooks {
         let Some(arr) = entries.as_array() else {
             continue;
         };
@@ -1471,6 +1508,11 @@ fn extract_tokensave_bin_from_hooks(settings: &serde_json::Value) -> Option<Stri
                 continue;
             };
             for cmd in cmds {
+                if event == claude_settings::SESSION_START
+                    && !crate::agents::uninstall::is_tokensave_hook(cmd, SESSION_START_SUBCOMMAND)
+                {
+                    continue;
+                }
                 let Some(raw) = cmd.get("command").and_then(|c| c.as_str()) else {
                     continue;
                 };
@@ -1515,8 +1557,7 @@ mod tests {
         );
     }
 
-    /// Build a settings value with the three tokensave hooks installed
-    /// (modern `{command, args}` shape).
+    /// Build a settings value with all tokensave hooks installed.
     fn settings_with_all_hooks(bin: &str) -> serde_json::Value {
         json!({
             "hooks": {
@@ -1529,6 +1570,10 @@ mod tests {
                 }],
                 "Stop": [{
                     "hooks": [{ "type": "command", "command": bin, "args": ["hook-stop"] }]
+                }],
+                claude_settings::SESSION_START: [{
+                    "matcher": claude_settings::SESSION_START_MATCHER,
+                    "hooks": [{ "type": "command", "command": bin, "args": [SESSION_START_SUBCOMMAND] }]
                 }]
             },
             "permissions": {
@@ -1561,11 +1606,10 @@ mod tests {
     // -----------------------------------------------------------------------
 
     #[test]
-    fn uninstall_hook_removes_all_three_events() {
+    fn uninstall_hook_removes_all_events() {
         let mut settings = settings_with_all_hooks("/usr/bin/tokensave");
         let modified = uninstall_hook(&mut settings);
         assert!(modified);
-        // All three hook events should be gone.
         assert!(
             settings.get("hooks").is_none() || settings["hooks"].as_object().unwrap().is_empty()
         );
@@ -1652,12 +1696,13 @@ mod tests {
     // -----------------------------------------------------------------------
 
     #[test]
-    fn install_adds_all_three_hooks() {
+    fn install_adds_all_hooks() {
         let mut settings = json!({});
         install_hook(&mut settings, "/usr/bin/tokensave");
         assert!(settings["hooks"]["PreToolUse"].is_array());
         assert!(settings["hooks"]["UserPromptSubmit"].is_array());
         assert!(settings["hooks"]["Stop"].is_array());
+        assert!(settings["hooks"][claude_settings::SESSION_START].is_array());
     }
 
     #[test]
@@ -1684,6 +1729,30 @@ mod tests {
         assert_eq!(arr.len(), 2);
     }
 
+    #[test]
+    fn session_start_install_and_uninstall_preserve_user_handlers() {
+        let event = claude_settings::SESSION_START;
+        let user_handler = json!({
+            "type": "command",
+            "command": "/home/user/tokensave-helpers/on-start"
+        });
+        let mut settings = json!({"hooks": {event: [{"hooks": [user_handler.clone()]}]}});
+        install_hook(&mut settings, "/usr/bin/tokensave");
+        let groups = settings["hooks"][event].as_array_mut().unwrap();
+        let tokensave_handler = groups.pop().unwrap()["hooks"][0].clone();
+        groups[0]["matcher"] = json!(claude_settings::SESSION_START_MATCHER);
+        groups[0]["hooks"]
+            .as_array_mut()
+            .unwrap()
+            .push(tokensave_handler);
+        let installed = settings.clone();
+
+        install_hook(&mut settings, "/usr/bin/tokensave");
+        assert_eq!(settings, installed);
+        assert!(uninstall_hook(&mut settings));
+        assert_eq!(settings["hooks"][event][0]["hooks"], json!([user_handler]));
+    }
+
     /// Regression for issue #81: paths with spaces must not be concatenated
     /// into the `command` field — Claude Code whitespace-splits it.
     #[test]
@@ -1696,6 +1765,7 @@ mod tests {
             ("PreToolUse", "hook-pre-tool-use"),
             ("UserPromptSubmit", "hook-prompt-submit"),
             ("Stop", "hook-stop"),
+            (claude_settings::SESSION_START, SESSION_START_SUBCOMMAND),
         ] {
             let inner = &settings["hooks"][event][0]["hooks"][0];
             assert_eq!(
@@ -1712,11 +1782,14 @@ mod tests {
     }
 
     #[test]
-    fn install_is_idempotent_for_legacy_shape() {
-        // A legacy single-string install must not get a second entry added —
-        // the doctor is what rewrites it, not a re-run of install.
+    fn install_backfills_session_start_without_duplicating_legacy_hooks() {
         let mut settings = settings_with_legacy_hooks("/usr/bin/tokensave");
-        let before = settings.clone();
+        let mut before = settings.clone();
+        install_hook(&mut settings, "/usr/bin/tokensave");
+        before["hooks"][claude_settings::SESSION_START] =
+            settings["hooks"][claude_settings::SESSION_START].clone();
+        assert!(before["hooks"][claude_settings::SESSION_START].is_array());
+        assert_eq!(settings, before);
         install_hook(&mut settings, "/usr/bin/tokensave");
         assert_eq!(settings, before);
     }
@@ -1908,9 +1981,10 @@ mod tests {
                 .unwrap(),
             "C:/Users/u/tokensave.exe hook-stop"
         );
-        // All three events should now be present (backfill).
+        // All managed events should now be present.
         assert!(parsed["hooks"]["PreToolUse"].is_array());
         assert!(parsed["hooks"]["UserPromptSubmit"].is_array());
+        assert!(parsed["hooks"][claude_settings::SESSION_START].is_array());
     }
 
     #[test]
@@ -2045,12 +2119,13 @@ mod tests {
         let mut dc = DoctorCounters::new();
         doctor_fix_hooks(&mut dc, &settings_path, &settings);
 
-        // Re-read and verify all three hooks are present.
+        // Re-read and verify all managed hooks are present.
         let fixed: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(&settings_path).unwrap()).unwrap();
         assert!(fixed["hooks"]["PreToolUse"].is_array());
         assert!(fixed["hooks"]["UserPromptSubmit"].is_array());
         assert!(fixed["hooks"]["Stop"].is_array());
+        assert!(fixed["hooks"][claude_settings::SESSION_START].is_array());
     }
 
     #[test]

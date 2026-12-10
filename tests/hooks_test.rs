@@ -1746,6 +1746,104 @@ fn test_claude_event_cwd_activates_the_guardrail() {
 }
 
 #[test]
+fn test_claude_installed_session_hook_restores_retrieval_guidance() {
+    use std::fs::File;
+    use std::process::Command;
+    use tokensave::agents::{AgentIntegration, ClaudeIntegration, InstallScope};
+
+    let (_tmp, root) = indexed_project();
+    let home = root.join("home");
+    let mut ctx = crate::common::make_install_ctx(&home);
+    ctx.tokensave_bin = env!("CARGO_BIN_EXE_tokensave").to_owned();
+    ctx.scope = InstallScope::Local {
+        project_path: root.clone(),
+    };
+    ClaudeIntegration
+        .install(&ctx)
+        .expect("install Claude hooks");
+    let settings_path = root.join(".claude").join("settings.json");
+    let settings = crate::common::read_json(&settings_path);
+    let session_hooks = settings["hooks"]["SessionStart"]
+        .as_array()
+        .expect("session hooks");
+    assert_eq!(session_hooks.len(), 1);
+    let matcher = session_hooks[0]["matcher"]
+        .as_str()
+        .expect("session matcher");
+    let hook = &session_hooks[0]["hooks"][0];
+    let command = hook["command"].as_str().expect("native command");
+    let subcommand = hook["args"][0].as_str().expect("session subcommand");
+    let user_config = home.join("user-config");
+    let input_path = root.join("event.json");
+
+    let mut previous_output = None;
+    for source in ["startup", "clear", "resume", "compact", "clear"] {
+        assert!(matcher.split('|').any(|value| value == source));
+        let event = serde_json::json!({
+            "hook_event_name": "SessionStart",
+            "source": source,
+            "cwd": root,
+            "session_id": "test-session",
+        });
+        std::fs::write(&input_path, event.to_string()).expect("write hook event");
+        let output = Command::new(command)
+            .arg(subcommand)
+            .current_dir(&root)
+            .env("TOKENSAVE_USER_CONFIG_DIR", &user_config)
+            .stdin(File::open(&input_path).expect("open hook event"))
+            .output()
+            .expect("run session hook");
+        assert!(output.status.success(), "{source}: {:?}", output.stderr);
+        assert!(output.stderr.is_empty(), "{source}: {:?}", output.stderr);
+        let reply: serde_json::Value = serde_json::from_slice(&output.stdout).expect("hook JSON");
+        assert_eq!(reply["hookSpecificOutput"]["hookEventName"], "SessionStart");
+        let advice = reply["hookSpecificOutput"]["additionalContext"]
+            .as_str()
+            .expect("guidance");
+        assert!(advice.contains("tokensave tool search"));
+        assert!(advice.contains("tokensave_read"));
+        assert!(advice.contains("native Grep for regex"));
+        assert_eq!(
+            &output.stdout,
+            previous_output.get_or_insert_with(|| output.stdout.clone())
+        );
+    }
+
+    let pre_tool_matcher = settings["hooks"]["PreToolUse"][0]["matcher"]
+        .as_str()
+        .expect("tool matcher");
+    assert!(pre_tool_matcher.split('|').any(|tool| tool == "Grep"));
+    let search = |pattern: &str| {
+        let input = serde_json::json!({
+            "cwd": root,
+            "session_id": "test-session",
+            "hook_event_name": "PreToolUse",
+            "tool_name": "Grep",
+            "tool_input": {"pattern": pattern, "path": "src", "output_mode": "content"},
+        });
+        evaluate_claude_pre_tool_use_with_env(&input.to_string(), &env_not_indexed())
+    };
+    let result: serde_json::Value = serde_json::from_str(&search("handle_request"))
+        .expect("symbol lookup should get TokenSave advice");
+    assert!(result["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .expect("symbol search advice")
+        .contains("tokensave_search"));
+    assert!(result["hookSpecificOutput"]
+        .get("permissionDecision")
+        .is_none());
+    assert!(
+        search("^fn handle_.*").is_empty(),
+        "regex should pass through"
+    );
+    assert_eq!(crate::common::read_json(&settings_path), settings);
+    assert!(
+        !user_config.exists(),
+        "session hook must not create user config"
+    );
+}
+
+#[test]
 fn test_claude_event_cwd_outside_a_project_deactivates_the_guardrail() {
     let (tmp, _root) = indexed_project();
     let outside = tmp.path().join("elsewhere");
