@@ -442,7 +442,7 @@ fn monitor_snapshot(home: &Path) -> Option<Vec<u8>> {
 /// Sends a sequence of JSON-RPC messages to a server, runs it to completion,
 /// and returns all non-empty response lines.
 async fn run_server_with_messages(server: Arc<McpServer>, messages: Vec<String>) -> Vec<String> {
-    let (mut transport, sender, mut receiver) = ChannelTransport::new();
+    let (transport, sender, mut receiver) = ChannelTransport::new();
 
     for msg in messages {
         sender.send(msg).unwrap();

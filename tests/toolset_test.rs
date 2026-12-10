@@ -19,7 +19,7 @@ use tempfile::TempDir;
 use tokensave::config::Toolset;
 use tokensave::mcp::tools::{tool_area, CORE_TOOLS, MORE_TOOL};
 use tokensave::mcp::transport::ChannelTransport;
-use tokensave::mcp::{McpServer, McpTransport};
+use tokensave::mcp::McpServer;
 use tokensave::tokensave::TokenSave;
 
 /// Creates and indexes a project, and sets `tools` before the server opens it.
@@ -221,7 +221,7 @@ fn an_env_value_that_names_no_toolset_is_ignored() {
 /// Sends the messages through the real run loop, which is the code that
 /// writes queued notifications, and returns every line the server wrote.
 async fn run_session(server: Arc<McpServer>, messages: Vec<Value>) -> Vec<Value> {
-    let (mut transport, sender, mut receiver) = ChannelTransport::new();
+    let (transport, sender, mut receiver) = ChannelTransport::new();
     for message in messages {
         sender.send(message.to_string()).unwrap();
     }
