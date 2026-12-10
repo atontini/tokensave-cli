@@ -377,9 +377,17 @@ jobs:
   # a windows-only re-run, or a re-run of one leg — must not drop the other
   # platforms' entries and block their upgrades. An asset that was re-uploaded
   # necessarily ran its leg, so a fresh entry always wins over a stale one.
+  # A release candidate's initial build can publish its Unix checksums even
+  # when Windows signing fails. A successful recovery adds the Windows entry.
   checksums:
     name: Publish SHA256SUMS
-    if: always() && needs.setup.outputs.publish == 'true' && needs.sign-windows.result == 'success'
+    if: >-
+      always() && needs.setup.outputs.publish == 'true' &&
+      (needs.sign-windows.result == 'success' ||
+       (needs.setup.outputs.prerelease == 'true' &&
+        needs.setup.outputs.windows_only == 'false' &&
+        needs.build.result == 'success' &&
+        needs.sign-windows.result == 'failure'))
     needs: [setup, build, sign-windows]
     runs-on: ubuntu-latest
     steps:

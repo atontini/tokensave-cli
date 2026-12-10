@@ -39,6 +39,7 @@ and `tokensave install` to refresh agent integrations.
 
 ### Fixed
 
+- Release candidates publish checksums for the Linux and macOS archives when Windows signing fails (#1395). A successful Windows recovery adds the signed archive's checksum.
 - Claude Code installations made by the TokenSave CLI restore retrieval guidance at startup, after `/clear`, on resume, and after compaction. The guidance includes the CLI fallback when MCP is unavailable and keeps native regex and file-read fallbacks (Refs #1401).
 - MCP: `tokensave_context` and `tokensave_read` no longer publish a top-level `anyOf`/`allOf` in their input schemas. Strict function-calling providers rejected every request that carried them (HTTP 400), which kept agents such as Kilo CLI from using TokenSave; the handlers still enforce the same argument rules (#1381, #1255; tokensave-mcp 0.2.3).
 - Kilo CLI: a fresh `tokensave install --agent kilo` reports writing the rules file once instead of twice (#1255).
