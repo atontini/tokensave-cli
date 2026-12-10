@@ -397,12 +397,37 @@ fn main_with_nested_worktree(fx: &Fixture) -> (PathBuf, PathBuf) {
     (main, nested)
 }
 
-/// A command in a linked worktree nested in its main checkout uses the index
-/// of the main checkout. The CLI must say so, as the MCP server does (#865).
+/// A linked worktree nested in its main checkout does not borrow the main
+/// checkout's index by default (#35). When the main checkout opts in with
+/// `"share_with_worktrees": true`, commands in the nested worktree use that
+/// index and warn so, as the MCP server does (#865).
 #[test]
 fn commands_in_a_nested_worktree_warn_about_the_borrowed_index() {
     let fx = Fixture::new();
     let (main, nested) = main_with_nested_worktree(&fx);
+    let before = snapshot(&main);
+
+    // Default (`share_with_worktrees = false`): the nested worktree is isolated
+    // from the main checkout's index rather than silently borrowing it.
+    for args in [&["sync"][..], &["tool", "search", "in_main"]] {
+        let out = fx.tokensave(&nested, args);
+        let err = stderr(&out);
+        assert!(
+            !out.status.success(),
+            "{args:?} must not borrow the main index by default: {err}"
+        );
+        assert!(
+            !err.contains(BORROWED_INDEX_WARNING),
+            "{args:?} must not borrow when sharing is off: {err}"
+        );
+    }
+    assert!(!tokensave::config::get_tokensave_dir(&nested).exists());
+    assert_eq!(snapshot(&main), before);
+
+    // Explicit opt-in restores shared discovery with the borrowed-index warning.
+    let mut config = tokensave::config::load_config(&main).unwrap();
+    config.share_with_worktrees = true;
+    tokensave::config::save_config(&main, &config).unwrap();
 
     for args in [&["status"][..], &["sync"], &["tool", "search", "in_main"]] {
         let out = fx.tokensave(&nested, args);
