@@ -10,6 +10,8 @@ A **Release** dispatch with a blank tag builds the current ref for preflight. Th
 
 Publish a release candidate as a GitHub prerelease whose tag is a SemVer prerelease version that matches `Cargo.toml`, for example `v8.0.0-rc.1` for version `8.0.0-rc.1`. The **Release** workflow refuses a prerelease whose tag or crate version does not match. It builds `tokensave-beta-<tag>-<platform>` archives for `aarch64-macos`, `x86_64-macos`, `x86_64-linux`, `aarch64-linux` and `x86_64-windows`, with the same layout as stable archives, and publishes `SHA256SUMS` for them. Only the x64 Windows binary goes through SignPath. The crate is published to crates.io under its prerelease version, which `cargo install tokensave` does not select. Release candidates never update Homebrew or Scoop, and GitHub never marks a prerelease as latest. The release drift workflow checks only the latest stable crate version. A Windows recovery dispatch also accepts a release candidate tag. The packaged smoke and archive verifier cover stable releases only.
 
+If Windows signing fails after all candidate builds succeed, the workflow still publishes `SHA256SUMS` for the Linux and macOS archives. A successful Windows recovery uploads the signed archive and adds its checksum to the existing manifest.
+
 Run the archive verifier's regression tests with `python3 -B -m unittest discover -s scripts/release-smoke`. Run the packaged smoke tests locally from the source checkout with Python 3.12 or newer and the pinned Rust toolchain.
 
 ```sh

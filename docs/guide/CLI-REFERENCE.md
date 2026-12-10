@@ -258,3 +258,11 @@ See [Opt-in filesystem watcher](INDEXING.md#opt-in-filesystem-watcher) for scope
 `tokensave doctor` shows the effective interval and the last result. See
 [periodic database integrity checks](../DATABASE-INTEGRITY.md) for scheduling,
 outcomes and resource limits.
+
+## Settings for git worktree sharing
+
+| Setting | Where | Effect |
+|---|---|---|
+| `share_with_worktrees` | `.tokensave/config.json` | `false` (default): linked git worktrees nested inside this checkout do not borrow its index and are treated as uninitialized until they get an index of their own. `true`: linked worktrees with no index of their own may read this checkout's index, with the borrowed-worktree notice on every response (`strict_tree` can still refuse borrowed answers). |
+
+See [Running from subdirectories](INDEXING.md#running-from-subdirectories) for repository and worktree discovery rules.

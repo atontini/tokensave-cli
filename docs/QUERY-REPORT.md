@@ -1,6 +1,6 @@
 # tokensave SQL query inventory
 
-Snapshot: existing branch inventory with #835 compatibility changes inspected on 2026-10-27. Unaffected entries retain their prior coverage. The reopens entries (Q0089–Q0093, Q0439) were updated for tokensave-core 0.1.7 on 2026-12-08 (Q0090 keeps Rust `impl` reopenings) and link to that revision; other engine entries still link to the earlier pinned revision.
+Snapshot: existing branch inventory with #835 compatibility changes inspected on 2026-10-27. Unaffected entries retain their prior coverage. The reopens entries (Q0089–Q0093, Q0439) were updated for tokensave-core 0.1.7 on 2026-12-08 (Q0090 keeps Rust `impl` reopenings), and `src/db/connection.rs` (Q0024–Q0034, Q0411–Q0418, Q0440–Q0443) was updated for tokensave-core 0.1.8 on 2026-12-10; other engine entries still link to the earlier pinned revision.
 
 ## Scope and reading guide
 
@@ -91,7 +91,7 @@ unchanged.
 ## Inventory summary
 
 - SQL-bearing source files: **43**.
-- SQL literal/template occurrences: **393**.
+- SQL literal/template occurrences: **397**.
 - Functions retained for construction/binding context: **184**.
 
 ## Source file index
@@ -104,7 +104,7 @@ unchanged.
 | [src/blame_engine.rs](https://github.com/tokensave-dev/tokensave-core/blob/97ae508cc47ce648079dce7f88c7f6ad3f6cb250/src/blame_engine.rs) | 16 |
 | [src/branch.rs](https://github.com/tokensave-dev/tokensave-core/blob/97ae508cc47ce648079dce7f88c7f6ad3f6cb250/src/branch.rs) | 2 |
 | [src/db/compatibility.rs](https://github.com/tokensave-dev/tokensave-core/blob/97ae508cc47ce648079dce7f88c7f6ad3f6cb250/src/db/compatibility.rs) | 7 |
-| [src/db/connection.rs](https://github.com/tokensave-dev/tokensave-core/blob/97ae508cc47ce648079dce7f88c7f6ad3f6cb250/src/db/connection.rs) | 19 |
+| [src/db/connection.rs](https://github.com/tokensave-dev/tokensave-core/blob/5b7945afc671f7196b757046e88e4d5b7ce87a55/src/db/connection.rs) | 23 |
 | [src/db/migrations.rs](https://github.com/tokensave-dev/tokensave-core/blob/97ae508cc47ce648079dce7f88c7f6ad3f6cb250/src/db/migrations.rs) | 57 |
 | [src/db/queries/clear.rs](https://github.com/tokensave-dev/tokensave-core/blob/97ae508cc47ce648079dce7f88c7f6ad3f6cb250/src/db/queries/clear.rs) | 1 |
 | [src/db/queries/edges.rs](https://github.com/tokensave-dev/tokensave-core/blob/7b2849ef0909c33b792fa530e4414f573db556c0/src/db/queries/edges.rs) | 52 |
@@ -340,15 +340,15 @@ PRAGMA wal_checkpoint(TRUNCATE);
 
 #### Q0024 — `try_open_read_only`
 
-Source: [src/db/connection.rs:235](https://github.com/tokensave-dev/tokensave-core/blob/97ae508cc47ce648079dce7f88c7f6ad3f6cb250/src/db/connection.rs#L235).
+Source: [src/db/connection.rs:310](https://github.com/tokensave-dev/tokensave-core/blob/5b7945afc671f7196b757046e88e4d5b7ce87a55/src/db/connection.rs#L310).
 
 ```sql
-PRAGMA query_only = 1; PRAGMA busy_timeout = 120000;
+PRAGMA query_only = 1; PRAGMA busy_timeout = {busy_ms};
 ```
 
 #### Q0025 — `try_open_read_only`
 
-Source: [src/db/connection.rs:243](https://github.com/tokensave-dev/tokensave-core/blob/97ae508cc47ce648079dce7f88c7f6ad3f6cb250/src/db/connection.rs#L243).
+Source: [src/db/connection.rs:319](https://github.com/tokensave-dev/tokensave-core/blob/5b7945afc671f7196b757046e88e4d5b7ce87a55/src/db/connection.rs#L319).
 
 ```sql
 PRAGMA user_version
@@ -356,7 +356,7 @@ PRAGMA user_version
 
 #### Q0026 — `checkpoint`
 
-Source: [src/db/connection.rs:310](https://github.com/tokensave-dev/tokensave-core/blob/97ae508cc47ce648079dce7f88c7f6ad3f6cb250/src/db/connection.rs#L310).
+Source: [src/db/connection.rs:386](https://github.com/tokensave-dev/tokensave-core/blob/5b7945afc671f7196b757046e88e4d5b7ce87a55/src/db/connection.rs#L386).
 
 ```sql
 PRAGMA wal_checkpoint(TRUNCATE);
@@ -364,7 +364,7 @@ PRAGMA wal_checkpoint(TRUNCATE);
 
 #### Q0027 — `optimize`
 
-Source: [src/db/connection.rs:322](https://github.com/tokensave-dev/tokensave-core/blob/97ae508cc47ce648079dce7f88c7f6ad3f6cb250/src/db/connection.rs#L322).
+Source: [src/db/connection.rs:398](https://github.com/tokensave-dev/tokensave-core/blob/5b7945afc671f7196b757046e88e4d5b7ce87a55/src/db/connection.rs#L398).
 
 ```sql
 VACUUM; ANALYZE;
@@ -372,7 +372,7 @@ VACUUM; ANALYZE;
 
 #### Q0028 — `size`
 
-Source: [src/db/connection.rs:336](https://github.com/tokensave-dev/tokensave-core/blob/97ae508cc47ce648079dce7f88c7f6ad3f6cb250/src/db/connection.rs#L336).
+Source: [src/db/connection.rs:412](https://github.com/tokensave-dev/tokensave-core/blob/5b7945afc671f7196b757046e88e4d5b7ce87a55/src/db/connection.rs#L412).
 
 ```sql
 SELECT page_count * page_size FROM pragma_page_count(), pragma_page_size()
@@ -380,7 +380,7 @@ SELECT page_count * page_size FROM pragma_page_count(), pragma_page_size()
 
 #### Q0029 — `quick_check`
 
-Source: [src/db/connection.rs:372](https://github.com/tokensave-dev/tokensave-core/blob/97ae508cc47ce648079dce7f88c7f6ad3f6cb250/src/db/connection.rs#L372).
+Source: [src/db/connection.rs:448](https://github.com/tokensave-dev/tokensave-core/blob/5b7945afc671f7196b757046e88e4d5b7ce87a55/src/db/connection.rs#L448).
 
 ```sql
 PRAGMA quick_check
@@ -388,7 +388,7 @@ PRAGMA quick_check
 
 #### Q0030 — `needs_bulk_load_finalization`
 
-Source: [src/db/connection.rs:403](https://github.com/tokensave-dev/tokensave-core/blob/97ae508cc47ce648079dce7f88c7f6ad3f6cb250/src/db/connection.rs#L403).
+Source: [src/db/connection.rs:479](https://github.com/tokensave-dev/tokensave-core/blob/5b7945afc671f7196b757046e88e4d5b7ce87a55/src/db/connection.rs#L479).
 
 ```sql
 SELECT name FROM sqlite_master WHERE type IN ('table', 'index')
@@ -396,7 +396,7 @@ SELECT name FROM sqlite_master WHERE type IN ('table', 'index')
 
 #### Q0031 — `rebuild_fts`
 
-Source: [src/db/connection.rs:432](https://github.com/tokensave-dev/tokensave-core/blob/97ae508cc47ce648079dce7f88c7f6ad3f6cb250/src/db/connection.rs#L432).
+Source: [src/db/connection.rs:508](https://github.com/tokensave-dev/tokensave-core/blob/5b7945afc671f7196b757046e88e4d5b7ce87a55/src/db/connection.rs#L508).
 
 ```sql
 INSERT INTO nodes_fts(nodes_fts) VALUES('rebuild')
@@ -404,7 +404,7 @@ INSERT INTO nodes_fts(nodes_fts) VALUES('rebuild')
 
 #### Q0032 — `apply_pragmas`
 
-Source: [src/db/connection.rs:449](https://github.com/tokensave-dev/tokensave-core/blob/97ae508cc47ce648079dce7f88c7f6ad3f6cb250/src/db/connection.rs#L449).
+Source: [src/db/connection.rs:525](https://github.com/tokensave-dev/tokensave-core/blob/5b7945afc671f7196b757046e88e4d5b7ce87a55/src/db/connection.rs#L525).
 
 ```sql
 PRAGMA page_size = 8192;
@@ -419,7 +419,7 @@ PRAGMA page_size = 8192;
 
 #### Q0033 — `begin_bulk_load`
 
-Source: [src/db/connection.rs:473](https://github.com/tokensave-dev/tokensave-core/blob/97ae508cc47ce648079dce7f88c7f6ad3f6cb250/src/db/connection.rs#L473).
+Source: [src/db/connection.rs:549](https://github.com/tokensave-dev/tokensave-core/blob/5b7945afc671f7196b757046e88e4d5b7ce87a55/src/db/connection.rs#L549).
 
 ```sql
 PRAGMA foreign_keys = OFF;
@@ -449,7 +449,7 @@ PRAGMA foreign_keys = OFF;
 
 #### Q0034 — `end_bulk_load`
 
-Source: [src/db/connection.rs:516](https://github.com/tokensave-dev/tokensave-core/blob/97ae508cc47ce648079dce7f88c7f6ad3f6cb250/src/db/connection.rs#L516).
+Source: [src/db/connection.rs:597](https://github.com/tokensave-dev/tokensave-core/blob/5b7945afc671f7196b757046e88e4d5b7ce87a55/src/db/connection.rs#L597).
 
 ```sql
 DELETE FROM edges
@@ -490,7 +490,7 @@ DELETE FROM edges
 
 #### Q0411 — `purge_legacy_read_cache`
 
-Source: [src/db/connection.rs:597](https://github.com/tokensave-dev/tokensave-core/blob/97ae508cc47ce648079dce7f88c7f6ad3f6cb250/src/db/connection.rs#L597).
+Source: [src/db/connection.rs:671](https://github.com/tokensave-dev/tokensave-core/blob/5b7945afc671f7196b757046e88e4d5b7ce87a55/src/db/connection.rs#L671).
 
 ```sql
 SELECT EXISTS (SELECT 1 FROM read_cache)
@@ -498,7 +498,7 @@ SELECT EXISTS (SELECT 1 FROM read_cache)
 
 #### Q0412 — `purge_legacy_read_cache`
 
-Source: [src/db/connection.rs:602](https://github.com/tokensave-dev/tokensave-core/blob/97ae508cc47ce648079dce7f88c7f6ad3f6cb250/src/db/connection.rs#L602).
+Source: [src/db/connection.rs:676](https://github.com/tokensave-dev/tokensave-core/blob/5b7945afc671f7196b757046e88e4d5b7ce87a55/src/db/connection.rs#L676).
 
 ```sql
 PRAGMA secure_delete
@@ -506,7 +506,7 @@ PRAGMA secure_delete
 
 #### Q0413 — `purge_legacy_read_cache`
 
-Source: [src/db/connection.rs:604](https://github.com/tokensave-dev/tokensave-core/blob/97ae508cc47ce648079dce7f88c7f6ad3f6cb250/src/db/connection.rs#L604).
+Source: [src/db/connection.rs:678](https://github.com/tokensave-dev/tokensave-core/blob/5b7945afc671f7196b757046e88e4d5b7ce87a55/src/db/connection.rs#L678).
 
 ```sql
 PRAGMA secure_delete = ON; DELETE FROM read_cache;
@@ -514,7 +514,7 @@ PRAGMA secure_delete = ON; DELETE FROM read_cache;
 
 #### Q0414 — `purge_legacy_read_cache`
 
-Source: [src/db/connection.rs:608](https://github.com/tokensave-dev/tokensave-core/blob/97ae508cc47ce648079dce7f88c7f6ad3f6cb250/src/db/connection.rs#L608).
+Source: [src/db/connection.rs:682](https://github.com/tokensave-dev/tokensave-core/blob/5b7945afc671f7196b757046e88e4d5b7ce87a55/src/db/connection.rs#L682).
 
 ```sql
 PRAGMA secure_delete = {previous};
@@ -522,7 +522,7 @@ PRAGMA secure_delete = {previous};
 
 #### Q0415 — `writable_open_clears_legacy_read_cache_rows`
 
-Source: [src/db/connection.rs:630](https://github.com/tokensave-dev/tokensave-core/blob/97ae508cc47ce648079dce7f88c7f6ad3f6cb250/src/db/connection.rs#L630).
+Source: [src/db/connection.rs:704](https://github.com/tokensave-dev/tokensave-core/blob/5b7945afc671f7196b757046e88e4d5b7ce87a55/src/db/connection.rs#L704).
 
 ```sql
 INSERT INTO read_cache (project_id, session_id, file_path, mtime_ns, mode, args_hash, digest, body, token_count, created_at) VALUES ('p', 's', 'src/secret.rs', 0, 'full', 'h', 'd', X'544f4b454e', 1, 0)
@@ -530,7 +530,7 @@ INSERT INTO read_cache (project_id, session_id, file_path, mtime_ns, mode, args_
 
 #### Q0416 — `writable_open_clears_legacy_read_cache_rows`
 
-Source: [src/db/connection.rs:639](https://github.com/tokensave-dev/tokensave-core/blob/97ae508cc47ce648079dce7f88c7f6ad3f6cb250/src/db/connection.rs#L639).
+Source: [src/db/connection.rs:713](https://github.com/tokensave-dev/tokensave-core/blob/5b7945afc671f7196b757046e88e4d5b7ce87a55/src/db/connection.rs#L713).
 
 ```sql
 PRAGMA secure_delete
@@ -538,7 +538,7 @@ PRAGMA secure_delete
 
 #### Q0417 — `writable_open_clears_legacy_read_cache_rows`
 
-Source: [src/db/connection.rs:646](https://github.com/tokensave-dev/tokensave-core/blob/97ae508cc47ce648079dce7f88c7f6ad3f6cb250/src/db/connection.rs#L646).
+Source: [src/db/connection.rs:720](https://github.com/tokensave-dev/tokensave-core/blob/5b7945afc671f7196b757046e88e4d5b7ce87a55/src/db/connection.rs#L720).
 
 ```sql
 SELECT COUNT(*) FROM read_cache
@@ -546,10 +546,42 @@ SELECT COUNT(*) FROM read_cache
 
 #### Q0418 — `writable_open_clears_legacy_read_cache_rows`
 
-Source: [src/db/connection.rs:661](https://github.com/tokensave-dev/tokensave-core/blob/97ae508cc47ce648079dce7f88c7f6ad3f6cb250/src/db/connection.rs#L661).
+Source: [src/db/connection.rs:735](https://github.com/tokensave-dev/tokensave-core/blob/5b7945afc671f7196b757046e88e4d5b7ce87a55/src/db/connection.rs#L735).
 
 ```sql
 PRAGMA secure_delete
+```
+
+#### Q0440 — `open_waits_out_exclusive_lock_and_concurrent_wal_transition`
+
+Source: [src/db/connection.rs:842](https://github.com/tokensave-dev/tokensave-core/blob/5b7945afc671f7196b757046e88e4d5b7ce87a55/src/db/connection.rs#L842).
+
+```sql
+VACUUM INTO ?1
+```
+
+#### Q0441 — `open_waits_out_exclusive_lock_and_concurrent_wal_transition`
+
+Source: [src/db/connection.rs:852](https://github.com/tokensave-dev/tokensave-core/blob/5b7945afc671f7196b757046e88e4d5b7ce87a55/src/db/connection.rs#L852).
+
+```sql
+BEGIN EXCLUSIVE;
+```
+
+#### Q0442 — `open_waits_out_exclusive_lock_and_concurrent_wal_transition`
+
+Source: [src/db/connection.rs:857](https://github.com/tokensave-dev/tokensave-core/blob/5b7945afc671f7196b757046e88e4d5b7ce87a55/src/db/connection.rs#L857).
+
+```sql
+COMMIT;
+```
+
+#### Q0443 — `open_waits_out_exclusive_lock_and_concurrent_wal_transition`
+
+Source: [src/db/connection.rs:869](https://github.com/tokensave-dev/tokensave-core/blob/5b7945afc671f7196b757046e88e4d5b7ce87a55/src/db/connection.rs#L869).
+
+```sql
+VACUUM INTO ?1
 ```
 
 ### src/db/migrations.rs
@@ -4725,13 +4757,20 @@ pub async fn copy_branch_db(parent_db: &Path, new_db_path: &Path) -> crate::erro
 }
 ```
 
-### `try_open_read_only` — src/db/connection.rs:220
+### `try_open_read_only` — src/db/connection.rs:282
 
-Source: [src/db/connection.rs:220](https://github.com/tokensave-dev/tokensave-core/blob/97ae508cc47ce648079dce7f88c7f6ad3f6cb250/src/db/connection.rs#L220).
+Source: [src/db/connection.rs:282](https://github.com/tokensave-dev/tokensave-core/blob/5b7945afc671f7196b757046e88e4d5b7ce87a55/src/db/connection.rs#L282).
 
 ```rust
     async fn try_open_read_only(db_path: &Path) -> Result<Self> {
-        super::compatibility::preflight(db_path, migrations::latest_version()).await?;
+        let busy_ms = busy_timeout_ms();
+        let busy = busy_timeout();
+        super::compatibility::preflight_with_busy_timeout(
+            db_path,
+            migrations::latest_version(),
+            busy,
+        )
+        .await?;
         let db = libsql::Builder::new_local(db_path)
             .flags(libsql::OpenFlags::SQLITE_OPEN_READ_ONLY)
             .build()
@@ -4744,13 +4783,20 @@ Source: [src/db/connection.rs:220](https://github.com/tokensave-dev/tokensave-co
             message: format!("failed to connect to database read-only: {error}"),
             operation: "open_read_only".to_string(),
         })?;
-
-        conn.execute_batch("PRAGMA query_only = 1; PRAGMA busy_timeout = 120000;")
-            .await
+        conn.busy_timeout(busy)
             .map_err(|error| TokenSaveError::Database {
-                message: format!("failed to apply read-only pragmas: {error}"),
+                message: format!("failed to set read-only busy timeout: {error}"),
                 operation: "open_read_only".to_string(),
             })?;
+
+        conn.execute_batch(&format!(
+            "PRAGMA query_only = 1; PRAGMA busy_timeout = {busy_ms};"
+        ))
+        .await
+        .map_err(|error| TokenSaveError::Database {
+            message: format!("failed to apply read-only pragmas: {error}"),
+            operation: "open_read_only".to_string(),
+        })?;
 
         let mut rows = conn
             .query("PRAGMA user_version", ())
@@ -4800,9 +4846,9 @@ Source: [src/db/connection.rs:220](https://github.com/tokensave-dev/tokensave-co
     }
 ```
 
-### `checkpoint` — src/db/connection.rs:308
+### `checkpoint` — src/db/connection.rs:384
 
-Source: [src/db/connection.rs:308](https://github.com/tokensave-dev/tokensave-core/blob/97ae508cc47ce648079dce7f88c7f6ad3f6cb250/src/db/connection.rs#L308).
+Source: [src/db/connection.rs:384](https://github.com/tokensave-dev/tokensave-core/blob/5b7945afc671f7196b757046e88e4d5b7ce87a55/src/db/connection.rs#L384).
 
 ```rust
     pub async fn checkpoint(&self) -> Result<()> {
@@ -4817,9 +4863,9 @@ Source: [src/db/connection.rs:308](https://github.com/tokensave-dev/tokensave-co
     }
 ```
 
-### `optimize` — src/db/connection.rs:320
+### `optimize` — src/db/connection.rs:396
 
-Source: [src/db/connection.rs:320](https://github.com/tokensave-dev/tokensave-core/blob/97ae508cc47ce648079dce7f88c7f6ad3f6cb250/src/db/connection.rs#L320).
+Source: [src/db/connection.rs:396](https://github.com/tokensave-dev/tokensave-core/blob/5b7945afc671f7196b757046e88e4d5b7ce87a55/src/db/connection.rs#L396).
 
 ```rust
     pub async fn optimize(&self) -> Result<()> {
@@ -4834,9 +4880,9 @@ Source: [src/db/connection.rs:320](https://github.com/tokensave-dev/tokensave-co
     }
 ```
 
-### `size` — src/db/connection.rs:332
+### `size` — src/db/connection.rs:408
 
-Source: [src/db/connection.rs:332](https://github.com/tokensave-dev/tokensave-core/blob/97ae508cc47ce648079dce7f88c7f6ad3f6cb250/src/db/connection.rs#L332).
+Source: [src/db/connection.rs:408](https://github.com/tokensave-dev/tokensave-core/blob/5b7945afc671f7196b757046e88e4d5b7ce87a55/src/db/connection.rs#L408).
 
 ```rust
     pub async fn size(&self) -> Result<u64> {
@@ -4873,9 +4919,9 @@ Source: [src/db/connection.rs:332](https://github.com/tokensave-dev/tokensave-co
     }
 ```
 
-### `quick_check` — src/db/connection.rs:369
+### `quick_check` — src/db/connection.rs:445
 
-Source: [src/db/connection.rs:369](https://github.com/tokensave-dev/tokensave-core/blob/97ae508cc47ce648079dce7f88c7f6ad3f6cb250/src/db/connection.rs#L369).
+Source: [src/db/connection.rs:445](https://github.com/tokensave-dev/tokensave-core/blob/5b7945afc671f7196b757046e88e4d5b7ce87a55/src/db/connection.rs#L445).
 
 ```rust
     pub async fn quick_check(&self) -> Result<bool> {
@@ -4900,9 +4946,9 @@ Source: [src/db/connection.rs:369](https://github.com/tokensave-dev/tokensave-co
     }
 ```
 
-### `needs_bulk_load_finalization` — src/db/connection.rs:399
+### `needs_bulk_load_finalization` — src/db/connection.rs:475
 
-Source: [src/db/connection.rs:399](https://github.com/tokensave-dev/tokensave-core/blob/97ae508cc47ce648079dce7f88c7f6ad3f6cb250/src/db/connection.rs#L399).
+Source: [src/db/connection.rs:475](https://github.com/tokensave-dev/tokensave-core/blob/5b7945afc671f7196b757046e88e4d5b7ce87a55/src/db/connection.rs#L475).
 
 ```rust
     pub async fn needs_bulk_load_finalization(&self) -> Result<bool> {
@@ -4933,9 +4979,9 @@ Source: [src/db/connection.rs:399](https://github.com/tokensave-dev/tokensave-co
     }
 ```
 
-### `rebuild_fts` — src/db/connection.rs:430
+### `rebuild_fts` — src/db/connection.rs:506
 
-Source: [src/db/connection.rs:430](https://github.com/tokensave-dev/tokensave-core/blob/97ae508cc47ce648079dce7f88c7f6ad3f6cb250/src/db/connection.rs#L430).
+Source: [src/db/connection.rs:506](https://github.com/tokensave-dev/tokensave-core/blob/5b7945afc671f7196b757046e88e4d5b7ce87a55/src/db/connection.rs#L506).
 
 ```rust
     pub async fn rebuild_fts(&self) -> Result<()> {
@@ -4950,9 +4996,9 @@ Source: [src/db/connection.rs:430](https://github.com/tokensave-dev/tokensave-co
     }
 ```
 
-### `apply_pragmas` — src/db/connection.rs:445
+### `apply_pragmas` — src/db/connection.rs:521
 
-Source: [src/db/connection.rs:445](https://github.com/tokensave-dev/tokensave-core/blob/97ae508cc47ce648079dce7f88c7f6ad3f6cb250/src/db/connection.rs#L445).
+Source: [src/db/connection.rs:521](https://github.com/tokensave-dev/tokensave-core/blob/5b7945afc671f7196b757046e88e4d5b7ce87a55/src/db/connection.rs#L521).
 
 ```rust
     async fn apply_pragmas(conn: &Connection, db_file_size: u64) -> Result<()> {
@@ -4977,9 +5023,9 @@ Source: [src/db/connection.rs:445](https://github.com/tokensave-dev/tokensave-co
     }
 ```
 
-### `begin_bulk_load` — src/db/connection.rs:470
+### `begin_bulk_load` — src/db/connection.rs:546
 
-Source: [src/db/connection.rs:470](https://github.com/tokensave-dev/tokensave-core/blob/97ae508cc47ce648079dce7f88c7f6ad3f6cb250/src/db/connection.rs#L470).
+Source: [src/db/connection.rs:546](https://github.com/tokensave-dev/tokensave-core/blob/5b7945afc671f7196b757046e88e4d5b7ce87a55/src/db/connection.rs#L546).
 
 ```rust
     pub async fn begin_bulk_load(&self) -> Result<()> {
@@ -5018,9 +5064,9 @@ Source: [src/db/connection.rs:470](https://github.com/tokensave-dev/tokensave-co
     }
 ```
 
-### `end_bulk_load` — src/db/connection.rs:514
+### `end_bulk_load` — src/db/connection.rs:590
 
-Source: [src/db/connection.rs:514](https://github.com/tokensave-dev/tokensave-core/blob/97ae508cc47ce648079dce7f88c7f6ad3f6cb250/src/db/connection.rs#L514).
+Source: [src/db/connection.rs:590](https://github.com/tokensave-dev/tokensave-core/blob/5b7945afc671f7196b757046e88e4d5b7ce87a55/src/db/connection.rs#L590).
 
 ```rust
     pub async fn end_bulk_load(&self) -> Result<()> {
