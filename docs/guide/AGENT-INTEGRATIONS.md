@@ -48,7 +48,7 @@ Setup registers the MCP server and the agent's integration. It also offers globa
 
 The Pi extension and Pi session-accounting details below describe stable builds; beta currently retains its earlier Pi integration.
 
-Each agent gets its MCP server registered in the native config format. Claude Code additionally gets a PreToolUse hook (blocks wasteful Explore agents), a UserPromptSubmit hook, a Stop hook, prompt rules in CLAUDE.md, and auto-allowed tool permissions. Pi gets `"exposure": "direct"` on its MCP entry -- Pi otherwise defaults a server to `codemode`, which declares none of its tools to the model -- prompt rules in `AGENTS.md`, and a managed TypeScript extension that supplies the same guardrail, savings reset, and session receipt, because Pi has no shell hooks. That extension also names the retrieval tools the session actually declares in its per-turn guidance, and appends one rule each to Pi's `read`, `grep`, `find` and `bash` guidelines pointing them at the tokensave tool that answers that tool, so Pi's own "use read instead of cat" advice no longer wins by default. Kiro gets global MCP config, `tokensave.md` steering loaded as a resource, and a tokensave-managed default agent with per-tool read-only approvals, delegation guardrail hooks, and post-write sync; user-managed Kiro agents are preserved.
+Each agent gets its MCP server registered in the native config format. Claude Code additionally gets managed prompt rules, a SessionStart hook, a PreToolUse hook (blocks wasteful Explore agents), a UserPromptSubmit hook, a Stop hook, and tool permission entries when managed approvals are enabled. Pi gets `"exposure": "direct"` on its MCP entry -- Pi otherwise defaults a server to `codemode`, which declares none of its tools to the model -- prompt rules in `AGENTS.md`, and a managed TypeScript extension that supplies the same guardrail, savings reset, and session receipt, because Pi has no shell hooks. That extension also names the retrieval tools the session actually declares in its per-turn guidance, and appends one rule each to Pi's `read`, `grep`, `find` and `bash` guidelines pointing them at the tokensave tool that answers that tool, so Pi's own "use read instead of cat" advice no longer wins by default. Kiro gets global MCP config, `tokensave.md` steering loaded as a resource, and a tokensave-managed default agent with per-tool read-only approvals, delegation guardrail hooks, and post-write sync; user-managed Kiro agents are preserved.
 
 Kilo CLI gets its MCP server in `~/.config/kilo/kilo.jsonc`, a managed `~/.config/kilo/tokensave.md` rules file listed in that config's `instructions` array, and exact `permission` entries for the read-only tools. Kilo names MCP tools `{server}_{tool}`, so they appear as `tokensave_tokensave_search` and so on; the rules say so. Kilo has no shell hooks, so install also writes a managed plugin, `~/.config/kilo/plugin/tokensave.ts`, that supplies the search guardrail. Its `tool.execute.before` handler sends Kilo's native `grep`, `glob` and `bash` calls to the hidden `tokensave hook-kilo-pre-tool-use` command and blocks a code-symbol search with the same redirect the other agents get. MCP tools and every other tool pass, and so does any call when the binary cannot run. `TOKENSAVE_DISABLE_GREP_HOOK=1` in the environment that launches Kilo turns the guardrail off. A file at that path that tokensave did not write is left alone, and uninstall removes only the managed plugin. `tokensave doctor --agent kilo` reports the registration, the rules and `instructions` entry, the tool permissions and whether the guardrail plugin is current, and lists what it cannot verify: that the model actually calls the tools.
 
@@ -104,7 +104,7 @@ tokensave install --local --agent claude
 tokensave install --local --agent omp
 ```
 
-This writes project-scoped config you can commit and share with your team. For Claude that's `./.mcp.json`, `./.claude/settings.json`, and `./CLAUDE.md`; OMP uses `./.omp/mcp.json` and `./.omp/rules/tokensave.md` without invoking the OMP CLI. Supported agents: **antigravity, claude, codex, copilot, cursor, droid, gemini, zed, opencode, roo-code, kiro, auggie, omp, plank, pi** (each writes its own project file, e.g. `.agents/mcp_config.json` for Antigravity, `.cursor/mcp.json`, `.factory/mcp.json`, `.gemini/settings.json`, `.zed/settings.json`, `opencode.json`, `.roo/mcp.json`, `.kiro/settings/mcp.json`, `.augment/settings.json`, `.omp/mcp.json`, `.mcp.json` for plank, `.pi/mcp.json` and `./AGENTS.md` for pi). Other agents have no project-scoped config and report an error with `--local`.
+This writes project-scoped config you can commit and share with your team. For Claude that's `./.mcp.json`, `./.claude/settings.json`, and `./.claude/rules/tokensave.md`; OMP uses `./.omp/mcp.json` and `./.omp/rules/tokensave.md` without invoking the OMP CLI. Supported agents: **antigravity, claude, codex, copilot, cursor, droid, gemini, zed, opencode, roo-code, kiro, auggie, omp, plank, pi** (each writes its own project file, e.g. `.agents/mcp_config.json` for Antigravity, `.cursor/mcp.json`, `.factory/mcp.json`, `.gemini/settings.json`, `.zed/settings.json`, `opencode.json`, `.roo/mcp.json`, `.kiro/settings/mcp.json`, `.augment/settings.json`, `.omp/mcp.json`, `.mcp.json` for plank, `.pi/mcp.json` and `./AGENTS.md` for pi). Other agents have no project-scoped config and report an error with `--local`.
 
 Global Antigravity installs write `~/.gemini/config/mcp_config.json`, managed `always_on` steering rules at `~/.gemini/config/rules/tokensave.md`, and a `PreToolUse` hook matching `run_command|grep_search|find_by_name` in `~/.gemini/config/hooks.json` (shared by the Antigravity CLI (`agy`), Antigravity App, and Antigravity IDE), and clean up obsolete TokenSave-owned entries from `~/.gemini/antigravity/mcp_config.json` and `~/.gemini/antigravity-cli/plugins/tokensave.json`. Project-local Antigravity installs write `.agents/mcp_config.json`, `.agents/rules/tokensave.md`, and `.agents/hooks.json`. Reinstall upgrades legacy `run_command`-only hooks while preserving user handlers on their original matcher; uninstall preserves other hook handlers, including handlers in the `tokensave` hook group. See [Antigravity search guardrails](../ANTIGRAVITY-SEARCH-GUARDRAILS.md) for supported and unsupported interception surfaces.
 
@@ -200,6 +200,16 @@ Uninstall removes the TokenSave entry and preserves other hooks.
 }
 ```
 
+### SessionStart hook
+
+The CLI installer adds a Claude Code hook that restores TokenSave retrieval
+guidance on startup, after `/clear`, on resume, and after compaction. The
+guidance includes `tokensave tool` commands for sessions where the MCP tools
+are unavailable and preserves native search and read fallbacks. To add the
+hook to an existing installation, run `tokensave install --agent claude`
+again (include `--local` for a project installation) and start a new Claude
+Code session.
+
 ### PreToolUse hook
 
 The native `tokensave hook-pre-tool-use` command handles Agent, Grep, Glob, and Bash tool calls without requiring bash or jq. It blocks Explore agents, provides guidance for eligible Grep searches, and redirects path-shaped discovery (`Glob`, `find -name`, `fd --extension`) over code extensions to `tokensave_files`.
@@ -242,9 +252,11 @@ Filters are read most-specific-first: an explicit `type` is authoritative, then 
 
 **Native-search fallback.** The only state the guardrail keeps is the per-project native-search fallback. When `tokensave_search` fails, cannot run a query or finds nothing, its response says so (for `tokensave_search_batch`, per pattern, in a second text item after the JSON results), and the next native search for that same query is allowed once, within two minutes. Later searches go back to tokensave without manual intervention, whether or not the native search worked. When the hook itself cannot query an existing index, it lets the search through instead of denying it. Repeated provider failures start a cooldown, at first 30 seconds and doubling up to 10 minutes, during which native searches are not redirected. Grants never cross projects, and a grant the hook records under a session id is not used by another session. See [Debug diagnostics](TROUBLESHOOTING.md#debug-diagnostics).
 
-### CLAUDE.md rules
+### Managed rules
 
-Appends instructions to `~/.claude/CLAUDE.md` that tell Claude to use tokensave tools before reaching for Explore agents or raw file reads.
+The installer writes retrieval and Explore-agent instructions to
+`~/.claude/rules/tokensave.md` or `.claude/rules/tokensave.md` for a local
+installation.
 
 ## How it works with Claude Code
 
@@ -253,7 +265,8 @@ Once configured, Claude Code automatically uses tokensave instead of reading raw
 | Layer | What it does | Why it matters |
 |-------|-------------|----------------|
 | **MCP server** | Exposes 80+ `tokensave_*` tools to Claude | Claude can query the graph directly |
-| **CLAUDE.md rules** | Tells Claude to prefer tokensave over agents/file reads | Prevents the model from falling back to expensive patterns |
+| **Managed rules** | Give Claude retrieval and Explore-agent guidance | Direct code exploration to the index |
+| **SessionStart hook** | Restores retrieval guidance at session boundaries | Keeps TokenSave and native fallback choices available after `/clear` |
 | **PreToolUse hook** | Native Rust hook blocks Explore agents | Catches cases where the model ignores the CLAUDE.md rules |
 | **UserPromptSubmit hook** | Runs at prompt submission | Lifecycle tracking for token accounting |
 | **Stop hook** | Runs when the session ends | Flushes token counters |

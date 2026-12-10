@@ -553,6 +553,12 @@ async fn run(cli: Cli) -> tokensave::errors::Result<()> {
         tokensave::extraction_worker::run_worker();
     }
 
+    // This hook only returns context. Bypass config saves and agent maintenance.
+    if matches!(command, Commands::HookClaudeSessionStart) {
+        println!("{}", tokensave::agents::claude::session_start_context());
+        return Ok(());
+    }
+
     // Quality comparison bypasses startup maintenance and all persistent writes.
     if let Commands::QualityDiff {
         base,
@@ -1677,6 +1683,9 @@ async fn run(cli: Cli) -> tokensave::errors::Result<()> {
         }
         Commands::HookPreToolUse => {
             tokensave::hooks::hook_pre_tool_use();
+        }
+        Commands::HookClaudeSessionStart => {
+            unreachable!("session hook is dispatched before startup")
         }
         Commands::HookPreToolUseAntigravity => {
             tokensave::hooks::hook_pre_tool_use_antigravity();

@@ -19,6 +19,7 @@ and this project uses [maintenance-based versioning](TOKENSAVE-VERSIONING.md), n
 
 ### Fixed
 
+- Claude Code installations made by the TokenSave CLI restore retrieval guidance at startup, after `/clear`, on resume, and after compaction. The guidance includes the CLI fallback when MCP is unavailable and keeps native regex and file-read fallbacks (Refs #1401).
 - MCP: `tokensave_context` and `tokensave_read` no longer publish a top-level `anyOf`/`allOf` in their input schemas. Strict function-calling providers rejected every request that carried them (HTTP 400), which kept agents such as Kilo CLI from using TokenSave; the handlers still enforce the same argument rules (#1381, #1255; tokensave-mcp 0.2.3).
 - Kilo CLI: a fresh `tokensave install --agent kilo` reports writing the rules file once instead of twice (#1255).
 - MCP: results from an index that is still being built or synced no longer read as complete. While another process holds the project's sync lock, graph tool results start with `WARNING: index: building.` and carry `_meta.index_building: true`, and a `tokensave_search` miss that allows a native search says `index: building.` in its fallback note. Opening a project while another process indexes it no longer prints "previous operation was interrupted — checking database integrity…" (#1385; tokensave-core 0.1.7, tokensave-mcp 0.2.4).
