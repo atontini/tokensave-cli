@@ -7,6 +7,10 @@ and this project uses [maintenance-based versioning](TOKENSAVE-VERSIONING.md), n
 
 ## [Unreleased]
 
+### Tests
+
+- The isolated upgrade smoke test accepts release candidate archives and checks prerelease opt-in, checksum failures, and version preservation without using the public release endpoints (Refs #1319).
+
 ### Fixed
 
 - Git hooks resolve `tokensave` on Git’s `PATH` and retain the recorded executable as a fallback (#1397). This keeps the hooks working when the binary moves to another directory or package manager. Run `tokensave reinstall` to refresh existing hooks.

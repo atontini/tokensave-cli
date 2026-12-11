@@ -34,7 +34,14 @@ DOWNLOAD_HOST = "github.com"
 CRATES_HOST = "crates.io"
 CRATES_RELEASES = (CRATES_HOST, "/api/v1/crates/tokensave")
 RELEASES = f"/repos/{REPOSITORY}/releases"
+LEGACY_RELEASES = (
+    "/repos/aovestdipaperino/tokensave/releases",
+    "/repos/tokensave-dev/tokensave/releases",
+)
 LATEST = (API_HOST, f"{RELEASES}/latest")
+RELEASE_LIST = (API_HOST, RELEASES)
+CANDIDATE_TAG = re.compile(rf"({STABLE_TAG.pattern})-rc\.(0|[1-9][0-9]*)")
+PRERELEASE_ENV = "TOKENSAVE_UPGRADE_PRERELEASE"
 CHUNK_BYTES = 256 * 1024
 MAX_EXECUTABLE_BYTES = 512 * 1024 * 1024
 SOCKET_TIMEOUT = 5
@@ -63,7 +70,9 @@ def sha256(stream):
 class Release:
     def __init__(self, tag, platform, directory):
         self.tag = tag
-        self.archive = directory / archive_name(tag, platform)
+        self.platform = platform
+        self.prerelease = CANDIDATE_TAG.fullmatch(tag) is not None
+        self.archive = directory / archive_name(tag, platform, prerelease=self.prerelease)
         self.tag_route = (API_HOST, f"{RELEASES}/tags/{tag}")
         self.archive_route = self.download_route(self.archive.name)
         self.sums_route = self.download_route(CHECKSUM_NAME)
@@ -84,7 +93,7 @@ class Release:
 
     def metadata(self, missing=None):
         return json.dumps({
-            "tag_name": self.tag, "prerelease": False, "draft": False,
+            "tag_name": self.tag, "prerelease": self.prerelease, "draft": False,
             "assets": [
                 {"name": name, "browser_download_url": f"https://{host}{path}"}
                 for name, (host, path) in ((self.archive.name, self.archive_route),
@@ -212,19 +221,41 @@ class FixtureHandler(http.server.BaseHTTPRequestHandler):
             ReleaseRequest(tunnel, self.client_address, self.server, self.path.removesuffix(":443"))
 
 
+def legacy_release_target(path):
+    for legacy in LEGACY_RELEASES:
+        if path in (legacy, f"{legacy}?per_page=10"):
+            return RELEASES
+        if path.startswith(f"{legacy}/"):
+            return RELEASES + path[len(legacy):]
+    return None
+
+
 class ReleaseRequest(FixtureHandler):
     def __init__(self, request, address, server, host):
         self.host = host
         super().__init__(request, address, server)
 
     def do_GET(self):
-        route = (self.host, self.path)
-        response = self.server.routes.get(route)
-        if self.headers.get_all("Host") not in ([self.host], [f"{self.host}:443"]) or response is None:
+        if self.headers.get_all("Host") not in ([self.host], [f"{self.host}:443"]):
             self.reject(404)
             return
         if "Authorization" in self.headers or "Proxy-Authorization" in self.headers:
             self.reject(403)
+            return
+        route = (self.host, self.path)
+        response = self.server.routes.get(route)
+        if response is None:
+            # Mirror redirects from former repository names only to fixture
+            # routes. Unknown paths still fail closed.
+            target = legacy_release_target(self.path) if self.host == API_HOST else None
+            if (self.host, target) in self.server.routes:
+                self.send_response(301)
+                self.send_header("Location", f"https://{self.host}{target}")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                self.server.redirects += 1
+            else:
+                self.reject(404)
             return
         content_type, body, corrupt = response
         size = body.stat().st_size if isinstance(body, Path) else len(body)
@@ -249,6 +280,7 @@ class ReleaseProxy(socketserver.TCPServer):
         self.routes = routes
         self.hits = collections.Counter()
         self.rejections = 0
+        self.redirects = 0
         self.connection_lock = threading.Lock()
         self.connection = None
         self.closing = False
@@ -301,24 +333,38 @@ class ReleaseProxy(socketserver.TCPServer):
             worker.join()
 
 
-def fixture_routes(previous, candidate, variant, standalone):
+def fixture_routes(previous, candidate, latest_stable_tag, variant, standalone):
+    stable = {
+        "tag_name": latest_stable_tag,
+        "prerelease": False,
+        "assets": [{"name": archive_name(latest_stable_tag, candidate.platform)}],
+    }
+    # Discovery sees an installable candidate. The tag lookup can then model
+    # a release that loses an asset after the client selects it.
+    listing = [json.loads(candidate.metadata())] if candidate.prerelease else []
+    latest = json.dumps(stable).encode() if candidate.prerelease else candidate.metadata()
+    routes = {
+        LATEST: ("application/json", latest, False),
+        RELEASE_LIST: ("application/json", json.dumps(listing).encode(), False),
+    }
+    if variant == "no-opt-in":
+        return routes
+    if variant == "no-previous-manifest":
+        routes[previous.tag_route] = ("application/json", previous.metadata(CHECKSUM_NAME), False)
+        return routes
     missing = {
         "no-manifest": CHECKSUM_NAME,
         "no-archive": candidate.archive.name,
         "no-archive-auto": candidate.archive.name,
     }.get(variant)
-    # Keep latest intact so no-archive exercises the tag lookup's refusal.
-    routes = {
-        LATEST: ("application/json", candidate.metadata(), False),
-        candidate.tag_route: ("application/json", candidate.metadata(missing), False),
-    }
+    routes[candidate.tag_route] = ("application/json", candidate.metadata(missing), False)
     if variant in ("positive", "no-entry", "corrupt"):
         sums = candidate.sums_without_archive if variant == "no-entry" else candidate.sums
         routes[candidate.sums_route] = ("text/plain", sums, False)
     if variant in ("positive", "corrupt"):
         routes[candidate.archive_route] = ("application/octet-stream", candidate.archive,
                                            variant == "corrupt")
-    if variant == "no-archive-auto":
+    if variant == "no-archive-auto" and not candidate.prerelease:
         releases = {"versions": [{"num": candidate.tag[1:], "yanked": False}]}
         routes[CRATES_RELEASES] = ("application/json", json.dumps(releases).encode(), False)
     if standalone:
@@ -333,7 +379,7 @@ def check_version(output, tag):
         raise RuntimeError(f"expected exact executable version {tag}")
 
 
-def exercise(root, previous, candidate, binary_name, tls, trust):
+def exercise(root, previous, candidate, latest_stable_tag, binary_name, tls, trust):
     diagnostics = {
         "positive": None,
         "no-manifest": f"release {candidate.tag} publishes no {CHECKSUM_NAME}",
@@ -342,6 +388,10 @@ def exercise(root, previous, candidate, binary_name, tls, trust):
         "no-archive": f"asset '{candidate.archive.name}' is not yet available",
         "no-archive-auto": "Cargo was not found",
     }
+    if candidate.prerelease:
+        diagnostics["no-archive-auto"] = diagnostics["no-archive"]
+        diagnostics["no-opt-in"] = None
+        diagnostics["no-previous-manifest"] = f"release {previous.tag} publishes no {CHECKSUM_NAME}"
     with candidate.executable(binary_name) as stream:
         candidate_hash = sha256(stream)
     for variant, error in diagnostics.items():
@@ -373,18 +423,31 @@ def exercise(root, previous, candidate, binary_name, tls, trust):
         standalone = "--standalone" in help_output
         if variant == "no-archive-auto" and "--source" not in help_output:
             continue
-        routes = fixture_routes(previous, candidate, variant, standalone)
+        if variant == "no-previous-manifest" and not standalone:
+            continue
+        if candidate.prerelease:
+            env[PRERELEASE_ENV] = "0" if variant == "no-opt-in" else "1"
+        routes = fixture_routes(previous, candidate, latest_stable_tag, variant, standalone)
         with ReleaseProxy(tls, routes) as server, server.running() as proxy:
             env.update(HTTPS_PROXY=proxy, HTTP_PROXY=proxy, ALL_PROXY=proxy)
             flags = ("--standalone",) if standalone else ()
-            if variant == "no-archive" and "--source" in help_output:
+            if variant in ("no-archive", "no-opt-in") and "--source" in help_output:
                 flags += ("--source", "github")
-            ts("upgrade", *flags, error=error)
-        if server.rejections or server.hits != collections.Counter(routes.keys()):
+            output = ts("upgrade", *flags, error=error)
+            if variant == "no-opt-in" and f"Already up to date ({previous.tag})" not in output:
+                raise RuntimeError("an upgrade without prerelease opt-in must keep the installed version")
+        if server.redirects:
+            print(f"Followed {server.redirects} legacy GitHub redirects.", flush=True)
+        expected_hits = collections.Counter(routes.keys())
+        if not candidate.prerelease and RELEASE_LIST not in server.hits:
+            # Older stable installers can skip prerelease discovery entirely.
+            del expected_hits[RELEASE_LIST]
+        if server.rejections or server.hits != expected_hits:
             raise RuntimeError(f"unexpected fixture traffic in {variant}: {server.hits}, "
                                f"{server.rejections} rejected or failed requests")
 
-        expected_hash, expected_tag = ((previous_hash, previous.tag) if error else
+        unchanged = error is not None or variant == "no-opt-in"
+        expected_hash, expected_tag = ((previous_hash, previous.tag) if unchanged else
                                        (candidate_hash, candidate.tag))
         with binary.open("rb") as stream:
             if sha256(stream) != expected_hash:
@@ -392,6 +455,19 @@ def exercise(root, previous, candidate, binary_name, tls, trust):
         check_version(ts("--version"), expected_tag)
         if not error and "Usage:" not in ts("--help"):
             raise RuntimeError("upgraded executable did not display CLI help")
+
+
+def version_key(tag):
+    candidate = CANDIDATE_TAG.fullmatch(tag)
+    stable = candidate[1] if candidate else tag
+    number = int(candidate[2]) if candidate else 0
+    return tuple(map(int, stable[1:].split("."))), candidate is None, number
+
+
+def release_version(tag):
+    if not (STABLE_TAG.fullmatch(tag) or CANDIDATE_TAG.fullmatch(tag)):
+        raise argparse.ArgumentTypeError("expected a tag vX.Y.Z or vX.Y.Z-rc.N")
+    return tag
 
 
 def stable_version(tag):
@@ -402,14 +478,24 @@ def stable_version(tag):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--previous", required=True, type=stable_version)
-    parser.add_argument("--candidate", required=True, type=stable_version)
+    parser.add_argument("--previous", required=True, type=release_version)
+    parser.add_argument("--candidate", required=True, type=release_version)
+    parser.add_argument("--latest-stable", type=stable_version,
+                        help="version advertised as stable when testing RC-to-RC")
     parser.add_argument("--platform", required=True, choices=ARCHIVE_EXTENSIONS)
     parser.add_argument("--previous-dir", required=True, type=Path)
     parser.add_argument("--candidate-dir", required=True, type=Path)
     args = parser.parse_args()
-    if tuple(map(int, args.previous[1:].split("."))) >= tuple(map(int, args.candidate[1:].split("."))):
+    if version_key(args.previous) >= version_key(args.candidate):
         parser.error("candidate must be newer than previous")
+    if STABLE_TAG.fullmatch(args.candidate):
+        latest_stable = args.candidate
+    elif STABLE_TAG.fullmatch(args.previous):
+        latest_stable = args.previous
+    elif not args.latest_stable or version_key(args.latest_stable) > version_key(args.previous):
+        parser.error("RC-to-RC tests need --latest-stable at or below --previous")
+    else:
+        latest_stable = args.latest_stable
     binary_name = "tokensave.exe" if args.platform.endswith("-windows") else "tokensave"
     if (os.name == "nt") != binary_name.endswith(".exe"):
         parser.error("platform must use the host executable format")
@@ -420,7 +506,7 @@ def main():
         root = Path(directory).resolve()
         ca, tls = make_tls(root)
         with trusted_root(ca) as trust:
-            exercise(root, previous, candidate, binary_name, tls, trust)
+            exercise(root, previous, candidate, latest_stable, binary_name, tls, trust)
 
 
 if __name__ == "__main__":

@@ -49,8 +49,9 @@ class ValidationError(Exception):
     """Release metadata, asset download or verification failed."""
 
 
-def archive_name(tag, platform):
-    return f"tokensave-{tag}-{platform}.{ARCHIVE_EXTENSIONS[platform]}"
+def archive_name(tag, platform, *, prerelease=False):
+    prefix = "tokensave-beta" if prerelease else "tokensave"
+    return f"{prefix}-{tag}-{platform}.{ARCHIVE_EXTENSIONS[platform]}"
 
 
 def require_https(url):
