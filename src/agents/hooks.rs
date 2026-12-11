@@ -2346,9 +2346,10 @@ mod git_hook_tests {
         )
         .unwrap();
 
-        // `sh` is required for this test; a missing shell is a broken
-        // environment, not a skippable condition.
-        let status = std::process::Command::new("sh")
+        // Keep the installed TokenSave on the parent PATH from replacing the
+        // fallback stub used to verify checkout arguments.
+        let status = Command::new("/bin/sh")
+            .env("PATH", dir)
             .arg(&hook)
             .args(args)
             .status()
