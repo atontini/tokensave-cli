@@ -19,3 +19,6 @@ pub const PERMISSIONS_USER_MANAGED_NOTE: &str =
 /// Doctor line for an integration whose tool approvals the user manages.
 pub const PERMISSIONS_USER_MANAGED_DOCTOR: &str =
     "Tool approvals are user-managed (manage_permissions = false); not checked";
+
+/// Executable command resolved by installed hooks.
+pub(super) const TOKENSAVE_COMMAND: &str = "tokensave";

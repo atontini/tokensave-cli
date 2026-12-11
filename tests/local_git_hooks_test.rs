@@ -237,3 +237,66 @@ fn a_stale_block_is_rewritten_and_foreign_content_survives() {
         after
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn installed_hooks_follow_path_moves_and_keep_a_quoted_fallback() {
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = repo();
+    let old = dir.path().join("old install's bin");
+    let new = dir.path().join("new install");
+    fs::create_dir(&old).expect("old install directory");
+    fs::create_dir(&new).expect("new install directory");
+    let fallback = old.join("tokensave");
+    fs::write(
+        &fallback,
+        "#!/bin/sh\nprintf '%s\\n' \"$0\" \"$TOKENSAVE_GIT_HOOK\" \"$@\" > \"$HOOK_TRACE\"\n",
+    )
+    .expect("write fixture executable");
+    fs::set_permissions(&fallback, fs::Permissions::from_mode(0o755)).expect("make executable");
+    let hooks = install_local_git_hooks(dir.path(), fallback.to_str().expect("UTF-8 path"))
+        .expect("install hooks")
+        .hooks_dir;
+    let trace = dir.path().join("trace");
+
+    let run = |hook: &str, path: &Path, binary: &Path, expected: &[&str]| {
+        let script = fs::read_to_string(hooks.join(hook)).expect("read generated hook");
+        let output = Command::new("/bin/sh")
+            .args([
+                "-c",
+                &format!("{script}\nwait"),
+                hook,
+                "old SHA",
+                "new SHA",
+                "1",
+            ])
+            .current_dir(dir.path())
+            .env("PATH", path)
+            .env("HOOK_TRACE", &trace)
+            .env_remove("TOKENSAVE_GIT_HOOK")
+            .env_remove("TOKENSAVE_GIT_HOOK_FORWARDING")
+            .output()
+            .expect("run generated hook");
+        assert!(output.status.success());
+        let captured = fs::read_to_string(&trace).expect("binary ran");
+        let mut lines = captured.lines();
+        assert_eq!(lines.next(), binary.to_str());
+        assert_eq!(lines.collect::<Vec<_>>(), expected);
+        fs::remove_file(&trace).expect("clear trace");
+    };
+
+    run("post-commit", &new, &fallback, &["1", "sync"]);
+
+    let moved = new.join("tokensave");
+    fs::rename(&fallback, &moved).expect("move executable");
+    run("post-commit", &new, &moved, &["1", "sync"]);
+    run("post-merge", &new, &moved, &["1", "sync"]);
+    run(
+        "post-checkout",
+        &new,
+        &moved,
+        &["", "hook", "post-checkout", "old SHA", "new SHA", "1"],
+    );
+}

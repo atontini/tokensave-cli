@@ -7,6 +7,9 @@ and this project uses [maintenance-based versioning](TOKENSAVE-VERSIONING.md), n
 
 ## [Unreleased]
 
+### Fixed
+
+- Git hooks resolve `tokensave` on Git’s `PATH` and retain the recorded executable as a fallback (#1397). This keeps the hooks working when the binary moves to another directory or package manager. Run `tokensave reinstall` to refresh existing hooks.
 
 ## [8.0.0-rc.5] - 2026-12-10
 
