@@ -2,6 +2,7 @@
 // Git post-commit hook
 // ---------------------------------------------------------------------------
 
+use crate::agents::constants::TOKENSAVE_COMMAND;
 use crate::agents::expand_tilde;
 use crate::agents::home_dir;
 use clap::ValueEnum;
@@ -80,7 +81,8 @@ const HOOK_MARKER_CHAIN: &str = "# tokensave: chain-repo-hook";
 /// rather than left running the shape it was installed with. v2 replaced the
 /// inline `$1`/`$3` branching with a single delegating line — see
 /// [`post_checkout_snippet`]. v3 shell-quotes the binary path (#636).
-const HOOK_CHECKOUT_VERSION: u32 = 3;
+/// v4 resolves the executable from the hook environment (#1397).
+const HOOK_CHECKOUT_VERSION: u32 = 4;
 
 /// Outcome of writing tokensave's block into a hook file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -577,33 +579,42 @@ fn shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
 
-/// The hook snippet appended to (or written as) the post-commit script.
-///
-/// Fenced by [`HOOK_MARKER`] and [`HOOK_MARKER_END`] since #624, so a changed
-/// binary path is rewritten in place.
-fn post_commit_snippet(tokensave_bin: &str) -> String {
-    let bin = shell_quote(&tokensave_bin.replace('\\', "/"));
+/// Resolve an absolute executable from the hook's PATH and keep the installed
+/// path for hooks launched with a restricted environment.
+fn hook_invocation(tokensave_bin: &str, invocation: &str) -> String {
+    let fallback = shell_quote(&tokensave_bin.replace('\\', "/"));
     format!(
-        "{HOOK_MARKER}\n\
-         if [ \"${{TOKENSAVE_GIT_HOOK_FORWARDING:-}}\" != \"1\" ]; then\n\
-         \tTOKENSAVE_GIT_HOOK=1 {bin} sync >/dev/null 2>&1 &\n\
-         fi\n\
-         {HOOK_MARKER_END}\n"
+        "(\n\
+         \ttokensave_hook_bin=\"$(command -v {TOKENSAVE_COMMAND})\" || tokensave_hook_bin=\n\
+         \tcase \"$tokensave_hook_bin\" in\n\
+         \t\t/*|[A-Za-z]:/*) ;;\n\
+         \t\t*) tokensave_hook_bin={fallback} ;;\n\
+         \tesac\n\
+         \t{invocation}\n\
+         ) >/dev/null 2>&1 &"
     )
 }
 
-/// The hook snippet appended to (or written as) the post-merge script.
-///
-/// Fenced like [`post_commit_snippet`].
-fn post_merge_snippet(tokensave_bin: &str) -> String {
-    let bin = shell_quote(&tokensave_bin.replace('\\', "/"));
+fn sync_hook_snippet(tokensave_bin: &str, marker: &str, end: &str) -> String {
+    let run = hook_invocation(
+        tokensave_bin,
+        "TOKENSAVE_GIT_HOOK=1 \"$tokensave_hook_bin\" sync",
+    );
     format!(
-        "{HOOK_MARKER_MERGE}\n\
+        "{marker}\n\
          if [ \"${{TOKENSAVE_GIT_HOOK_FORWARDING:-}}\" != \"1\" ]; then\n\
-         \tTOKENSAVE_GIT_HOOK=1 {bin} sync >/dev/null 2>&1 &\n\
+         {run}\n\
          fi\n\
-         {HOOK_MARKER_MERGE_END}\n"
+         {end}\n"
     )
+}
+
+fn post_commit_snippet(tokensave_bin: &str) -> String {
+    sync_hook_snippet(tokensave_bin, HOOK_MARKER, HOOK_MARKER_END)
+}
+
+fn post_merge_snippet(tokensave_bin: &str) -> String {
+    sync_hook_snippet(tokensave_bin, HOOK_MARKER_MERGE, HOOK_MARKER_MERGE_END)
 }
 
 /// Is `line` the command an unfenced post-commit/post-merge section carried?
@@ -738,38 +749,16 @@ pub fn is_under_temp_dir(path: &Path, system_temp: &Path) -> bool {
     path.starts_with(system_temp)
 }
 
-/// The hook snippet written into the post-checkout script.
-///
-/// **v2 delegates instead of branching in shell.** The block is one line that
-/// hands git's arguments to the binary:
-///
-/// ```sh
-/// # tokensave: auto-init (v3)
-/// '/path/to/tokensave' hook post-checkout "$@" >/dev/null 2>&1 &
-/// # tokensave: end auto-init
-/// ```
-///
-/// v3 only adds the single-quoting of the binary path ([`shell_quote`]).
-///
-/// The `$1`-is-all-zeros / `$3 == 1` branching that used to live here now
-/// lives in [`crate::commands::hook_post_checkout`]. That means one in-place
-/// rewrite of the file in a project's lifetime: every later change to hook
-/// *behaviour* ships with the binary and needs no file surgery at all. It also
-/// makes the behaviour unit-testable in Rust rather than in shell.
-///
-/// Backgrounding stays in the shell (`&`) so git is never blocked waiting on
-/// tokensave, which is the one property that has to survive the move.
-///
-/// The section is fenced by [`HOOK_MARKER_CHECKOUT`] and
-/// [`HOOK_MARKER_CHECKOUT_END`], and the opening line carries
-/// [`HOOK_CHECKOUT_VERSION`]. Since #342 Q1 an install carrying an older body
-/// is rewritten in place on install/reinstall, preserving anything outside the
-/// fence byte-for-byte.
+/// Forward Git's checkout arguments to the binary in the background.
+/// The versioned fence lets install and reinstall update only this section.
 fn post_checkout_snippet(tokensave_bin: &str) -> String {
-    let bin = shell_quote(&tokensave_bin.replace('\\', "/"));
+    let run = hook_invocation(
+        tokensave_bin,
+        "\"$tokensave_hook_bin\" hook post-checkout \"$@\"",
+    );
     format!(
         "{HOOK_MARKER_CHECKOUT} (v{HOOK_CHECKOUT_VERSION})\n\
-         {bin} hook post-checkout \"$@\" >/dev/null 2>&1 &\n\
+         {run}\n\
          {HOOK_MARKER_CHECKOUT_END}\n"
     )
 }
@@ -2232,75 +2221,29 @@ mod git_hook_tests {
 
     #[test]
     fn post_merge_snippet_runs_sync_unconditionally() {
-        let s = post_merge_snippet("/usr/local/bin/tokensave");
-        assert!(
-            s.contains(HOOK_MARKER_MERGE),
-            "must carry its idempotency marker, got: {s}"
-        );
-        assert!(
-            s.contains("'/usr/local/bin/tokensave' sync"),
-            "must run `sync` with the resolved binary so a `git pull` reindexes teammates' changes, got: {s}"
-        );
-        assert!(s.contains("TOKENSAVE_GIT_HOOK=1"));
-        assert!(s.contains("TOKENSAVE_GIT_HOOK_FORWARDING"));
+        let snippet = post_merge_snippet("/usr/local/bin/tokensave");
+        assert!(snippet.contains(HOOK_MARKER_MERGE));
+        assert!(snippet.contains("TOKENSAVE_GIT_HOOK=1 \"$tokensave_hook_bin\" sync"));
+        assert!(snippet.contains("TOKENSAVE_GIT_HOOK_FORWARDING"));
     }
 
     #[test]
-    fn hook_snippets_quote_a_binary_path_containing_a_space() {
-        // A binary installed under a path with a space (e.g. a user directory
-        // named "Enzo Lombardi") must be quoted in the shell snippet; an
-        // unquoted path would split into two words and silently disable the
-        // hook. Regression for the unquoted `{bin}` interpolation.
-        let bin = "/Users/Enzo Lombardi/bin/tokensave";
-        let commit = post_commit_snippet(bin);
-        let merge = post_merge_snippet(bin);
-        let checkout = post_checkout_snippet(bin);
-        assert!(
-            commit.contains("'/Users/Enzo Lombardi/bin/tokensave' sync"),
-            "post-commit snippet must quote the binary path, got: {commit}"
-        );
-        assert!(
-            merge.contains("'/Users/Enzo Lombardi/bin/tokensave' sync"),
-            "post-merge snippet must quote the binary path, got: {merge}"
-        );
-        assert!(
-            checkout.contains("'/Users/Enzo Lombardi/bin/tokensave' hook post-checkout \"$@\""),
-            "post-checkout snippet must quote the binary path, got: {checkout}"
-        );
-    }
-
-    #[test]
-    fn hook_snippets_neutralise_shell_metacharacters_in_the_binary_path() {
-        // Double quotes would still expand `$(...)` and backticks; the path
-        // must reach `sh` as one inert word, including an embedded `'` (#636).
-        let bin = "/opt/my;tools/$(touch pwned)/`id`/it's/tokensave";
-        let quoted = r"'/opt/my;tools/$(touch pwned)/`id`/it'\''s/tokensave'";
-        assert_eq!(shell_quote(bin), quoted);
-        assert!(post_commit_snippet(bin).contains(&format!("{quoted} sync")));
-        assert!(post_merge_snippet(bin).contains(&format!("{quoted} sync")));
-        assert!(post_checkout_snippet(bin).contains(&format!("{quoted} hook post-checkout")));
+    fn hook_snippets_quote_the_fallback_binary_path() {
+        let bin = "/opt/my;tools/$(touch pwned)/it's/bin folder/tokensave";
+        let quoted = r"'/opt/my;tools/$(touch pwned)/it'\''s/bin folder/tokensave'";
+        let assignment = format!("tokensave_hook_bin={quoted}");
+        assert!(post_commit_snippet(bin).contains(&assignment));
+        assert!(post_merge_snippet(bin).contains(&assignment));
+        assert!(post_checkout_snippet(bin).contains(&assignment));
     }
 
     #[test]
     fn post_checkout_snippet_delegates_to_the_binary() {
-        let s = post_checkout_snippet("/usr/local/bin/tokensave");
-        assert!(
-            s.contains(HOOK_MARKER_CHECKOUT),
-            "must carry its idempotency marker, got: {s}"
-        );
-        assert!(
-            s.contains("'/usr/local/bin/tokensave' hook post-checkout \"$@\""),
-            "must forward git's arguments to the binary verbatim, got: {s}"
-        );
-        assert!(
-            !s.contains(FRESH_CHECKOUT_SENTINEL) && !s.contains("elif"),
-            "v2 carries no branching: that moved into the binary so behaviour \
-             changes ship with it rather than needing another file rewrite, got: {s}"
-        );
-        assert!(
-            s.trim_end().ends_with(HOOK_MARKER_CHECKOUT_END),
-            "the section must be fenced so a migration can replace it in place, got: {s}"
-        );
+        let snippet = post_checkout_snippet("/usr/local/bin/tokensave");
+        assert!(snippet.contains(HOOK_MARKER_CHECKOUT));
+        assert!(snippet.contains("\"$tokensave_hook_bin\" hook post-checkout \"$@\""));
+        assert!(!snippet.contains(FRESH_CHECKOUT_SENTINEL));
+        assert!(snippet.trim_end().ends_with(HOOK_MARKER_CHECKOUT_END));
     }
 
     /// The #391 regression, now asserted against the decision rather than the
@@ -2403,9 +2346,10 @@ mod git_hook_tests {
         )
         .unwrap();
 
-        // `sh` is required for this test; a missing shell is a broken
-        // environment, not a skippable condition.
-        let status = std::process::Command::new("sh")
+        // Keep the installed TokenSave on the parent PATH from replacing the
+        // fallback stub used to verify checkout arguments.
+        let status = Command::new("/bin/sh")
+            .env("PATH", dir)
             .arg(&hook)
             .args(args)
             .status()

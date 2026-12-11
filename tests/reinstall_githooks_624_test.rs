@@ -156,9 +156,10 @@ fn assert_sync_repointed(path: &Path, end_marker: &str) {
         "the moved binary's path must be gone from {}:\n{after}",
         path.display()
     );
+    let fallback = current_bin().replace('\'', "'\\''");
     assert!(
-        after.contains(&format!("'{}' sync >/dev/null 2>&1 &", current_bin())),
-        "{} must name the current binary:\n{after}",
+        after.contains(&format!("tokensave_hook_bin='{fallback}'")),
+        "{} must name the current binary as a fallback:\n{after}",
         path.display()
     );
     assert!(
@@ -167,7 +168,10 @@ fn assert_sync_repointed(path: &Path, end_marker: &str) {
         path.display()
     );
     assert_eq!(
-        after.matches(" sync >/dev/null").count(),
+        after
+            .lines()
+            .filter(|line| line.trim_end().ends_with("\"$tokensave_hook_bin\" sync"))
+            .count(),
         1,
         "the line must be replaced, not duplicated:\n{after}"
     );

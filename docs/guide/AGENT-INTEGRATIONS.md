@@ -120,6 +120,8 @@ Preview a project-local uninstall with `tokensave uninstall --local --dry-run`. 
 
 To accept or skip the Git hooks without a prompt, add `--git-hook yes` or `--git-hook no`. Use `tokensave githooks` to inspect them, or `tokensave githooks off` to remove them.
 
+Git hooks resolve `tokensave` from the `PATH` available to Git and fall back to the executable recorded during installation. When moving TokenSave to a different directory or package manager, make the new executable available on Git’s `PATH`. Run `tokensave reinstall` to update previously installed hooks.
+
 For agent-specific instructions, see [Connecting to Your Agent](../USER-GUIDE.md#connecting-to-your-agent).
 
 
