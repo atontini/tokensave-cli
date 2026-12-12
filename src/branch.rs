@@ -419,7 +419,7 @@ pub fn find_nearest_tracked_ancestor(
         };
 
         // Find merge-base between branch and tracked branch
-        let Ok(base_id) = repo.merge_base(branch_commit.id, tracked_commit.id) else {
+        let Ok(Some(base_id)) = repo.merge_base(branch_commit.id, tracked_commit.id) else {
             continue;
         };
 
@@ -567,6 +567,42 @@ mod tests {
         assert_eq!(sanitize_branch_name(".."), "");
         // dots and slashes become underscores, collapsed
         assert_eq!(sanitize_branch_name("foo/../bar"), "foo_bar");
+    }
+
+    #[test]
+    fn nearest_tracked_ancestor_skips_unrelated_history() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let root = dir.path();
+        let git = |args: &[&str]| {
+            let result = std::process::Command::new("git")
+                .args([
+                    "-c",
+                    "user.name=TokenSave Test",
+                    "-c",
+                    "user.email=test@example.com",
+                    "-c",
+                    "commit.gpgsign=false",
+                ])
+                .args(args)
+                .current_dir(root)
+                .output()
+                .unwrap();
+            assert!(result.status.success(), "git {args:?}: {result:?}");
+        };
+        git(&["init", "-b", "main"]);
+        git(&["commit", "--allow-empty", "-m", "main"]);
+        git(&["branch", "topic"]);
+        git(&["switch", "--orphan", "isolated"]);
+        git(&["commit", "--allow-empty", "-m", "isolated"]);
+
+        let mut meta = BranchMeta::new("main");
+        assert_eq!(find_nearest_tracked_ancestor(root, "isolated", &meta), None);
+
+        meta.add_branch("isolated", "branches/isolated.db", "main");
+        assert_eq!(
+            find_nearest_tracked_ancestor(root, "topic", &meta).as_deref(),
+            Some("main"),
+        );
     }
 
     #[tokio::test]

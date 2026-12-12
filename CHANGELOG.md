@@ -13,6 +13,8 @@ and this project uses [maintenance-based versioning](TOKENSAVE-VERSIONING.md), n
 
 ### Security
 
+- Update `serde_json` to 1.0.157 for RUSTSEC-2026-0649, -0650 and -0659, and `rustix` to 1.1.6 for RUSTSEC-2026-0486. Replace yanked `pin-project-lite` 0.2.17 with 0.2.19. Upgrade gitoxide to 0.91, whose `faster-hex` dependency no longer brings in `heapless` 0.8.0 and its nine unsoundness advisories (Refs #1410).
+
 - **Resolve the RustSec advisories reported by `cargo audit` (Refs #960).** `cargo audit` no longer reports any vulnerable or unsound crate in `Cargo.lock`. Before this change it reported 20 vulnerabilities and 3 unsound crates.
   - libSQL is now built with only its local `core` feature. Its default `replication`, `remote`, `sync` and `tls` features pulled in a network stack (hyper 0.14, h2 0.3, rustls 0.22, tonic, rustls-pemfile) that tokensave never used, because it opens databases only with `Builder::new_local`. `Cargo.lock` now lists 73 fewer packages, and `rustls` 0.22.4, `rustls-webpki` 0.102.8, `h2` 0.3.27 and `anyhow` are gone.
   - `zip`, used by the Windows self-upgrade, moves from 8 to 9 (RUSTSEC-2026-0367, -0368, -0369 and -0429). tokensave never called the affected `extract` functions. The only code change is that zip 9 returns entry names as a `Result`, so an archive entry with an undecodable name now fails the upgrade with a `zip entry name error` message.

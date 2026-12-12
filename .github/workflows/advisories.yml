@@ -1,0 +1,84 @@
+name: Security advisories
+
+# RustSec advisory check (#956): runs `cargo audit` against Cargo.lock.
+# GitHub runs scheduled workflows only from the default branch, so scheduled
+# and manual runs audit both `main` and `beta`. CI calls this workflow for
+# dependency and policy changes on `main`. The `beta` branch has its own
+# push and pull request triggers. Local audits read the same policy file.
+on:
+  schedule:
+    - cron: '41 5 * * *' # daily
+  push:
+    branches: [beta]
+    paths:
+      - 'Cargo.lock'
+      - 'Cargo.toml'
+      - '.cargo/audit.toml'
+      - '.github/workflows/advisories.yml'
+  pull_request:
+    branches: [beta]
+    paths:
+      - 'Cargo.lock'
+      - 'Cargo.toml'
+      - '.cargo/audit.toml'
+      - '.github/workflows/advisories.yml'
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      revision:
+        description: Commit of the dependency change to audit
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: advisories-${{ inputs.revision && github.run_id || github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  audit:
+    name: cargo audit (${{ matrix.ref }})
+    # Forks would otherwise audit the upstream branches on their own schedule.
+    if: github.event_name != 'schedule' || github.repository == 'tokensave-dev/tokensave-cli'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        ref: ${{ fromJSON(inputs.revision && format('["{0}"]', inputs.revision) || (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["main","beta"]' || format('["{0}"]', github.ref)) }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ matrix.ref }}
+          persist-credentials: false
+      # Prebuilt binary from the official rustsec/rustsec release, so the job
+      # compiles nothing and needs no Rust toolchain.
+      - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+        with:
+          tool: cargo-audit@0.22.2
+      - name: Audit Cargo.lock
+        env:
+          AUDIT_REF: ${{ matrix.ref }}
+        # Calls the binary directly: `cargo audit` would go through the rustup
+        # proxy and install the toolchain pinned in rust-toolchain.toml.
+        run: |
+          set +e
+          cargo-audit audit 2>&1 | tee audit.txt
+          status=${PIPESTATUS[0]}
+          set -e
+          {
+            if [ "$status" -eq 0 ]; then
+              echo "### RustSec advisories: \`$AUDIT_REF\` passed"
+            else
+              echo "### RustSec advisories: \`$AUDIT_REF\` failed"
+            fi
+            echo
+            echo 'Policy and ignored advisories: `.cargo/audit.toml`.'
+            echo
+            echo '```text'
+            cat audit.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
