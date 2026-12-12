@@ -353,7 +353,7 @@ CI (`.github/workflows/ci.yml`) runs each job only when a file that job depends 
 
 ### Dependency advisories
 
-The `Security advisories` workflow (`.github/workflows/advisories.yml`) checks `Cargo.lock` against the [RustSec advisory database](https://rustsec.org/) with `cargo audit`. It runs daily on `main` and `beta`, and on pushes and pull requests that change `Cargo.lock`, `Cargo.toml` or `.cargo/audit.toml`. Vulnerabilities, unsound crates and yanked crates fail it; unmaintained crates are reported as warnings. It is not part of `CI OK`, because a newly published advisory must not block unrelated pull requests.
+The `Security advisories` workflow (`.github/workflows/advisories.yml`) checks `Cargo.lock` against the [RustSec advisory database](https://rustsec.org/) with `cargo audit`. It audits `main` and `beta` daily. `CI OK` on `main` requires it for dependency and audit policy changes, including release version bumps. The workflow also runs on corresponding pushes and pull requests to `beta`. Vulnerabilities, unsound dependencies and yanked versions fail the audit. Unmaintained dependencies produce warnings.
 
 When your change adds or upgrades a dependency, run the check locally from the repository root and report new findings in the pull request:
 

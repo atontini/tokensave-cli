@@ -2,38 +2,39 @@ name: Security advisories
 
 # RustSec advisory check (#956): runs `cargo audit` against Cargo.lock.
 # GitHub runs scheduled workflows only from the default branch, so scheduled
-# and manual runs audit both `main` and `beta`. Push and pull request runs
-# audit the changed ref when its dependency set or the audit configuration
-# changes. Ignored advisories and the failure policy live in
-# .cargo/audit.toml, which local `cargo audit` runs also read.
-#
-# New advisories appear without any change to this repository, so this
-# workflow is kept out of `CI OK` in ci.yml: a new advisory must not block
-# unrelated pull requests.
+# and manual runs audit both `main` and `beta`. CI calls this workflow for
+# dependency and policy changes on `main`. The `beta` branch has its own
+# push and pull request triggers. Local audits read the same policy file.
 on:
   schedule:
     - cron: '41 5 * * *' # daily
   push:
-    branches: [main, beta]
+    branches: [beta]
     paths:
       - 'Cargo.lock'
       - 'Cargo.toml'
       - '.cargo/audit.toml'
       - '.github/workflows/advisories.yml'
   pull_request:
-    branches: [main, beta]
+    branches: [beta]
     paths:
       - 'Cargo.lock'
       - 'Cargo.toml'
       - '.cargo/audit.toml'
       - '.github/workflows/advisories.yml'
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      revision:
+        description: Commit of the dependency change to audit
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: advisories-${{ github.event_name }}-${{ github.ref }}
+  group: advisories-${{ inputs.revision && github.run_id || github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -46,7 +47,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        ref: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["main","beta"]' || format('["{0}"]', github.ref)) }}
+        ref: ${{ fromJSON(inputs.revision && format('["{0}"]', inputs.revision) || (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["main","beta"]' || format('["{0}"]', github.ref)) }}
     steps:
       - uses: actions/checkout@v5
         with:

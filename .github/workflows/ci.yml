@@ -35,6 +35,7 @@ jobs:
       contents: read
       pull-requests: read # paths-filter lists PR files through the API
     outputs:
+      audit: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.audit == 'true' }}
       fmt: ${{ steps.noncode.outputs.skip_checks != 'true' && (github.event_name == 'workflow_dispatch' || steps.filter.outputs.fmt == 'true') }}
       check: ${{ steps.noncode.outputs.skip_checks != 'true' && (github.event_name == 'workflow_dispatch' || steps.filter.outputs.check == 'true') }}
       clippy: ${{ steps.noncode.outputs.skip_checks != 'true' && (github.event_name == 'workflow_dispatch' || steps.filter.outputs.clippy == 'true') }}
@@ -47,9 +48,8 @@ jobs:
         with:
           fetch-depth: 0
       # A change that touches no code (documentation, or a release PR that
-      # bumps only the crate version) skips every gated job: the code it
-      # ships was already tested when it merged. See the script for the
-      # exact rules. Any other change goes through the filters below.
+      # bumps only the crate version) skips gated build and test jobs. The
+      # audit still checks a release bump against current RustSec advisories.
       - id: noncode
         if: github.event_name != 'workflow_dispatch'
         env:
@@ -77,6 +77,12 @@ jobs:
             lib: &lib
               - 'src/**'
 
+            audit:
+              - *ci
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - '.cargo/audit.toml'
+              - '.github/workflows/advisories.yml'
             # rustfmt formats Rust sources only; a toolchain bump changes rustfmt.
             fmt:
               - *ci
@@ -291,12 +297,19 @@ jobs:
           python-version: '3.12'
       - run: python3 -B -m unittest discover -s scripts/caveman_bench -p 'test_*.py' -v
 
+  security-audit:
+    needs: changes
+    if: needs.changes.outputs.audit == 'true'
+    uses: ./.github/workflows/advisories.yml
+    with:
+      revision: ${{ github.sha }}
+
   # Single required check. A skipped matrix job reports under its unexpanded
   # name (`Test ${{ matrix.name }}`), so per-platform checks can't be required.
   ci-ok:
     name: CI OK
     if: always()
-    needs: [changes, test, test-macos, clippy, msrv, fmt, features, pi-extension, agent-bench, caveman-bench]
+    needs: [changes, test, test-macos, clippy, msrv, fmt, features, pi-extension, agent-bench, caveman-bench, security-audit]
     runs-on: ubuntu-latest
     steps:
       - name: Fail if a gated job failed
@@ -306,4 +319,7 @@ jobs:
         # Run-level cancellation (#883) cancels this job too, so it never
         # reports success for a cancelled run.
         if: contains(needs.*.result, 'failure')
+        run: exit 1
+      - name: Require a completed dependency audit
+        if: needs.changes.outputs.audit == 'true' && needs.security-audit.result != 'success'
         run: exit 1
