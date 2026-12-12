@@ -31,6 +31,8 @@ pub use constants::TEST_WORKER_STDERR_ENV;
 pub use constants::WORKER_SUBCOMMAND;
 #[cfg(windows)]
 pub use replace::run_windows_upgrade_worker;
+#[cfg(windows)]
+pub(crate) use replace::windows_upgrade_failure;
 
 /// Source selection for an in-place upgrade.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, clap::ValueEnum)]
@@ -909,6 +911,15 @@ pub fn run_upgrade_with(options: UpgradeOptions) -> Result<String> {
         eprintln!("  Executable: {}", path.display());
     }
 
+    #[cfg(windows)]
+    if let Some(error) = installation
+        .executable
+        .as_deref()
+        .and_then(windows_upgrade_failure)
+    {
+        eprintln!("Previous deferred upgrade failed: {error}");
+    }
+
     let cargo_root = (!standalone && source != UpgradeSource::Github)
         .then(|| provenance::cargo_crates_io_root(&installation, current))
         .flatten();
@@ -1276,7 +1287,7 @@ fn install_from_crates(
             )
         })
         .transpose()?;
-    replace::replace_binary_with_rollback(
+    let replacement = replace::replace_binary_with_rollback(
         staged.binary_path(),
         target,
         published,
@@ -1284,8 +1295,17 @@ fn install_from_crates(
         Some(current),
         false,
     )?;
-    eprintln!("Prepared crates.io upgrade to v{latest}.");
-    Ok(latest.to_string())
+    match replacement {
+        replace::Replacement::Complete => {
+            eprintln!("Prepared crates.io upgrade to v{latest}.");
+            Ok(latest.clone())
+        }
+        #[cfg(windows)]
+        replace::Replacement::Scheduled => {
+            eprintln!("Upgrade to v{latest} is pending. Run tokensave doctor to check for deferred failures.");
+            Ok(current.to_string())
+        }
+    }
 }
 
 fn upgrade_standalone(path: &Path, version: &str, beta: bool, kill: bool) -> Result<()> {

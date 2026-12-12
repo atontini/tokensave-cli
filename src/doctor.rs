@@ -73,6 +73,14 @@ async fn run_checks(
     );
 
     check_binary(&mut dc);
+    #[cfg(windows)]
+    if let Some(error) = std::env::current_exe()
+        .ok()
+        .as_deref()
+        .and_then(crate::upgrade::windows_upgrade_failure)
+    {
+        dc.warn(&format!("Previous deferred upgrade failed: {error}"));
+    }
 
     eprintln!("\n\x1b[1mCurrent project\x1b[0m");
     let project_path = crate::config::resolve_path_with_discovery(None);

@@ -12,10 +12,12 @@
 //! throwaway too, so `~/.tokensave/config.toml` is the test's own.
 
 use std::io::{BufRead, BufReader, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Output, Stdio};
 use std::sync::mpsc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(unix)]
+use std::time::Instant;
 
 use serde_json::{json, Value};
 use tempfile::TempDir;
@@ -370,8 +372,9 @@ fn global_post_commit_hook_initializes_on_first_commit() {
 
 /// Waits until the background index records its version, so the job is done
 /// with the repository before the temp dir is removed.
+#[cfg(unix)]
 fn wait_for_index_completion(root: &Path, deadline: Instant) {
-    let config: PathBuf = tokensave::config::get_tokensave_dir(root).join("config.json");
+    let config = tokensave::config::get_tokensave_dir(root).join("config.json");
     while Instant::now() < deadline {
         let indexed = std::fs::read_to_string(&config)
             .ok()

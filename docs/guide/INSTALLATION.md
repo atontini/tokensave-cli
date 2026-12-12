@@ -112,6 +112,8 @@ The Release workflow updates the Homebrew tap when a stable GitHub release is pu
 
 ### Cargo upgrades on Windows
 
+If `tokensave upgrade` schedules a replacement because Windows still holds the executable open, use `tokensave --version` to check the installed version. A failed deferred replacement is reported by the next `tokensave doctor` or `tokensave upgrade`.
+
 For a manual Cargo upgrade, run the repository's `scripts/upgrade-windows.ps1`
 from a separate PowerShell session. This example uses the default Cargo root. If you installed with a
 custom root, use that directory and pass your original source and feature

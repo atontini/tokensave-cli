@@ -348,6 +348,12 @@ fn random_hex_token() -> Result<String> {
     Ok(out)
 }
 
+pub(super) enum Replacement {
+    Complete,
+    #[cfg(windows)]
+    Scheduled,
+}
+
 /// Replaces `target_exe` with `staged_binary`, preserving a backup and
 /// restoring it automatically if replacement or metadata updates fail.
 pub(super) fn replace_binary_with_rollback(
@@ -357,7 +363,7 @@ pub(super) fn replace_binary_with_rollback(
     cargo_update: Option<(&Path, &CargoReceiptPlan)>,
     previous_version: Option<&str>,
     simulate_post_backup_failure: bool,
-) -> Result<()> {
+) -> Result<Replacement> {
     let meta = fs::symlink_metadata(target_exe).map_err(io_err("cannot inspect executable"))?;
     if !meta.file_type().is_file() {
         return Err(TokenSaveError::Update {
@@ -378,6 +384,7 @@ pub(super) fn replace_binary_with_rollback(
             previous_version,
             simulate_post_backup_failure,
         )
+        .map(|()| Replacement::Complete)
     }
 
     #[cfg(windows)]
@@ -618,7 +625,7 @@ fn replace_windows(
     cargo_update: Option<(&Path, &CargoReceiptPlan)>,
     previous_version: Option<&str>,
     simulate_post_backup_failure: bool,
-) -> Result<()> {
+) -> Result<Replacement> {
     use super::constants::{
         WINDOWS_LOCK_ACQUIRE_TIMEOUT, WINDOWS_PROCESS_EXIT_TIMEOUT, WINDOWS_RENAME_RETRY_WINDOW,
     };
@@ -676,6 +683,7 @@ fn replace_windows(
             if let Some(prev) = previous_version {
                 record_previous_version_value(prev);
             }
+            record_windows_upgrade_result(bin_dir, &Ok(()));
             drop(lock_guard);
 
             if fs::remove_file(&backup_path).is_err() {
@@ -688,7 +696,7 @@ fn replace_windows(
                     None,
                 );
             }
-            Ok(())
+            Ok(Replacement::Complete)
         }
         Err(lock_err) if is_windows_lock_error(&lock_err) => {
             if simulate_post_backup_failure {
@@ -721,7 +729,7 @@ fn replace_windows(
                 "  Executable is currently locked; scheduled deferred replacement to \
                  complete once the lock is released."
             );
-            Ok(())
+            Ok(Replacement::Scheduled)
         }
         Err(err) => {
             let _ = fs::remove_file(&staged_in_bin);
@@ -922,6 +930,46 @@ impl Drop for DeferredStage<'_> {
     }
 }
 
+#[cfg(windows)]
+fn record_windows_upgrade_result(bin_dir: &Path, result: &Result<()>) {
+    use super::constants::{WINDOWS_UPGRADE_FAILURE_BYTES, WINDOWS_UPGRADE_FAILURE_FILENAME};
+
+    let path = bin_dir.join(WINDOWS_UPGRADE_FAILURE_FILENAME);
+    match result {
+        Ok(()) => {
+            let _ = fs::remove_file(path);
+        }
+        Err(error) => {
+            let message = error.to_string();
+            let end = message.floor_char_boundary(WINDOWS_UPGRADE_FAILURE_BYTES);
+            if let Err(write_error) = write_atomic_file(&path, &message.as_bytes()[..end]) {
+                eprintln!(
+                    "Could not record deferred upgrade failure at {}: {write_error}",
+                    path.display()
+                );
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+pub(crate) fn windows_upgrade_failure(exe: &Path) -> Option<String> {
+    use super::constants::{WINDOWS_UPGRADE_FAILURE_BYTES, WINDOWS_UPGRADE_FAILURE_FILENAME};
+
+    let path = exe.parent()?.join(WINDOWS_UPGRADE_FAILURE_FILENAME);
+    if !fs::symlink_metadata(&path).ok()?.file_type().is_file() {
+        return None;
+    }
+    let mut message = String::new();
+    fs::File::open(path)
+        .ok()?
+        .take(WINDOWS_UPGRADE_FAILURE_BYTES as u64)
+        .read_to_string(&mut message)
+        .ok()?;
+    message.retain(|ch| !ch.is_control());
+    (!message.is_empty()).then_some(message)
+}
+
 /// Entry point for the hidden Windows `upgrade-worker` subcommand.
 ///
 /// Requires a one-time 256-bit token matching the private job manifest, refuses
@@ -930,11 +978,9 @@ impl Drop for DeferredStage<'_> {
 #[cfg(windows)]
 pub fn run_windows_upgrade_worker() -> Result<()> {
     use super::constants::{
-        HELPER_EXE_NAME, HELPER_JOB_FILENAME, WINDOWS_POLL_INTERVAL, WORKER_JOB_ENV,
-        WORKER_TOKEN_ENV,
+        HELPER_EXE_NAME, HELPER_JOB_FILENAME, WORKER_JOB_ENV, WORKER_TOKEN_ENV,
     };
     use super::is_tokensave_process_name;
-    use std::time::Instant;
 
     let token_env = std::env::var(WORKER_TOKEN_ENV).map_err(|_| TokenSaveError::Update {
         message: "missing upgrade worker authentication token".into(),
@@ -1014,6 +1060,23 @@ pub fn run_windows_upgrade_worker() -> Result<()> {
             message: "upgrade worker refused symlinked bin directory".into(),
         });
     }
+
+    complete_windows_upgrade_job(&job, bin_dir)
+}
+
+#[cfg(windows)]
+fn complete_windows_upgrade_job(job: &WorkerJob, bin_dir: &Path) -> Result<()> {
+    let result = finish_windows_upgrade(job, bin_dir);
+    if job.staged.is_some() {
+        record_windows_upgrade_result(bin_dir, &result);
+    }
+    result
+}
+
+#[cfg(windows)]
+fn finish_windows_upgrade(job: &WorkerJob, bin_dir: &Path) -> Result<()> {
+    use super::constants::WINDOWS_POLL_INTERVAL;
+    use std::time::Instant;
 
     let timeout = worker_timeout();
     let deadline = Instant::now() + timeout;
@@ -1142,4 +1205,37 @@ pub fn run_windows_upgrade_worker() -> Result<()> {
     }
 
     Ok(())
+}
+
+#[cfg(all(test, windows))]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn deferred_upgrade_failure_is_visible_until_a_successful_replacement() {
+        let directory = tempfile::tempdir().unwrap();
+        let executable = directory.path().join("tokensave.exe");
+        fs::write(&executable, "previous executable").unwrap();
+        let job = WorkerJob {
+            token_hex: String::new(),
+            wait_pid: 0,
+            staged: Some(directory.path().join("missing-stage.exe")),
+            target: executable.clone(),
+            backup: directory.path().join("backup.exe"),
+            cargo: None,
+            previous_version: None,
+            target_digest: None,
+            staged_digest: None,
+        };
+        assert!(complete_windows_upgrade_job(&job, directory.path()).is_err());
+        let reason = windows_upgrade_failure(&executable).unwrap();
+        assert!(reason.contains("staged binary is missing"));
+        assert_eq!(
+            fs::read_to_string(&executable).unwrap(),
+            "previous executable"
+        );
+        record_windows_upgrade_result(directory.path(), &Ok(()));
+        assert!(windows_upgrade_failure(&executable).is_none());
+    }
 }

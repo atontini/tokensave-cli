@@ -76,6 +76,11 @@ pub(super) const HELPER_EXE_NAME: &str = "tokensave-upgrade-helper.exe";
 #[cfg(windows)]
 pub(super) const WINDOWS_COOPERATIVE_LOCK_FILE: &str = "tokensave.cargo-upgrade.lock";
 
+#[cfg(windows)]
+pub(super) const WINDOWS_UPGRADE_FAILURE_FILENAME: &str = "tokensave.upgrade-failure.txt";
+#[cfg(windows)]
+pub(super) const WINDOWS_UPGRADE_FAILURE_BYTES: usize = 4096;
+
 /// Timeout for release metadata and checksum manifest requests.
 pub(super) const METADATA_TIMEOUT: Duration = Duration::from_secs(30);
 
