@@ -557,9 +557,14 @@ pub fn print_gain_by_tool(rows: &[crate::global_db::SavingsTool]) {
     }
 }
 
-/// Convert "days since 1970-01-01 UTC" into "YYYY-MM-DD" without external deps
-/// (Howard Hinnant's civil-from-days algorithm).
-fn format_yyyy_mm_dd(z: i64) -> String {
+fn format_yyyy_mm_dd(days_since_epoch: i64) -> String {
+    let (y, m, d) = civil_from_days(days_since_epoch);
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
+/// Convert days since the Unix epoch to the UTC year, month and day.
+/// Uses Howard Hinnant's civil-from-days algorithm.
+pub(crate) fn civil_from_days(z: i64) -> (i64, u32, u32) {
     let z = z + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
     let doe = (z - era * 146_097) as u32;
@@ -570,7 +575,7 @@ fn format_yyyy_mm_dd(z: i64) -> String {
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = if m <= 2 { y + 1 } else { y };
-    format!("{y:04}-{m:02}-{d:02}")
+    (y, m, d)
 }
 
 /// Print node kinds in column-major order.

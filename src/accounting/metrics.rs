@@ -1,7 +1,8 @@
 //! Aggregation and summary queries for token accounting.
 
+use super::constants::SECONDS_PER_DAY;
 use crate::accounting::parser::{CoverageState, SourceCoverage};
-use crate::display::{format_token_count, CostRow};
+use crate::display::{civil_from_days, format_token_count, CostRow};
 use crate::global_db::{AgentCostSummary, GlobalDb};
 
 /// Full cost summary with breakdowns.
@@ -55,7 +56,7 @@ pub async fn quick_cost_summary_with_source_presence(
 ) -> Option<CostRow> {
     let now = now_epoch();
     let today_start = today_start_epoch(now);
-    let week_start = now.saturating_sub(7 * 86400);
+    let week_start = now.saturating_sub(7 * SECONDS_PER_DAY);
 
     let today_cost =
         total_cost_since_with_augment_presence(gdb, today_start, augment_present).await?;
@@ -414,13 +415,16 @@ pub fn format_coverage(coverage: &[SourceCoverage], by_agent: &[AgentCostSummary
 
 /// Parse a range string into a unix timestamp for "since".
 pub fn parse_range(range: &str) -> u64 {
-    let now = now_epoch();
+    parse_range_at(range, now_epoch())
+}
+
+fn parse_range_at(range: &str, now: u64) -> u64 {
     match range {
         "today" => today_start_epoch(now),
-        "30d" => now.saturating_sub(30 * 86400),
+        "30d" => now.saturating_sub(30 * SECONDS_PER_DAY),
         "month" => month_start_epoch(now),
         "all" => 0,
-        _ => now.saturating_sub(7 * 86400),
+        _ => now.saturating_sub(7 * SECONDS_PER_DAY),
     }
 }
 
@@ -433,13 +437,15 @@ fn now_epoch() -> u64 {
 
 /// Start of today (midnight UTC).
 fn today_start_epoch(now: u64) -> u64 {
-    now - (now % 86400)
+    now - (now % SECONDS_PER_DAY)
 }
 
 /// Start of the current calendar month (UTC).
-/// Uses 30 days as an approximation to avoid pulling in chrono.
 fn month_start_epoch(now: u64) -> u64 {
-    now.saturating_sub(30 * 86400)
+    let days = now / SECONDS_PER_DAY;
+    // Dividing a u64 timestamp by the number of seconds in a day fits in i64.
+    let (_, _, day) = civil_from_days(days as i64);
+    (days - u64::from(day - 1)) * SECONDS_PER_DAY
 }
 
 #[cfg(test)]
@@ -846,19 +852,42 @@ mod tests {
         let now = now_epoch();
         let today = parse_range("today");
         assert!(today <= now);
-        assert!(now - today < 86400);
+        assert!(now - today < SECONDS_PER_DAY);
 
         let week = parse_range("7d");
-        assert!(now - week >= 7 * 86400 - 1);
-        assert!(now - week <= 7 * 86400 + 1);
+        assert!(now - week >= 7 * SECONDS_PER_DAY - 1);
+        assert!(now - week <= 7 * SECONDS_PER_DAY + 1);
 
         assert_eq!(parse_range("all"), 0);
     }
 
     #[test]
+    fn month_is_calendar_aligned_and_thirty_days_is_rolling() {
+        use crate::accounting::parser::parse_timestamp;
+
+        for (now, start) in [
+            ("1970-01-01T00:00:00Z", "1970-01-01T00:00:00Z"),
+            ("2024-01-01T00:00:00Z", "2024-01-01T00:00:00Z"),
+            ("2024-02-15T12:23:34Z", "2024-02-01T00:00:00Z"),
+            ("2024-02-29T23:59:59Z", "2024-02-01T00:00:00Z"),
+            ("2024-03-01T00:00:00Z", "2024-03-01T00:00:00Z"),
+        ] {
+            let now = parse_timestamp(now).unwrap();
+            assert_eq!(
+                parse_range_at("month", now),
+                parse_timestamp(start).unwrap()
+            );
+            assert_eq!(
+                parse_range_at("30d", now),
+                now.saturating_sub(30 * SECONDS_PER_DAY)
+            );
+        }
+    }
+
+    #[test]
     fn test_today_start() {
-        // Use a value that's exactly at midnight UTC (divisible by 86400)
-        let midnight = (1_713_100_800 / 86400) * 86400;
+        // Use a value that's exactly at midnight UTC (divisible by SECONDS_PER_DAY)
+        let midnight = (1_713_100_800 / SECONDS_PER_DAY) * SECONDS_PER_DAY;
         assert_eq!(today_start_epoch(midnight), midnight);
         assert_eq!(today_start_epoch(midnight + 3600), midnight);
         assert_eq!(today_start_epoch(midnight + 86399), midnight);

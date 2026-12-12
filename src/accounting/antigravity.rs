@@ -458,7 +458,7 @@ pub(crate) async fn ingest_home(gdb: &GlobalDb, home: &Path) -> AntigravityInges
             continue;
         }
 
-        let mut line = String::new();
+        let mut line = Vec::new();
         let mut current_offset = seek_to;
         // Offset of the last record that ended in a newline. An unterminated
         // tail is a record still being appended: the stored offset stops
@@ -469,7 +469,7 @@ pub(crate) async fn ingest_home(gdb: &GlobalDb, home: &Path) -> AntigravityInges
 
         loop {
             line.clear();
-            match reader.read_line(&mut line) {
+            match reader.read_until(b'\n', &mut line) {
                 Ok(0) => break,
                 Err(_) => {
                     had_errors = true;
@@ -478,11 +478,14 @@ pub(crate) async fn ingest_home(gdb: &GlobalDb, home: &Path) -> AntigravityInges
                 }
                 Ok(n) => {
                     current_offset += n as u64;
-                    let complete = line.ends_with('\n');
+                    let complete = line.ends_with(b"\n");
                     if complete {
                         complete_offset = current_offset;
                     }
-                    let trimmed = line.trim();
+                    let Ok(trimmed) = std::str::from_utf8(&line).map(str::trim) else {
+                        had_errors |= complete;
+                        continue;
+                    };
                     if trimmed.is_empty() {
                         continue;
                     }
@@ -512,7 +515,8 @@ pub(crate) async fn ingest_home(gdb: &GlobalDb, home: &Path) -> AntigravityInges
         }
 
         if !read_failed {
-            gdb.set_parse_offset(&path_str, current_offset, mtime).await;
+            gdb.set_parse_offset(&path_str, complete_offset, mtime)
+                .await;
         }
     }
 
@@ -669,10 +673,41 @@ mod tests {
 
         // Appending a second step ingests only the new turn incrementally.
         let line2 = r#"{"step_index":2,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-06T15:11:30Z","model":"gemini-4-neon-high","input_tokens":500,"cache_read_tokens":800,"output_tokens":80,"tool_calls":[{"name":"run_command","args":{"CommandLine":"rg foo src/lib.rs"}}]}"#;
-        fs::write(&transcript, format!("{line1}\n{line2}\n")).unwrap();
+        let path = transcript.to_str().unwrap();
+        let offset = gdb.get_parse_offset(path).await.unwrap().0;
+        let half = &line2[..line2.len() / 2];
+        fs::write(&transcript, format!("{line1}\n{half}")).unwrap();
+        let mtime = transcript.metadata().unwrap().modified().unwrap();
+        gdb.set_parse_offset(
+            path,
+            offset,
+            mtime
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_secs(),
+        )
+        .await;
+        let incomplete = ingest_home(&gdb, home_tmp.path()).await;
+        assert_eq!(incomplete.turns_inserted, 0);
+        assert_eq!(incomplete.coverage.state, CoverageState::Complete);
+        assert_eq!(gdb.get_parse_offset(path).await.unwrap().0, offset);
+        fs::write(&transcript, format!("{line1}\n{line2}")).unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&transcript)
+            .unwrap()
+            .set_modified(mtime)
+            .unwrap();
         let third = ingest_home(&gdb, home_tmp.path()).await;
         assert_eq!(third.turns_inserted, 1);
         assert_eq!(third.tokens_consumed, 580);
+        assert_eq!(ingest_home(&gdb, home_tmp.path()).await.turns_inserted, 0);
+        fs::write(&transcript, format!("{line1}\n{line2}\n")).unwrap();
+        assert_eq!(ingest_home(&gdb, home_tmp.path()).await.turns_inserted, 0);
+        assert_eq!(
+            gdb.get_parse_offset(path).await.unwrap().0,
+            transcript.metadata().unwrap().len()
+        );
 
         let by_agent = gdb.cost_by_agent_since(0).await;
         let agy = by_agent
