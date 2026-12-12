@@ -70,11 +70,24 @@ change, because that tool is in the `edit` area.
 A client sends the listed schemas on every turn and the instructions once per
 session, so with the default toolset roughly 5,000 tiktoken tokens of schema
 are a fixed per-turn cost, against roughly 21,500 with the full toolset. A
-client that defers tool schemas pays less: only the four `anthropic/alwaysLoad`
-tools are loaded up front (`tokensave_search`, `tokensave_context`,
-`tokensave_callers`, `tokensave_status`; 7,082 bytes of compact JSON since
-tokensave-mcp 0.2.1, #1367). `ALWAYS_LOAD_FOOTPRINT_BYTES` in tokensave-mcp's
-`src/mcp/server.rs` guards that subset the same way.
+client that defers tool schemas pays less. The next 8.0.0 candidate marks
+three tools `anthropic/alwaysLoad` (`tokensave_search`, `tokensave_context`,
+`tokensave_callers`), down from four in rc.5. `tokensave_status` remains in
+the default list and loads on demand in compatible clients.
+
+| Payload (UTF-8 bytes) | 8.0.0-rc.5 | Next candidate |
+| --- | ---: | ---: |
+| Default `tools/list` result plus `initialize` instructions | 22,777 | 20,856 |
+| Eager schemas | 7,038 | 5,022 |
+| Claude managed rules body | 3,313 | 1,381 |
+| Claude SessionStart guidance | 575 | 296 |
+
+The rc.5 MCP measurement used the installed CLI over stdio in an isolated
+one-file project. The next candidate sizes are from tokensave-mcp's
+in-process tests. Both use compact JSON, the default toolset, savings reporting
+off and no sibling projects. Rule and hook sizes are from the rendered text.
+These are payload measurements. See the agent evaluations for end-to-end tokens,
+cost and task success.
 
 ### Size guard
 
@@ -84,7 +97,8 @@ The context argument alias (Refs #1149) changes the default schema by -183 UTF-8
 process: the default `tools/list` result (core toolset, no area listed) plus
 the `initialize` instructions with savings reporting off and no sibling
 projects. It fails when that exceeds `DEFAULT_FOOTPRINT_BYTES`, now recorded as
-22,834 bytes after the schema changes below. The `serverInfo`
+20,856 bytes after the schema changes below. A separate
+`ALWAYS_LOAD_FOOTPRINT_BYTES` guard caps the eager schemas at 5,022 bytes. The `serverInfo`
 version and project-dependent text are left out so the count is the same on
 every host.
 
@@ -103,6 +117,7 @@ Changes to the constant since the baseline:
 | 24,716 B | +12 B | Issue #1283 clarifies that clients should send `task` alone and that it takes precedence over `query`. The compact JSON description grew by 12 UTF-8 bytes. |
 | 25,068 B | +352 B | Issue #1023 adds the `start_line` and `end_line` properties and allows `start_line` to satisfy the conditional range requirement. The schema documents the aliases and how duplicate bounds are handled. |
 | 22,834 B | −2,234 B | Issue #1367 (tokensave-mcp 0.2.1, tokensave-dev/tokensave-mcp#15): shorter parameter descriptions for `tokensave_search`, `tokensave_context` and `tokensave_callers`, and one short `path_include`/`path_exclude` description shared by five tools. The alwaysLoad set changed from search, context, status, callees and impact to search, context, callers and status: 10,721 → 7,082 bytes sent on every turn by clients that defer the other schemas. |
+| 20,856 B | −1,978 B | Issues #1367 and #1402: shorter retrieval and graph selector descriptions. Graph status is loaded on demand, leaving a 5,022-byte eager schema budget. |
 
 ## Cold start
 

@@ -7,12 +7,22 @@ and this project uses [maintenance-based versioning](TOKENSAVE-VERSIONING.md), n
 
 ## [Unreleased]
 
+### Security
+
+- Require a fresh RustSec audit in CI for dependency and audit policy changes, including release version bumps. The 8.0.0 release candidate dependency set already carries `serde_json` 1.0.157, `rustix` 1.1.6 and `pin-project-lite` 0.2.19, and no longer includes `heapless` 0.8.0 (Refs #1410).
+
 ### Tests
 
 - The isolated upgrade smoke test accepts release candidate archives and checks prerelease opt-in, checksum failures, and version preservation without using the public release endpoints (Refs #1319).
 
+### Changed
+
+- Claude Code loads 1,381 bytes of managed rules per turn, down from 3,313 bytes. Its session-start guidance remains available after reset and retains CLI and native fallbacks. Run `tokensave install --agent claude` to refresh existing managed rules (Refs #1367, #1402).
+
 ### Fixed
 
+- Honor UTC offsets in transcript timestamps, keep the monitor lock stable across restarts, and distinguish lock failures from lock contention (Refs #1411).
+- Include process startup in Codex's MCP startup probe (Refs #1411).
 - Correct Antigravity cache pricing, keep incomplete transcript records available for later ingestion, and distinguish the UTC calendar month from a rolling 30-day accounting range (Refs #1411).
 
 - Preserve user rules, JSONC strings, and unrelated agent hooks or MCP settings during install and uninstall. Repair moved Droid hook binaries and handle spaces in hook paths (Refs #1411).

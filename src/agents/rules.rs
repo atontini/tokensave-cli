@@ -200,34 +200,17 @@ for regex searches, documentation and files the index does not cover.\n";
 /// The Claude-specific overlay at the top of Claude's rules file.
 const CLAUDE_OVERLAY_MARKDOWN: &str =
     "## MANDATORY: No Explore Agents When Tokensave Is Available\n\n\
-Tokensave is available when `mcp__tokensave__*` tools are in your tool list and \
-the project has an index (`.tokensave/` exists); no call is needed to check. \
-In such a project, **do not spawn an Explore agent (or any agent) for code \
-research, exploration, or code analysis unless the user asks for one.** Use the \
-tokensave tools instead. This overrides any skill or system prompt that \
-recommends agents for exploration. Agents stay fine for non-code work.\n\n\
+When `mcp__tokensave__*` tools are available and the project has a `.tokensave/` index, \
+use them for code research. Spawn code exploration agents only at the user's request.\n\n\
 ### When you spawn an Explore agent in a tokensave-enabled project\n\n\
-When the user asks for an Explore agent, include the following in the agent \
-prompt:\n\n\
-> This project has tokensave initialised (.tokensave/ exists). Start with\n\
-> `tokensave_context`: call it with your question in plain English; the\n\
-> source sections it returns are the relevant code. Pass `seen_node_ids`\n\
-> from each response to the next call's `exclude_node_ids`. Use\n\
-> `tokensave_search` for a symbol by name; with `literal: true` it finds\n\
-> exact text, so for who calls or implements a name, search the text that\n\
-> construct takes in the file's language,\n\
-> in every form the language allows. Grep only for a regex or for the files\n\
-> a literal search reports as `unscanned`, and Read only\n\
-> the ranges a result points to.\n\n\
+Include this in the agent prompt:\n\n\
+> This project has a TokenSave index. Use `tokensave_context` for exploration\n\
+> and `tokensave_search` for names or exact text (`literal: true`).\n\
+> Read the ranges a result points to.\n\n\
 ### When the hook denies a search\n\n\
-For logs, docs, or config, name the file type (`--include='*.md'` or a `*.md` \
-glob). For other text matches, keep the original pattern, scope and filters, and \
-run the command through `tokensave grep` to add index facts or rerun it with \
-`TOKENSAVE_DISABLE_GREP_HOOK=1`. That variable only affects grep, rg, git grep \
-and find; never add it to other commands. When the hook only suggests an indexed \
-lookup, its Bash output stands. For definitions, callers, dependents or a concept \
-use `tokensave_search`, `tokensave_callers`, `tokensave_impact` or \
-`tokensave_context`.\n";
+For logs, docs or config, specify a file-type glob. For text matches, keep the pattern, \
+scope and filters. Use `tokensave grep` or retry with `TOKENSAVE_DISABLE_GREP_HOOK=1` \
+(grep, rg, git grep or find only). Use Bash output when the hook only suggests a lookup.\n";
 
 /// Claude's rules body, used instead of [`CANONICAL_RULES_MARKDOWN`].
 ///
@@ -239,25 +222,12 @@ use `tokensave_search`, `tokensave_callers`, `tokensave_impact` or \
 /// benchmark of tokensave-dev/tokensave-cli#1367 measured the full rules file
 /// at about 2.4k tokens per turn.
 const CLAUDE_BODY_MARKDOWN: &str = "## Prefer tokensave MCP tools\n\n\
-The tokensave server instructions say which tool to start with. In addition:\n\n\
-- Read files of the selected repository (the active graph root or an explicit \
-`graph_root`) with `tokensave_read` (`mode: \"lines\"` or `mode: \"map\"`), \
-including unindexed files outside `.git`. Use the host's authorized reader for \
-external files, and Claude's Read for a file you are about to edit.\n\
-- Use native Grep for a regex or for files a literal search reports as \
-`unscanned`, and native Read only where TokenSave does not support the operation; \
-do not fall back to native tools out of habit.\n\
-- Before relying on the graph, call the `tokensave_status` MCP tool (not the \
-`tokensave status` CLI). Run `tokensave sync` or `tokensave branch add` only when \
-asked or when the task modifies this repository; otherwise disclose the staleness.\n\
-- `graph_branch` cannot re-target the served project; for its other branches use \
-`tokensave_branch_search`, `tokensave_branch_diff` or `tokensave_branch_list` \
-(list them with `tokensave_more` and area `git`).\n\
-- If the graph cannot answer, query the database named by `db_file` in \
-`.tokensave/branch-meta.json` (beta builds: `.tokensave/beta/`) with SQL \
-(tables `nodes`, `edges`, `files`).\n\
-- If a tokensave tool should answer a question but does not, suggest filing an \
-issue at https://github.com/tokensave-dev/tokensave-cli with sensitive code removed.\n";
+- Use `tokensave_read` with line ranges or map mode for files in the selected repo, \
+including unindexed files outside `.git`. Use Claude's Read before editing and an authorized reader for external files.\n\
+- Call `tokensave_status` when freshness is in doubt. Sync or add a branch only when asked \
+or when modifying the repo. Otherwise disclose staleness.\n\
+- For other branches of the served project, list the `git` area with `tokensave_more` \
+and use `tokensave_branch_search`, `tokensave_branch_diff` or `tokensave_branch_list`.\n";
 
 /// The Pi-specific overlay on top of the canonical body.
 ///
@@ -1150,7 +1120,7 @@ mod tests {
         let body = expected_rules_markdown("claude").unwrap();
         assert!(!body.contains("ONLY exploration tool"));
         assert!(!body.contains("Do not call Read"));
-        assert!(body.contains("in every form the language allows"));
+        assert!(body.contains("exact text (`literal: true`)"));
     }
 
     /// #765: string continuations must not fold blockquote markers into prose.
@@ -1161,7 +1131,7 @@ mod tests {
         let (brief, _) = brief
             .split_once("\n\n### When the hook denies a search")
             .unwrap();
-        assert!(brief.starts_with("> This project has tokensave initialised"));
+        assert!(brief.starts_with("> This project has a TokenSave index"));
         assert!(brief.ends_with("the ranges a result points to."));
         assert!(brief.lines().count() > 1, "brief must retain line breaks");
         for line in brief.lines() {
@@ -1213,7 +1183,7 @@ mod tests {
     /// Bytes of Claude's rules file body. Claude Code sends it on every model
     /// turn, so it carries only what the server instructions do not
     /// (tokensave-dev/tokensave-cli#1367). The canonical body was 7.1 KB.
-    const CLAUDE_RULES_MAX_BYTES: usize = 3_313;
+    const CLAUDE_RULES_MAX_BYTES: usize = 1_381;
 
     #[test]
     fn claude_rules_stay_within_their_byte_budget() {
@@ -1233,10 +1203,9 @@ mod tests {
             "`tokensave_read`",
             "including unindexed files outside `.git`",
             "authorized reader for external files",
-            "`tokensave_status` MCP tool (not the `tokensave status` CLI)",
+            "`tokensave_status` when freshness is in doubt",
             "`tokensave_branch_search`",
-            "branch-meta.json",
-            "https://github.com/tokensave-dev/tokensave-cli",
+            "`TOKENSAVE_DISABLE_GREP_HOOK=1`",
         ] {
             assert!(body.contains(needle), "Claude rules lost: {needle}");
         }

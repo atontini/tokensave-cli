@@ -2,7 +2,9 @@
 
 The tools and resources the tokensave MCP server exposes to agents, grouped by category.
 
-The server exposes more than 80 tools (one fewer when the optional `ast-grep` binary is not on `PATH`). Since 7.14.0 only the 11 core tools plus `tokensave_more` are listed by default; the rest are listed on demand through `tokensave_more`, stay callable by name, and are all listed with `"tools": "full"`. The tables below group the most commonly used ones by category. Most are read-only, safe to call in parallel, and annotated with `readOnlyHint`. The edit primitives are scoped to single files and re-index in place; session baseline and memory-recording tools also mutate local `.tokensave` state and are annotated as non-read-only. Four core tools (`tokensave_context`, `tokensave_search`, `tokensave_callers` and `tokensave_status`) are marked `anthropic/alwaysLoad` so they bypass the client's tool-search round-trip; `tokensave_callees` and `tokensave_impact` are loaded on demand (#1367).
+The server exposes more than 80 tools (one fewer when the optional `ast-grep` binary is not on `PATH`). Since 7.14.0 only the 11 core tools plus `tokensave_more` are listed by default. The other tools stay callable by name and are listed on demand through `tokensave_more`. Set `"tools": "full"` to list them all. Most tools are read-only, safe to call in parallel and annotated with `readOnlyHint`. The edit primitives are scoped to single files and re-index in place. Session baseline and memory-recording tools also mutate local `.tokensave` state.
+
+Clients that support deferred schemas load `tokensave_context`, `tokensave_search` and `tokensave_callers` up front using the `anthropic/alwaysLoad` annotation. They load `tokensave_status`, `tokensave_callees` and `tokensave_impact` on demand from the core list (#1367).
 
 ## Listing fewer tools
 

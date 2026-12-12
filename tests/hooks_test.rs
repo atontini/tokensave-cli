@@ -1751,6 +1751,8 @@ fn test_claude_installed_session_hook_restores_retrieval_guidance() {
     use std::process::Command;
     use tokensave::agents::{AgentIntegration, ClaudeIntegration, InstallScope};
 
+    const SESSION_GUIDANCE_MAX_BYTES: usize = 296;
+
     let (_tmp, root) = indexed_project();
     let home = root.join("home");
     let mut ctx = crate::common::make_install_ctx(&home);
@@ -1800,6 +1802,11 @@ fn test_claude_installed_session_hook_restores_retrieval_guidance() {
         let advice = reply["hookSpecificOutput"]["additionalContext"]
             .as_str()
             .expect("guidance");
+        assert!(
+            advice.len() <= SESSION_GUIDANCE_MAX_BYTES,
+            "Claude session guidance grew to {} bytes",
+            advice.len()
+        );
         assert!(advice.contains("tokensave tool search"));
         assert!(advice.contains("tokensave_read"));
         assert!(advice.contains("native Grep for regex"));

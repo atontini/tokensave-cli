@@ -209,8 +209,10 @@ Uninstall removes the TokenSave entry and preserves other hooks.
 The CLI installer adds a Claude Code hook that restores TokenSave retrieval
 guidance on startup, after `/clear`, on resume, and after compaction. The
 guidance includes `tokensave tool` commands for sessions where the MCP tools
-are unavailable and preserves native search and read fallbacks. To add the
-hook to an existing installation, run `tokensave install --agent claude`
+are unavailable and preserves native search and read fallbacks. Claude loads
+the managed rules per turn. The rules rely on the server for basic MCP guidance
+and check graph status when freshness is in doubt. To add the hook or refresh
+the rules in an existing installation, run `tokensave install --agent claude`
 again (include `--local` for a project installation) and start a new Claude
 Code session.
 
