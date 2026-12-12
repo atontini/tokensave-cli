@@ -215,7 +215,10 @@ pub(crate) async fn ingest_dir(gdb: &GlobalDb, root: &Path) -> PiIngestResult {
             .map_or(0, |duration| duration.as_secs());
         let (previous_offset, previous_mtime) =
             gdb.get_parse_offset(&path_str).await.unwrap_or((0, 0));
-        if mtime == previous_mtime && previous_offset > 0 {
+        // mtimes have one-second granularity: an append landing in the same
+        // second as the previous ingest does not change the stored mtime, so
+        // also require that the file has not grown past the stored offset.
+        if mtime == previous_mtime && previous_offset > 0 && metadata.len() <= previous_offset {
             continue;
         }
         let seek_to = if mtime == previous_mtime || (previous_mtime > 0 && mtime > previous_mtime) {
@@ -237,12 +240,17 @@ pub(crate) async fn ingest_dir(gdb: &GlobalDb, root: &Path) -> PiIngestResult {
         let project_hash = project_hash_of(file_path);
         let session_id = session_id_of(file_path);
         let mut offset = seek_to;
-        let mut line = String::new();
+        // Offset of the last record that ended in a newline. The final line
+        // of a live session is routinely still being written; storing an
+        // offset past that fragment would lose the record when the writer
+        // completes it, so the stored offset stops before it.
+        let mut complete_offset = seek_to;
+        let mut line = Vec::new();
         let mut read_failed = false;
 
         loop {
             line.clear();
-            match reader.read_line(&mut line) {
+            match reader.read_until(b'\n', &mut line) {
                 Ok(0) => break,
                 Err(_) => {
                     had_errors = true;
@@ -251,10 +259,17 @@ pub(crate) async fn ingest_dir(gdb: &GlobalDb, root: &Path) -> PiIngestResult {
                 }
                 Ok(bytes) => {
                     // The offset advances past the bytes just read whether or
-                    // not the line parses, so a malformed line is skipped once
-                    // instead of stalling every later run on it.
+                    // not a complete line parses, so a malformed line is
+                    // skipped once instead of stalling every later run on it.
                     offset += bytes as u64;
-                    let trimmed = line.trim();
+                    let complete = line.ends_with(b"\n");
+                    if complete {
+                        complete_offset = offset;
+                    }
+                    let Ok(trimmed) = std::str::from_utf8(&line).map(str::trim) else {
+                        had_errors |= complete;
+                        continue;
+                    };
                     if trimmed.is_empty() {
                         continue;
                     }
@@ -271,7 +286,8 @@ pub(crate) async fn ingest_dir(gdb: &GlobalDb, root: &Path) -> PiIngestResult {
         }
 
         if !read_failed {
-            gdb.set_parse_offset(&path_str, offset, mtime).await;
+            gdb.set_parse_offset(&path_str, complete_offset, mtime)
+                .await;
         }
     }
 
@@ -370,26 +386,45 @@ mod tests {
         let second = ingest_dir(&gdb, &root).await;
         assert_eq!(second.turns_inserted, 0, "an unchanged file is not re-read");
 
-        // Appending a turn is picked up from the saved offset. The mtime is
-        // pushed forward explicitly: two writes inside one second would be
-        // indistinguishable to the mtime comparison the parser shares with the
-        // Claude source.
-        let mut contents = std::fs::read_to_string(&path).unwrap();
-        contents.push_str(&ASSISTANT_LINE.replace("9bc9f5b6", "9bc9f5b7"));
-        contents.push('\n');
-        std::fs::write(&path, contents).unwrap();
-        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(10);
-        std::fs::OpenOptions::new()
+        let path_str = path.to_str().unwrap();
+        let (offset, _) = gdb.get_parse_offset(path_str).await.unwrap();
+        let next = ASSISTANT_LINE.replace("9bc9f5b6", "9bc9f5b7");
+        let first_half = &next[..next.len() / 2];
+        std::fs::write(&path, format!("{ASSISTANT_LINE}\n{first_half}")).unwrap();
+        let mtime = path.metadata().unwrap().modified().unwrap();
+        gdb.set_parse_offset(
+            path_str,
+            offset,
+            mtime
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_secs(),
+        )
+        .await;
+
+        assert_eq!(ingest_dir(&gdb, &root).await.turns_inserted, 0);
+        assert_eq!(gdb.get_parse_offset(path_str).await.unwrap().0, offset);
+
+        // A valid record at EOF is counted, and re-reading after its newline
+        // arrives must not charge for the same turn again.
+        std::fs::write(&path, format!("{ASSISTANT_LINE}\n{next}")).unwrap();
+        std::fs::File::options()
             .write(true)
             .open(&path)
             .unwrap()
-            .set_modified(later)
+            .set_modified(mtime)
             .unwrap();
-
         let third = ingest_dir(&gdb, &root).await;
         assert_eq!(third.turns_inserted, 1);
         assert!(third.cost_usd > 0.0);
         assert_eq!(third.tokens_consumed, 40726 + 99);
+        assert_eq!(ingest_dir(&gdb, &root).await.turns_inserted, 0);
+        std::fs::write(&path, format!("{ASSISTANT_LINE}\n{next}\n")).unwrap();
+        assert_eq!(ingest_dir(&gdb, &root).await.turns_inserted, 0);
+        assert_eq!(
+            gdb.get_parse_offset(path_str).await.unwrap().0,
+            path.metadata().unwrap().len()
+        );
     }
 
     #[tokio::test]

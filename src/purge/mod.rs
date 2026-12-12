@@ -77,6 +77,7 @@ pub struct Removal {
     /// A direct child to keep when removing a directory: the beta channel's
     /// state inside a stable state directory.
     pub keep_child: Option<&'static str>,
+    canonical_parent: PathBuf,
 }
 
 /// A path purge looked at and will not delete, with the reason.
@@ -133,7 +134,7 @@ pub struct PurgePlan {
     /// Registry rows to drop when the global database itself is kept.
     pub registry_rows: Vec<String>,
     /// Directories to remove afterwards if the purge left them empty.
-    pub prune_if_empty: Vec<PathBuf>,
+    prune_if_empty: Vec<(PathBuf, PathBuf)>,
     /// User-facing notes about side effects (for example, settings reset).
     pub notes: Vec<String>,
 }
@@ -215,6 +216,13 @@ fn plan_global(req: &PurgeRequest, shared: &Path, plan: &mut PurgePlan) {
         }
         Ok(_) => {}
     }
+    let Ok(canonical_channel) = channel.canonicalize() else {
+        plan.skipped.push(Note {
+            path: channel,
+            reason: "could not resolve the state directory".to_string(),
+        });
+        return;
+    };
     let Ok(entries) = fs::read_dir(&channel) else {
         plan.skipped.push(Note {
             path: channel,
@@ -279,6 +287,7 @@ fn plan_global(req: &PurgeRequest, shared: &Path, plan: &mut PurgePlan) {
             category,
             evidence: evidence.to_string(),
             keep_child: None,
+            canonical_parent: canonical_channel.clone(),
         });
     }
     if config_removed {
@@ -289,7 +298,7 @@ fn plan_global(req: &PurgeRequest, shared: &Path, plan: &mut PurgePlan) {
                 .to_string(),
         );
     }
-    plan.prune_if_empty.push(channel);
+    plan.prune_if_empty.push((channel, canonical_channel));
 }
 
 /// Classifies a direct child of the global state directory.
@@ -467,13 +476,19 @@ fn plan_project(
             Ok(_) => {}
         }
     }
-    let Some(marker) = PROJECT_OWNERSHIP_MARKERS
-        .iter()
-        .find(|m| dir.join(m).is_file())
-    else {
+    let Some(marker) = PROJECT_OWNERSHIP_MARKERS.iter().find(|marker| {
+        fs::symlink_metadata(dir.join(marker)).is_ok_and(|meta| meta.file_type().is_file())
+    }) else {
         plan.skipped.push(Note {
             path: dir,
             reason: "holds no tokensave index; left in place".to_string(),
+        });
+        return;
+    };
+    let Some(canonical_parent) = dir.parent().and_then(|parent| parent.canonicalize().ok()) else {
+        plan.skipped.push(Note {
+            path: dir,
+            reason: "could not resolve the state directory's parent".to_string(),
         });
         return;
     };
@@ -492,6 +507,7 @@ fn plan_project(
         category: Category::ProjectIndex,
         evidence: format!("contains {marker}"),
         keep_child,
+        canonical_parent,
     });
 }
 
@@ -528,13 +544,20 @@ pub struct RemovalReport {
 /// Deletes the plan's removals, then any directory in `prune_if_empty` the
 /// removals left empty.
 ///
-/// Each path is re-checked first: a path that became a symbolic link since
-/// the plan was made is refused rather than followed. One failure does not
-/// stop the rest; the report lists every outcome.
+/// Recheck the resolved parent and refuse a final component that became a
+/// symbolic link since planning. One failure does not stop the rest.
 pub fn execute_removals(plan: &PurgePlan) -> RemovalReport {
     let mut report = RemovalReport::default();
     for removal in &plan.removals {
-        match remove_path(&removal.path, removal.keep_child) {
+        let outcome = match removal.path.parent().map(Path::canonicalize) {
+            Some(Ok(parent)) if parent == removal.canonical_parent => {
+                remove_path(&removal.path, removal.keep_child)
+            }
+            Some(Err(error)) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+            Some(Err(error)) => Err(error),
+            _ => Err(io::Error::other("parent directory changed since planning")),
+        };
+        match outcome {
             Ok(true) => report.removed.push(removal.path.clone()),
             Ok(false) => report.already_absent.push(removal.path.clone()),
             Err(e) => report
@@ -542,9 +565,14 @@ pub fn execute_removals(plan: &PurgePlan) -> RemovalReport {
                 .push((removal.path.clone(), describe_io_error(&e))),
         }
     }
-    for dir in &plan.prune_if_empty {
-        // `remove_dir` only removes an empty directory, which is the point.
-        let _ = fs::remove_dir(dir);
+    for (dir, planned) in &plan.prune_if_empty {
+        if fs::symlink_metadata(dir).is_ok_and(|meta| meta.file_type().is_dir())
+            && dir
+                .canonicalize()
+                .is_ok_and(|resolved| resolved == *planned)
+        {
+            let _ = fs::remove_dir(dir);
+        }
     }
     report
 }

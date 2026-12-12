@@ -23,6 +23,7 @@ fn run(home: &Path, args: &[&str]) -> Output {
         .env("XDG_CONFIG_HOME", home.join(".config"))
         .env("TOKENSAVE_SKIP_AGENT_MAINTENANCE", "1")
         .env_remove("TOKENSAVE_MANAGE_RULES")
+        .env_remove("PI_CODING_AGENT_DIR")
         .output()
         .expect("run tokensave")
 }
@@ -73,4 +74,30 @@ fn without_the_setting_install_takes_the_file_over() {
         after, MINE,
         "negative control: install should replace an unowned file"
     );
+}
+
+#[test]
+fn shared_agents_file_respects_manage_rules_on_install_and_uninstall() {
+    let home = tempfile::tempdir().expect("temp home");
+    let state = home.path().join(".tokensave");
+    let path = home.path().join(".pi").join("agent").join("AGENTS.md");
+    let config = state.join("config.toml");
+    let install = ["install", "--agent", "pi"];
+    let uninstall = ["uninstall", "--agent", "pi", "--keep-git-hooks"];
+
+    let output = run(home.path(), &install);
+    assert!(output.status.success(), "{:?}", output);
+    let managed = std::fs::read_to_string(&path).unwrap();
+    // Give the existing block a stale body to check that reinstall skips edits.
+    let original = managed.replacen("## Prefer tokensave MCP tools", "## Earlier rules", 1);
+    let original = format!("{MINE}\n{original}");
+    std::fs::write(&path, &original).unwrap();
+    std::fs::create_dir_all(&state).unwrap();
+    std::fs::write(&config, "manage_rules = false\n").unwrap();
+
+    for args in [&install[..], &uninstall[..]] {
+        let output = run(home.path(), args);
+        assert!(output.status.success(), "{:?}", output);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+    }
 }

@@ -364,8 +364,8 @@ pub(crate) fn parse_line(
         &model,
         input_tokens,
         output_tokens,
-        cache_read_tokens,
         cache_write_tokens,
+        cache_read_tokens,
     );
     let unpriced = !pricing::is_priced(&model);
 
@@ -458,13 +458,18 @@ pub(crate) async fn ingest_home(gdb: &GlobalDb, home: &Path) -> AntigravityInges
             continue;
         }
 
-        let mut line = String::new();
+        let mut line = Vec::new();
         let mut current_offset = seek_to;
+        // Offset of the last record that ended in a newline. An unterminated
+        // tail is a record still being appended: the stored offset stops
+        // before it so the next ingest re-reads it once complete, instead of
+        // consuming the fragment and losing the record forever.
+        let mut complete_offset = seek_to;
         let mut read_failed = false;
 
         loop {
             line.clear();
-            match reader.read_line(&mut line) {
+            match reader.read_until(b'\n', &mut line) {
                 Ok(0) => break,
                 Err(_) => {
                     had_errors = true;
@@ -473,12 +478,24 @@ pub(crate) async fn ingest_home(gdb: &GlobalDb, home: &Path) -> AntigravityInges
                 }
                 Ok(n) => {
                     current_offset += n as u64;
-                    let trimmed = line.trim();
+                    let complete = line.ends_with(b"\n");
+                    if complete {
+                        complete_offset = current_offset;
+                    }
+                    let Ok(trimmed) = std::str::from_utf8(&line).map(str::trim) else {
+                        had_errors |= complete;
+                        continue;
+                    };
                     if trimmed.is_empty() {
                         continue;
                     }
                     if serde_json::from_str::<Value>(trimmed).is_err() {
-                        had_errors = true;
+                        // An unterminated tail is mid-write, not malformed:
+                        // it is retried on the next ingest and must not mark
+                        // the source Partial forever.
+                        if complete {
+                            had_errors = true;
+                        }
                         continue;
                     }
                     if let Some((turn, unpriced)) =
@@ -498,7 +515,8 @@ pub(crate) async fn ingest_home(gdb: &GlobalDb, home: &Path) -> AntigravityInges
         }
 
         if !read_failed {
-            gdb.set_parse_offset(&path_str, current_offset, mtime).await;
+            gdb.set_parse_offset(&path_str, complete_offset, mtime)
+                .await;
         }
     }
 
@@ -585,6 +603,28 @@ mod tests {
     }
 
     #[test]
+    fn cost_passes_cache_counters_in_the_declared_order() {
+        // Regression: the cache counters were swapped at the call site, so any
+        // priced model with differing cache_read/cache_write rates was costed
+        // wrong (cache-read volume billed at the cache-write rate and back).
+        let line = r#"{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-06T15:11:16Z","model":"claude-sonnet-4","input_tokens":10,"cache_read_tokens":100000,"cache_write_tokens":50000,"output_tokens":20,"tool_calls":[]}"#;
+        let (turn, unpriced) = parse_line(line, "/repo/a", "conv-1").unwrap();
+        assert!(!unpriced, "claude-sonnet-4 must be priced offline");
+        let expected = pricing::cost_of_turn("claude-sonnet-4", 10, 20, 50_000, 100_000);
+        assert!(
+            (turn.cost_usd - expected).abs() < f64::EPSILON,
+            "cost {} must equal the declared cache_write/cache_read order {}",
+            turn.cost_usd,
+            expected
+        );
+        // Guard against a symmetric swap hiding in cost_of_turn itself:
+        // cache writes are billed higher than cache reads, so charging the
+        // larger counter as a write must cost more.
+        let swapped = pricing::cost_of_turn("claude-sonnet-4", 10, 20, 100_000, 50_000);
+        assert!(swapped > expected);
+    }
+
+    #[test]
     fn decodes_workspace_uris_preserving_distinct_worktrees() {
         assert_eq!(
             project_hash_from_workspace_uris(r#"["file:///home/dev/my%20repo/wt-a"]"#).as_deref(),
@@ -633,10 +673,41 @@ mod tests {
 
         // Appending a second step ingests only the new turn incrementally.
         let line2 = r#"{"step_index":2,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-06T15:11:30Z","model":"gemini-4-neon-high","input_tokens":500,"cache_read_tokens":800,"output_tokens":80,"tool_calls":[{"name":"run_command","args":{"CommandLine":"rg foo src/lib.rs"}}]}"#;
-        fs::write(&transcript, format!("{line1}\n{line2}\n")).unwrap();
+        let path = transcript.to_str().unwrap();
+        let offset = gdb.get_parse_offset(path).await.unwrap().0;
+        let half = &line2[..line2.len() / 2];
+        fs::write(&transcript, format!("{line1}\n{half}")).unwrap();
+        let mtime = transcript.metadata().unwrap().modified().unwrap();
+        gdb.set_parse_offset(
+            path,
+            offset,
+            mtime
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_secs(),
+        )
+        .await;
+        let incomplete = ingest_home(&gdb, home_tmp.path()).await;
+        assert_eq!(incomplete.turns_inserted, 0);
+        assert_eq!(incomplete.coverage.state, CoverageState::Complete);
+        assert_eq!(gdb.get_parse_offset(path).await.unwrap().0, offset);
+        fs::write(&transcript, format!("{line1}\n{line2}")).unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&transcript)
+            .unwrap()
+            .set_modified(mtime)
+            .unwrap();
         let third = ingest_home(&gdb, home_tmp.path()).await;
         assert_eq!(third.turns_inserted, 1);
         assert_eq!(third.tokens_consumed, 580);
+        assert_eq!(ingest_home(&gdb, home_tmp.path()).await.turns_inserted, 0);
+        fs::write(&transcript, format!("{line1}\n{line2}\n")).unwrap();
+        assert_eq!(ingest_home(&gdb, home_tmp.path()).await.turns_inserted, 0);
+        assert_eq!(
+            gdb.get_parse_offset(path).await.unwrap().0,
+            transcript.metadata().unwrap().len()
+        );
 
         let by_agent = gdb.cost_by_agent_since(0).await;
         let agy = by_agent

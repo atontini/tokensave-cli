@@ -575,8 +575,11 @@ fn should_chain_repo_hooks(
 /// backtick or `;` in the install path must not split the word or run a
 /// command (#636). Single quotes disable every expansion; an embedded `'`
 /// closes the quote, emits an escaped `\'`, and reopens it.
-fn shell_quote(value: &str) -> String {
-    format!("'{}'", value.replace('\'', "'\\''"))
+pub(super) fn shell_quote(value: &str) -> String {
+    format!(
+        "'{}'",
+        value.replace('\'', super::constants::POSIX_QUOTED_APOSTROPHE)
+    )
 }
 
 /// Resolve an absolute executable from the hook's PATH and keep the installed
@@ -1815,9 +1818,19 @@ pub fn remove_git_hooks() -> HookRemoval {
         result.dir_kept_for_foreign_files = true;
         return result;
     }
-    let _ = std::fs::remove_dir(&hooks_dir);
-    if unset_global_hooks_path(&home.join(".gitconfig"), &hooks_dir) {
-        result.hooks_path_unset = true;
+    let gitconfig = home.join(".gitconfig");
+    match unset_global_hooks_path(&gitconfig, &hooks_dir) {
+        Ok(unset) => {
+            result.hooks_path_unset = unset;
+            let _ = std::fs::remove_dir(&hooks_dir);
+        }
+        Err(error) => {
+            eprintln!(
+                "Could not clear core.hooksPath in {}: {error}. Check that the file is writable and remove the entry pointing to {}.",
+                gitconfig.display(),
+                hooks_dir.display(),
+            );
+        }
     }
     result
 }
@@ -1828,16 +1841,21 @@ pub fn remove_git_hooks() -> HookRemoval {
 ///
 /// Only removes an entry pointing at `expected_dir`, so a value the user
 /// repointed elsewhere between install and uninstall is left alone.
-fn unset_global_hooks_path(gitconfig_path: &Path, expected_dir: &Path) -> bool {
-    let Ok(contents) = std::fs::read_to_string(gitconfig_path) else {
-        return false;
+fn unset_global_hooks_path(gitconfig_path: &Path, expected_dir: &Path) -> std::io::Result<bool> {
+    let contents = match std::fs::read_to_string(gitconfig_path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        result => result?,
     };
     let expected = expected_dir.to_string_lossy().replace('\\', "/");
     let mut out: Vec<&str> = Vec::new();
     let mut removed = false;
+    let mut in_core = false;
     for line in contents.lines() {
         let t = line.trim();
-        if let Some((key, value)) = t.split_once('=') {
+        if t.starts_with('[') {
+            in_core = t.eq_ignore_ascii_case("[core]");
+        }
+        if let Some((key, value)) = t.split_once('=').filter(|_| in_core) {
             if key.trim().eq_ignore_ascii_case("hookspath")
                 && value.trim().replace('\\', "/") == expected
             {
@@ -1848,7 +1866,7 @@ fn unset_global_hooks_path(gitconfig_path: &Path, expected_dir: &Path) -> bool {
         out.push(line);
     }
     if !removed {
-        return false;
+        return Ok(false);
     }
     // Drop a `[core]` header the removal just emptied.
     let mut pruned: Vec<&str> = Vec::new();
@@ -1867,7 +1885,8 @@ fn unset_global_hooks_path(gitconfig_path: &Path, expected_dir: &Path) -> bool {
     if !text.is_empty() {
         text.push('\n');
     }
-    std::fs::write(gitconfig_path, text).is_ok()
+    std::fs::write(gitconfig_path, text)?;
+    Ok(true)
 }
 
 /// Reads `core.hooksPath` from the global gitconfig files.
@@ -2889,7 +2908,7 @@ mod git_hook_tests {
             "[core]\n\thooksPath = /home/u/.config/git/hooks\n[user]\n\tname = T\n",
         )
         .unwrap();
-        assert!(unset_global_hooks_path(&cfg, hooks));
+        assert!(unset_global_hooks_path(&cfg, hooks).unwrap());
         let after = std::fs::read_to_string(&cfg).unwrap();
         assert!(!after.contains("hooksPath"));
         assert!(
@@ -2911,14 +2930,54 @@ mod git_hook_tests {
             "[core]\n\thooksPath = /home/u/.config/git/hooks\n\teditor = vim\n",
         )
         .unwrap();
-        assert!(unset_global_hooks_path(
-            &cfg,
-            Path::new("/home/u/.config/git/hooks")
-        ));
+        assert!(unset_global_hooks_path(&cfg, Path::new("/home/u/.config/git/hooks")).unwrap());
         let after = std::fs::read_to_string(&cfg).unwrap();
         assert!(after.contains("[core]"));
         assert!(after.contains("editor = vim"));
         assert!(!after.contains("hooksPath"));
+    }
+
+    #[test]
+    fn unset_hookspath_ignores_matching_values_outside_the_core_section() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("gitconfig");
+        let hooks = dir.path().join("hooks");
+        let original = format!("[custom]\n\thooksPath = {}\n", hooks.display());
+        std::fs::write(&config, &original).unwrap();
+        assert!(!unset_global_hooks_path(&config, &hooks).unwrap());
+        assert_eq!(std::fs::read_to_string(&config).unwrap(), original);
+    }
+
+    #[test]
+    fn unset_hookspath_distinguishes_unreadable_config_from_absence() {
+        let dir = tempfile::tempdir().unwrap();
+        let hooks = dir.path().join("hooks");
+        assert!(!unset_global_hooks_path(&dir.path().join("missing"), &hooks).unwrap());
+        assert!(unset_global_hooks_path(dir.path(), &hooks).is_err());
+    }
+
+    #[test]
+    fn unset_hookspath_propagates_a_config_write_failure() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("gitconfig");
+        let hooks = dir.path().join("hooks");
+        let original = format!("[core]\n\thooksPath = {}\n", hooks.display());
+        std::fs::write(&config, &original).unwrap();
+        let permissions = std::fs::metadata(&config).unwrap().permissions();
+        let mut read_only = permissions.clone();
+        read_only.set_readonly(true);
+        std::fs::set_permissions(&config, read_only).unwrap();
+
+        // Some privileged accounts can write through read-only permissions.
+        if std::fs::OpenOptions::new()
+            .write(true)
+            .open(&config)
+            .is_err()
+        {
+            assert!(unset_global_hooks_path(&config, &hooks).is_err());
+            assert_eq!(std::fs::read_to_string(&config).unwrap(), original);
+        }
+        std::fs::set_permissions(&config, permissions).unwrap();
     }
 
     #[test]
@@ -2928,7 +2987,7 @@ mod git_hook_tests {
         let original = "[core]\n\thooksPath = /somewhere/else\n";
         std::fs::write(&cfg, original).unwrap();
         assert!(
-            !unset_global_hooks_path(&cfg, Path::new("/home/u/.config/git/hooks")),
+            !unset_global_hooks_path(&cfg, Path::new("/home/u/.config/git/hooks")).unwrap(),
             "a value pointing somewhere else is not ours to remove"
         );
         assert_eq!(std::fs::read_to_string(&cfg).unwrap(), original);

@@ -589,7 +589,7 @@ pub enum Commands {
     },
     /// Token cost summary from supported local agent sessions
     Cost {
-        /// Time range: "today", "7d", "30d", "month", or "all"
+        /// Time range: "today", "7d", "30d", "month" (UTC calendar month), or "all"
         #[arg(default_value = "7d")]
         range: String,
         /// Group by agent (Droid, Claude, etc.)
@@ -602,12 +602,12 @@ pub enum Commands {
         #[arg(long)]
         by_task: bool,
         /// Export format: csv or json
-        #[arg(long)]
+        #[arg(long, value_parser = ["csv", "json"])]
         export: Option<String>,
     },
     /// Find navigation turns a tokensave query could have served more cheaply
     Discover {
-        /// Time range: "today", "7d", "30d", "month", or "all"
+        /// Time range: "today", "7d", "30d", "month" (UTC calendar month), or "all"
         #[arg(long, default_value = "30d")]
         since: String,
         /// Output as JSON
@@ -640,7 +640,7 @@ pub enum Commands {
         /// Print calls and tokens saved per tool instead of a single total.
         #[arg(long, conflicts_with = "history")]
         by_tool: bool,
-        /// Time range: "today", "7d", "30d", "month", or "all" (default: "30d").
+        /// Time range: "today", "7d", "30d", "month" (UTC calendar month), or "all" (default: "30d").
         #[arg(long, default_value = "30d")]
         range: String,
         /// Output as JSON.
@@ -768,6 +768,17 @@ mod tests {
                 assert!(by_agent);
             }
             _ => panic!("expected Cost command"),
+        }
+    }
+
+    #[test]
+    fn cost_export_rejects_unknown_formats() {
+        let result = Cli::try_parse_from(["tokensave", "cost", "--export", "invalid"]);
+        assert!(
+            matches!(result, Err(error) if error.kind() == clap::error::ErrorKind::InvalidValue)
+        );
+        for format in ["csv", "json"] {
+            assert!(Cli::try_parse_from(["tokensave", "cost", "--export", format]).is_ok());
         }
     }
 

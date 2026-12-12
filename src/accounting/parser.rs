@@ -396,7 +396,12 @@ async fn ingest_claude_from_home(gdb: &GlobalDb, home: &Path) -> IngestStats {
 
         let (prev_offset, prev_mtime) = gdb.get_parse_offset(&path_str).await.unwrap_or((0, 0));
 
-        if mtime == prev_mtime && prev_offset > 0 {
+        // mtimes have one-second granularity: an append landing in the same
+        // second as the previous ingest does not change the stored mtime, so
+        // also require that the file has not grown past the stored offset.
+        // Without the length check that final second's records would be
+        // skipped forever.
+        if mtime == prev_mtime && prev_offset > 0 && meta.len() <= prev_offset {
             continue;
         }
 
@@ -426,13 +431,18 @@ async fn ingest_claude_from_home(gdb: &GlobalDb, home: &Path) -> IngestStats {
         let mut issuing_turn: std::collections::HashMap<String, String> =
             std::collections::HashMap::new();
 
-        let mut line = String::new();
+        let mut line = Vec::new();
         let mut current_offset = seek_to;
+        // Offset of the last record that ended in a newline. An unterminated
+        // tail is a record still being appended: the stored offset stops
+        // before it so the next ingest re-reads it once complete, instead of
+        // consuming the fragment and losing the record forever.
+        let mut complete_offset = seek_to;
         let mut read_failed = false;
 
         loop {
             line.clear();
-            match reader.read_line(&mut line) {
+            match reader.read_until(b'\n', &mut line) {
                 Ok(0) => break,
                 Err(_) => {
                     had_errors = true;
@@ -441,7 +451,14 @@ async fn ingest_claude_from_home(gdb: &GlobalDb, home: &Path) -> IngestStats {
                 }
                 Ok(n) => {
                     current_offset += n as u64;
-                    let trimmed = line.trim();
+                    let complete = line.ends_with(b"\n");
+                    if complete {
+                        complete_offset = current_offset;
+                    }
+                    let Ok(trimmed) = std::str::from_utf8(&line).map(str::trim) else {
+                        had_errors |= complete;
+                        continue;
+                    };
                     if trimmed.is_empty() {
                         continue;
                     }
@@ -476,7 +493,8 @@ async fn ingest_claude_from_home(gdb: &GlobalDb, home: &Path) -> IngestStats {
         }
 
         if !read_failed {
-            gdb.set_parse_offset(&path_str, current_offset, mtime).await;
+            gdb.set_parse_offset(&path_str, complete_offset, mtime)
+                .await;
         }
     }
 
@@ -633,6 +651,66 @@ mod tests {
             "exactly one coverage entry (claude)"
         );
         assert_eq!(stats.coverage[0].agent, "claude");
+    }
+
+    #[tokio::test]
+    async fn claude_retries_incomplete_tail_with_unchanged_mtime() {
+        let home = TempDir::new().unwrap();
+        let db = TempDir::new().unwrap();
+        let gdb = open_test_db(&db).await;
+        let dir = home.path().join(".claude").join("projects").join("repo");
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("session.jsonl");
+        let path = file.to_str().unwrap();
+        let first = r#"{"type":"assistant","timestamp":"2026-04-14T10:32:15Z","message":{"id":"msg_first","model":"claude-sonnet-4","usage":{"input_tokens":10,"output_tokens":20},"content":[]}}"#;
+        let next = first.replace("msg_first", "msg_next");
+        // A malformed complete record advances the offset, including when
+        // the next record ends midway through a UTF-8 character.
+        let prefix = format!("{first}\n{{invalid}}\n");
+        let next = next.replace("msg_next", "msg_🦀");
+        let split = next.find('🦀').unwrap() + 1;
+        let mut partial = prefix.as_bytes().to_vec();
+        partial.extend_from_slice(&next.as_bytes()[..split]);
+        fs::write(&file, partial).unwrap();
+
+        let initial = ingest_claude_from_home(&gdb, home.path()).await;
+        assert_eq!(initial.turns_inserted, 1);
+        assert_eq!(initial.coverage[0].state, CoverageState::Complete);
+        assert_eq!(
+            gdb.get_parse_offset(path).await.unwrap().0,
+            prefix.len() as u64
+        );
+        let mtime = file.metadata().unwrap().modified().unwrap();
+        fs::write(&file, format!("{prefix}{next}")).unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&file)
+            .unwrap()
+            .set_modified(mtime)
+            .unwrap();
+        assert_eq!(
+            ingest_claude_from_home(&gdb, home.path())
+                .await
+                .turns_inserted,
+            1
+        );
+        assert_eq!(
+            ingest_claude_from_home(&gdb, home.path())
+                .await
+                .turns_inserted,
+            0
+        );
+        fs::write(&file, format!("{prefix}{next}\n")).unwrap();
+        assert_eq!(
+            ingest_claude_from_home(&gdb, home.path())
+                .await
+                .turns_inserted,
+            0
+        );
+        assert_eq!(
+            gdb.get_parse_offset(path).await.unwrap().0,
+            file.metadata().unwrap().len()
+        );
     }
 
     /// #1118: a transcript with declaration-prefixed Bash greps, other

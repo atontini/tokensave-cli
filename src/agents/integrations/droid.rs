@@ -111,13 +111,7 @@ impl AgentIntegration for DroidIntegration {
         plan.rules(&agents_md, crate::agents::rules::LEGACY_RULES_MARKER, &[]);
 
         let settings_path = droid_settings_path_for(ctx);
-        plan.json("Droid hooks", &settings_path, false, |config| {
-            crate::agents::uninstall::remove_grouped_hooks(
-                config,
-                DROID_PRE_TOOL_EVENT,
-                DROID_PRE_TOOL_HOOK,
-            )
-        });
+        plan.json("Droid hooks", &settings_path, false, remove_droid_hooks);
         Ok(())
     }
 
@@ -240,35 +234,26 @@ fn install_prompt_rules(agents_md: &Path) -> Result<()> {
 /// `command` string with no `args` array). This mirrors the Kiro adapter,
 /// which makes the same choice for the same reason.
 fn hook_command(tokensave_bin: &str, subcommand: &str) -> String {
-    format!("{tokensave_bin} {subcommand}")
+    super::shell_hook_command(tokensave_bin, subcommand)
 }
 
-/// Extract the `command` string from a Droid hook wrapper entry (the object
-/// holding `{"matcher": ..., "hooks": [{"type": "command", "command": ...}]}`).
-/// Returns the first inner command.
-fn droid_hook_entry_command(entry: &serde_json::Value) -> Option<&str> {
-    entry
-        .get("hooks")?
-        .as_array()?
-        .iter()
-        .find_map(|c| c.get("command").and_then(|v| v.as_str()))
+fn droid_hook_binary(entry: &serde_json::Value) -> Option<std::borrow::Cow<'_, str>> {
+    entry.get("hooks")?.as_array()?.iter().find_map(|hook| {
+        crate::agents::uninstall::tokensave_hook_binary(hook, DROID_PRE_TOOL_HOOK, true)
+    })
 }
 
-/// Is this `PreToolUse` array entry the tokensave guardrail hook? Matched on
-/// the tokensave binary plus exact `hook-droid-pre-tool-use` subcommand rather
-/// than the matcher value, so an older `"Execute"` install is migrated without
-/// mistaking an unrelated wrapper path for our hook.
 fn is_tokensave_droid_hook(entry: &serde_json::Value) -> bool {
-    let Some(command) = droid_hook_entry_command(entry) else {
-        return false;
-    };
-    let mut parts = command.split_whitespace();
-    let binary_is_tokensave = parts
-        .next()
-        .and_then(|binary| Path::new(binary).file_stem())
-        .and_then(|stem| stem.to_str())
-        .is_some_and(|stem| stem == "tokensave");
-    binary_is_tokensave && parts.next() == Some(DROID_PRE_TOOL_HOOK) && parts.next().is_none()
+    droid_hook_binary(entry).is_some()
+}
+
+fn hook_binary_exists(binary: &str) -> bool {
+    let path = Path::new(binary);
+    if path.components().count() > 1 {
+        return path.is_file();
+    }
+    std::env::var_os("PATH")
+        .is_some_and(|search| std::env::split_paths(&search).any(|dir| dir.join(path).is_file()))
 }
 
 /// Install the `PreToolUse` guardrail hook into `settings.json`'s `hooks`
@@ -305,8 +290,15 @@ fn install_hook(settings_path: &Path, tokensave_bin: &str) -> Result<()> {
     // older `"Execute"`-only install) is not "current" and falls through to
     // the rebuild below, which drops it and writes the widened matcher.
     let already_current = hooks_arr.iter().any(|entry| {
-        is_tokensave_droid_hook(entry)
-            && entry.get("matcher").and_then(|v| v.as_str()) == Some(DROID_HOOK_MATCHER)
+        droid_hook_binary(entry).is_some_and(|binary| {
+            hook_binary_exists(&binary)
+                && entry.get("matcher").and_then(|v| v.as_str()) == Some(DROID_HOOK_MATCHER)
+                && entry["hooks"].as_array().is_some_and(|hooks| {
+                    hooks.iter().any(|hook| {
+                        crate::agents::uninstall::is_tokensave_hook(hook, DROID_PRE_TOOL_HOOK)
+                    })
+                })
+        })
     });
     if already_current {
         crate::agent_note!("  {DROID_PRE_TOOL_EVENT} hook already present, skipping");
@@ -316,10 +308,11 @@ fn install_hook(settings_path: &Path, tokensave_bin: &str) -> Result<()> {
     // Rebuild: drop any existing tokensave entry (migrating a stale matcher in
     // place) while preserving every non-tokensave hook, then append the
     // current one.
-    let mut new_hooks: Vec<serde_json::Value> = hooks_arr
-        .into_iter()
-        .filter(|entry| !is_tokensave_droid_hook(entry))
-        .collect();
+    remove_droid_hooks(&mut settings);
+    let mut new_hooks = settings["hooks"][DROID_PRE_TOOL_EVENT]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
     new_hooks.push(json!({
         "matcher": DROID_HOOK_MATCHER,
         "hooks": [{
@@ -400,6 +393,17 @@ fn uninstall_prompt_rules(agents_md: &Path) {
     remove_legacy_rules_block(agents_md, LEGACY_RULES_MARKER, &[]).ok();
 }
 
+fn remove_droid_hooks(settings: &mut serde_json::Value) -> bool {
+    crate::agents::uninstall::remove_grouped_hooks_matching(
+        settings,
+        DROID_PRE_TOOL_EVENT,
+        |hook| {
+            crate::agents::uninstall::tokensave_hook_binary(hook, DROID_PRE_TOOL_HOOK, true)
+                .is_some()
+        },
+    )
+}
+
 /// Remove only tokensave's `PreToolUse` hook entry from `settings.json`,
 /// preserving every other key — including hook wrappers Factory or other
 /// tools installed under the same or other events.
@@ -415,21 +419,7 @@ fn uninstall_hook(settings_path: &Path) {
         return;
     };
 
-    let Some(arr) = settings["hooks"][DROID_PRE_TOOL_EVENT].as_array().cloned() else {
-        crate::agent_note!(
-            "  No tokensave PreToolUse hook in {}, skipping",
-            settings_path.display()
-        );
-        return;
-    };
-
-    let original_len = arr.len();
-    let filtered: Vec<serde_json::Value> = arr
-        .into_iter()
-        .filter(|entry| !is_tokensave_droid_hook(entry))
-        .collect();
-
-    if filtered.len() == original_len {
+    if !remove_droid_hooks(&mut settings) {
         crate::agent_note!(
             "  No tokensave PreToolUse hook in {}, skipping",
             settings_path.display()
@@ -437,15 +427,16 @@ fn uninstall_hook(settings_path: &Path) {
         return;
     }
 
-    if filtered.is_empty() {
+    if settings["hooks"][DROID_PRE_TOOL_EVENT]
+        .as_array()
+        .is_some_and(Vec::is_empty)
+    {
         if let Some(hooks) = settings.get_mut("hooks").and_then(|v| v.as_object_mut()) {
             hooks.remove(DROID_PRE_TOOL_EVENT);
             if hooks.is_empty() {
                 settings.as_object_mut().map(|o| o.remove("hooks"));
             }
         }
-    } else {
-        settings["hooks"][DROID_PRE_TOOL_EVENT] = serde_json::Value::Array(filtered);
     }
 
     let is_empty = settings.as_object().is_some_and(serde_json::Map::is_empty);
@@ -542,12 +533,10 @@ fn doctor_check_hook(dc: &mut DoctorCounters, home: &Path) {
 
     dc.pass(&format!("PreToolUse hook installed in {}", path.display()));
 
-    let command = droid_hook_entry_command(hook).unwrap_or("");
-    let bin = command.split_whitespace().next().unwrap_or("");
-    if bin.is_empty() {
+    let Some(bin) = droid_hook_binary(hook) else {
         return;
-    }
-    if Path::new(bin).exists() {
+    };
+    if hook_binary_exists(&bin) {
         dc.pass(&format!("Hook binary exists: {bin}"));
     } else {
         dc.warn(&format!(

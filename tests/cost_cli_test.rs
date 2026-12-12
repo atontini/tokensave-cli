@@ -235,6 +235,62 @@ fn removed_augment_source_is_excluded_from_default_today_row() {
 }
 
 #[tokio::test]
+async fn status_updates_savings_only_when_the_project_counter_is_readable() {
+    use tokensave::global_db::GlobalDb;
+
+    let home = isolated_home();
+    let project = TempDir::new().expect("project");
+    let root = project.path().canonicalize().unwrap();
+    let db_path = tokensave::config::get_global_tokensave_dir(home.path()).join("global.db");
+    let db = GlobalDb::open_at(&db_path).await.unwrap();
+    let run_status = || {
+        let output = tokensave_command(&home)
+            .arg("status")
+            .current_dir(&root)
+            .env("USERPROFILE", home.path())
+            .env("TOKENSAVE_UPDATE_CHECK", "off")
+            .env("TOKENSAVE_TELEMETRY", "off")
+            .env("TOKENSAVE_SKIP_AGENT_MAINTENANCE", "1")
+            .output()
+            .expect("run tokensave status");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    let ts = TokenSave::init(&root).await.unwrap();
+    ts.set_tokens_saved(123).await.unwrap();
+    drop(ts);
+    run_status();
+    assert_eq!(db.get_project_tokens(&root).await, 123);
+
+    let ts = TokenSave::open(&root).await.unwrap();
+    // Make the single counter unreadable while retaining the other metadata.
+    ts.db()
+        .conn()
+        .execute_batch(
+            "ALTER TABLE metadata RENAME TO original_metadata;
+             CREATE TABLE metadata (key TEXT PRIMARY KEY, value TEXT);
+             INSERT INTO metadata SELECT key, value FROM original_metadata;
+             DROP TABLE original_metadata;
+             UPDATE metadata SET value = NULL WHERE key = 'tokens_saved';",
+        )
+        .await
+        .unwrap();
+    assert!(ts.get_tokens_saved().await.is_err());
+    drop(ts);
+    run_status();
+    assert_eq!(db.get_project_tokens(&root).await, 123);
+
+    let ts = TokenSave::open(&root).await.unwrap();
+    ts.set_tokens_saved(0).await.unwrap();
+    drop(ts);
+    run_status();
+    assert_eq!(db.get_project_tokens(&root).await, 0);
+}
+
+#[tokio::test]
 async fn status_omits_augment_cost_after_source_is_removed() {
     let home = isolated_home();
     fs::write(

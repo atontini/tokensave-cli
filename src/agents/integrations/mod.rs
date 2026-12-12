@@ -58,3 +58,19 @@ use crate::agents::traits::{
     AgentIntegration, DoctorCounters, HealthcheckContext, InstallContext, InstallScope,
 };
 use crate::agents::{expected_tool_perms, permissions_management_enabled};
+
+/// Format a single executable and a fixed `TokenSave` subcommand for a shell hook.
+fn shell_hook_command(binary: &str, subcommand: &str) -> String {
+    if cfg!(windows) {
+        if binary.contains(char::is_whitespace) {
+            format!("\"{binary}\" {subcommand}")
+        } else {
+            format!("{binary} {subcommand}")
+        }
+    } else if binary.contains(|c: char| !c.is_ascii_alphanumeric() && !"/._-:".contains(c)) {
+        let binary = super::hooks::shell_quote(binary);
+        format!("{binary} {subcommand}")
+    } else {
+        format!("{binary} {subcommand}")
+    }
+}

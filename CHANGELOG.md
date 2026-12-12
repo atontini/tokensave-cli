@@ -13,6 +13,12 @@ and this project uses [maintenance-based versioning](TOKENSAVE-VERSIONING.md), n
 
 ### Fixed
 
+- Correct Antigravity cache pricing, keep incomplete transcript records available for later ingestion, and distinguish the UTC calendar month from a rolling 30-day accounting range (Refs #1411).
+
+- Preserve user rules, JSONC strings, and unrelated agent hooks or MCP settings during install and uninstall. Repair moved Droid hook binaries and handle spaces in hook paths (Refs #1411).
+- Resolve `gain` from project subdirectories, reject unsupported cost exports, preserve saved totals when a read fails, and report global database deletion errors (Refs #1411).
+- Check purge ownership markers and parents before removing project data. Preserve existing monitor data during startup, avoid duplicate ring entries after overrun, and clear the previous day's model summary (Refs #1411).
+- Report failed deferred Windows upgrades in `doctor` and `upgrade` (Refs #1411).
 - Git hooks resolve `tokensave` on Git’s `PATH` and retain the recorded executable as a fallback (#1397). This keeps the hooks working when the binary moves to another directory or package manager. Run `tokensave reinstall` to refresh existing hooks.
 
 ## [8.0.0-rc.5] - 2026-12-10

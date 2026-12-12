@@ -557,8 +557,23 @@ pub fn remove_managed_rules_file(path: &Path) {
     let Ok(real_path) = resolve_symlink_target(path) else {
         return; // unresolvable chain (cycle, unreadable link) — leave alone
     };
-    if !real_path.exists() {
+    let Ok(contents) = std::fs::read_to_string(&real_path) else {
         return;
+    };
+    match strip_managed_rules(&contents) {
+        None => return,
+        Some(super::uninstall::Removal::Write(suffix)) => {
+            if let Err(error) =
+                backup_config_file(path).and_then(|_| safe_write_text_file(path, &suffix))
+            {
+                eprintln!(
+                    "Could not remove managed rules from {}: {error}",
+                    path.display()
+                );
+            }
+            return;
+        }
+        Some(super::uninstall::Removal::Delete) => {}
     }
     if std::fs::remove_file(&real_path).is_ok() {
         crate::agent_note!("\x1b[32m✔\x1b[0m Removed {}", real_path.display());
@@ -631,6 +646,9 @@ fn find_rules_block(contents: &str) -> Option<(String, usize, usize)> {
 ///
 /// Returns `Ok(true)` when the file was modified.
 pub fn write_rules_block(path: &Path, agent_id: &str, body: &str) -> Result<bool> {
+    if !rules_management_enabled() {
+        return Ok(false);
+    }
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).ok();
     }
@@ -699,7 +717,7 @@ pub fn write_rules_block(path: &Path, agent_id: &str, body: &str) -> Result<bool
 /// block was removed and the file was modified (or removed because it became
 /// empty). Returns `Ok(false)` if there was nothing to remove.
 pub fn remove_rules_block(path: &Path) -> Result<bool> {
-    if !path.exists() {
+    if !rules_management_enabled() || !path.exists() {
         return Ok(false);
     }
     let contents = std::fs::read_to_string(path).map_err(|e| TokenSaveError::Config {
@@ -1586,6 +1604,18 @@ mod tests {
         check_shared_rules_block(&mut dc, &path, "droid");
         assert_eq!(dc.issues, 0);
         assert_eq!(dc.warnings, 1, "duplicate blocks should be a warning");
+    }
+
+    #[test]
+    fn remove_managed_rules_keeps_user_text_and_markerless_files() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("tokensave.md");
+        let content = "Use tokensave in this repository.\n";
+        std::fs::write(&path, format!("Rules\n{MANAGED_FILE_MARKER}\n\n{content}")).unwrap();
+        remove_managed_rules_file(&path);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), content);
+        remove_managed_rules_file(&path);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), content);
     }
 
     #[test]

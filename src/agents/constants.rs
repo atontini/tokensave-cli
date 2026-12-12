@@ -22,3 +22,6 @@ pub const PERMISSIONS_USER_MANAGED_DOCTOR: &str =
 
 /// Executable command resolved by installed hooks.
 pub(super) const TOKENSAVE_COMMAND: &str = "tokensave";
+
+/// POSIX shell sequence for a literal apostrophe inside a quoted word.
+pub(super) const POSIX_QUOTED_APOSTROPHE: &str = "'\\''";
