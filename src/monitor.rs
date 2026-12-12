@@ -110,6 +110,22 @@ fn write_str(mmap: &mut memmap2::MmapMut, offset: usize, value: &str) {
     mmap[offset..offset + copy_len].copy_from_slice(&bytes[..copy_len]);
 }
 
+fn open_mmap_file(path: &Path) -> std::io::Result<std::fs::File> {
+    std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)
+}
+
+fn ensure_mmap_size(file: &std::fs::File) -> std::io::Result<()> {
+    if file.metadata()?.len() < FILE_SIZE as u64 {
+        file.set_len(FILE_SIZE as u64)?;
+    }
+    Ok(())
+}
+
 fn write_entry_inner(
     mmap_path: &Path,
     prefix: &str,
@@ -118,20 +134,11 @@ fn write_entry_inner(
     delta: u64,
     before: u64,
 ) -> std::io::Result<()> {
-    let file = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(mmap_path)?;
+    let file = open_mmap_file(mmap_path)?;
 
     // Exclusive lock for concurrent writer safety.
     file.lock_exclusive()?;
-
-    let len = file.metadata()?.len() as usize;
-    if len < FILE_SIZE {
-        file.set_len(FILE_SIZE as u64)?;
-    }
+    ensure_mmap_size(&file)?;
 
     // SAFETY: `memmap2` requires that the file not be truncated or modified
     // unexpectedly while mapped. tokensave only ever grows this file to
@@ -318,14 +325,10 @@ pub fn run() -> std::io::Result<()> {
         return Ok(());
     }
 
-    // Ensure mmap file exists.
-    let mmap_path = dir.join(MMAP_FILENAME);
-    if !mmap_path.exists() {
-        let f = std::fs::File::create(&mmap_path)?;
-        f.set_len(FILE_SIZE as u64)?;
-    }
+    // Initialize without truncating data written by another process.
+    ensure_mmap_size(&open_mmap_file(&dir.join(MMAP_FILENAME))?)?;
 
-    let mut reader = MmapReader::open()?;
+    let mut reader = MmapReader::open_at(&dir)?;
     let mut last_idx = reader.write_idx();
     let mut entries: Vec<MonitorEntry> = Vec::new();
     let mut recent_updates: Vec<(String, String)> = Vec::new();
@@ -640,6 +643,9 @@ async fn refresh_cost_cache_from_home(
     if let Some((model, cost, _)) = models.first() {
         cache.top_model.clone_from(model);
         cache.top_model_cost = *cost;
+    } else {
+        cache.top_model.clear();
+        cache.top_model_cost = 0.0;
     }
 
     // Droid credits and raw tokens.
@@ -740,17 +746,7 @@ fn monitor_loop(
 
         // Re-read mmap for new entries.
         let _ = reader.refresh();
-        let current_idx = reader.write_idx();
-        if current_idx > *last_idx {
-            for i in *last_idx..current_idx {
-                let slot = (i as usize) % RING_CAPACITY;
-                if let Some(e) = reader.entry(slot) {
-                    push_recent_update(recent_updates, &e.project, &e.tool_name);
-                    entries.push(e);
-                }
-            }
-            *last_idx = current_idx;
-        }
+        read_new_entries(reader, last_idx, entries, recent_updates);
 
         // Refresh cost cache every 30 seconds.
         if cost_cache.is_stale() {
@@ -898,6 +894,27 @@ fn monitor_loop(
     Ok(())
 }
 
+fn read_new_entries(
+    reader: &MmapReader,
+    last_idx: &mut u64,
+    entries: &mut Vec<MonitorEntry>,
+    recent_updates: &mut Vec<(String, String)>,
+) {
+    let current_idx = reader.write_idx();
+    if current_idx <= *last_idx {
+        return;
+    }
+    let first_available = current_idx.saturating_sub(RING_CAPACITY as u64);
+    for index in (*last_idx).max(first_available)..current_idx {
+        let slot = (index % RING_CAPACITY as u64) as usize;
+        if let Some(entry) = reader.entry(slot) {
+            push_recent_update(recent_updates, &entry.project, &entry.tool_name);
+            entries.push(entry);
+        }
+    }
+    *last_idx = current_idx;
+}
+
 fn is_temp_dir_name(name: &str) -> bool {
     name.starts_with(".tmp") && name.len() > 4
 }
@@ -941,8 +958,9 @@ fn format_number(n: u64) -> String {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::{
-        cost_panel_lines, push_recent_update, refresh_cost_cache_from_home, truncate_to_chars,
-        update_color_for, CostCache,
+        cost_panel_lines, ensure_mmap_size, open_mmap_file, push_recent_update, read_new_entries,
+        refresh_cost_cache_from_home, truncate_to_chars, update_color_for, write_entry_inner,
+        CostCache, MmapReader, FILE_SIZE, MMAP_FILENAME, RING_CAPACITY,
     };
     use crate::accounting::parser::CoverageState;
     use crate::global_db::GlobalDb;
@@ -1061,6 +1079,86 @@ mod tests {
                 .any(|line| line.contains("Copilot: 900 AIU today | 1.5k 7d")),
             "Copilot usage must remain visible after terminal-width truncation: {visible_lines:?}"
         );
+    }
+
+    #[test]
+    fn mmap_initialization_extends_without_overwriting_existing_data() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join(MMAP_FILENAME);
+        ensure_mmap_size(&open_mmap_file(&path).unwrap()).unwrap();
+        assert_eq!(fs::metadata(&path).unwrap().len(), FILE_SIZE as u64);
+
+        let existing = b"existing monitor data";
+        fs::write(&path, existing).unwrap();
+        ensure_mmap_size(&open_mmap_file(&path).unwrap()).unwrap();
+        let full = fs::read(&path).unwrap();
+        assert_eq!(full.len(), FILE_SIZE);
+        assert!(full.starts_with(existing));
+
+        ensure_mmap_size(&open_mmap_file(&path).unwrap()).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), full);
+    }
+
+    #[test]
+    fn reader_only_collects_retained_entries_after_overrun() {
+        let dir = TempDir::new().unwrap();
+        let total = RING_CAPACITY as u64 + 3;
+        for index in 0..total {
+            write_entry_inner(
+                &dir.path().join(MMAP_FILENAME),
+                "TS",
+                "project",
+                "tool",
+                index,
+                0,
+            )
+            .unwrap();
+        }
+        let reader = MmapReader::open_at(dir.path()).unwrap();
+        let mut last = 0;
+        let mut entries = Vec::new();
+        let mut recent = Vec::new();
+        read_new_entries(&reader, &mut last, &mut entries, &mut recent);
+        assert_eq!(last, total);
+        assert_eq!(
+            entries.iter().map(|entry| entry.delta).collect::<Vec<_>>(),
+            (3..total).collect::<Vec<_>>()
+        );
+        read_new_entries(&reader, &mut last, &mut entries, &mut recent);
+        assert_eq!(entries.len(), RING_CAPACITY);
+    }
+
+    #[tokio::test]
+    async fn today_model_clears_after_midnight() {
+        use crate::types::CostTurn;
+
+        let dir = TempDir::new().unwrap();
+        let db = GlobalDb::open_at(&dir.path().join("global.db"))
+            .await
+            .unwrap();
+        let turn = CostTurn {
+            message_id: "yesterday".into(),
+            model: "model".into(),
+            cost_usd: 1.0,
+            timestamp: 1,
+            project_hash: String::new(),
+            session_id: String::new(),
+            input_tokens: 10,
+            output_tokens: 0,
+            cache_write_tokens: 0,
+            cache_read_tokens: 0,
+            category: String::new(),
+            tool_names: String::new(),
+            agent: "claude".into(),
+            credits: None,
+        };
+        assert!(db.insert_turn(&turn).await);
+        let mut cache = CostCache::new();
+        refresh_cost_cache_from_home(&mut cache, &db, dir.path(), 1).await;
+        assert_eq!(cache.top_model, "model");
+        refresh_cost_cache_from_home(&mut cache, &db, dir.path(), 86_400).await;
+        assert!(cache.top_model.is_empty());
+        assert_eq!(cache.top_model_cost, 0.0);
     }
 
     #[test]
