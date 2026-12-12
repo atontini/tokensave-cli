@@ -334,6 +334,49 @@ fn link_dir(target: &Path, link: &Path) -> bool {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn an_index_marker_must_be_a_regular_file() {
+    use std::os::unix::fs::symlink;
+
+    let home = TempDir::new().expect("home");
+    let project = TempDir::new().expect("project");
+    let state = tokensave::config::get_tokensave_dir(project.path());
+    fs::create_dir_all(&state).expect("state directory");
+    let sentinel = project.path().join("sentinel");
+    touch(&sentinel, "user data");
+    symlink(&sentinel, state.join("tokensave.db")).expect("link marker");
+
+    let plan = purge::plan(&project_request(home.path(), project.path()));
+    assert!(plan.removals.is_empty());
+    assert!(purge::execute_removals(&plan).removed.is_empty());
+    assert_eq!(fs::read_to_string(sentinel).unwrap(), "user data");
+}
+
+#[test]
+fn a_changed_project_ancestor_blocks_a_planned_removal() {
+    let home = TempDir::new().expect("home");
+    let parent = TempDir::new().expect("parent");
+    let original = parent.path().join("project");
+    let state = tokensave::config::get_tokensave_dir(&original);
+    touch(&state.join("tokensave.db"), "index");
+    let plan = purge::plan(&project_request(home.path(), &original));
+    assert_eq!(plan.removals.len(), 1);
+    fs::rename(&original, parent.path().join("original")).expect("move project");
+
+    let outside = TempDir::new().expect("outside");
+    let sentinel = tokensave::config::get_tokensave_dir(outside.path()).join("tokensave.db");
+    touch(&sentinel, "outside data");
+    if !link_dir(outside.path(), &original) {
+        eprintln!("skipping: cannot create a directory link here");
+        return;
+    }
+
+    let report = purge::execute_removals(&plan);
+    assert_eq!(report.failed.len(), 1);
+    assert_eq!(fs::read_to_string(sentinel).unwrap(), "outside data");
+}
+
 #[test]
 fn a_linked_project_state_directory_is_not_followed() {
     let home = TempDir::new().expect("home");
