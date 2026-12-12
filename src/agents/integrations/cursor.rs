@@ -114,13 +114,7 @@ impl AgentIntegration for CursorIntegration {
                 .filter_map(serde_json::Value::as_array_mut)
             {
                 let before = entries.len();
-                entries.retain(|entry| {
-                    ![HOOK_PRE_TOOL, HOOK_STOP, HOOK_PROMPT]
-                        .into_iter()
-                        .any(|subcommand| {
-                            crate::agents::uninstall::is_tokensave_hook(entry, subcommand)
-                        })
-                });
+                entries.retain(|entry| !is_tokensave_hook_entry(entry));
                 changed |= entries.len() != before;
             }
             changed
@@ -160,7 +154,7 @@ fn cursor_hooks_path(home: &Path) -> PathBuf {
 }
 
 fn hook_command(tokensave_bin: &str, subcommand: &str) -> String {
-    format!("{tokensave_bin} {subcommand}")
+    super::shell_hook_command(tokensave_bin, subcommand)
 }
 
 fn cursor_has_mcp(home: &Path) -> bool {
@@ -175,10 +169,9 @@ fn cursor_has_mcp(home: &Path) -> bool {
 }
 
 fn is_tokensave_hook_entry(entry: &serde_json::Value) -> bool {
-    entry
-        .get("command")
-        .and_then(|v| v.as_str())
-        .is_some_and(|c| c.contains("tokensave"))
+    [HOOK_PRE_TOOL, HOOK_STOP, HOOK_PROMPT]
+        .into_iter()
+        .any(|subcommand| crate::agents::uninstall::is_tokensave_hook(entry, subcommand))
 }
 
 fn install_hooks(hooks_path: &Path, tokensave_bin: &str) -> Result<()> {
@@ -257,7 +250,7 @@ fn upsert_hook_entry(
         let Some(cmd) = entry.get("command").and_then(|v| v.as_str()) else {
             continue;
         };
-        if !cmd.contains("tokensave") || !cmd.contains(subcommand) {
+        if crate::agents::uninstall::tokensave_hook_binary(entry, subcommand, true).is_none() {
             continue;
         }
         let matcher_ok =

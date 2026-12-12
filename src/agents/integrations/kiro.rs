@@ -240,7 +240,7 @@ fn mcp_server_entry(tokensave_bin: &str) -> serde_json::Value {
 }
 
 fn hook_command(tokensave_bin: &str, subcommand: &str) -> String {
-    format!("{tokensave_bin} {subcommand}")
+    super::shell_hook_command(tokensave_bin, subcommand)
 }
 
 /// Converts a filesystem path to a percent-encoded `file://` URI.
@@ -970,5 +970,35 @@ fn doctor_check_default_agent(dc: &mut DoctorCounters, home: &Path) {
         None => dc.warn(
             "Kiro default agent is not set; tokensave hooks run only when the tokensave agent is selected",
         ),
+    }
+}
+
+#[cfg(all(test, unix))]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn generated_hook_runs_an_executable_with_spaces_in_its_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let tools = dir.path().join("My Team's Tools");
+        std::fs::create_dir(&tools).unwrap();
+        let executable = tools.join("tokensave");
+        std::fs::write(&executable, "#!/bin/sh\nprintf '%s' \"$1\"\n").unwrap();
+        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let command = hook_command(executable.to_str().unwrap(), KIRO_PRE_TOOL_HOOK);
+        let output = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(&command)
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        assert_eq!(output.stdout, KIRO_PRE_TOOL_HOOK.as_bytes());
+        let entry = serde_json::json!({"command": command});
+        assert!(crate::agents::uninstall::is_tokensave_hook(
+            &entry,
+            KIRO_PRE_TOOL_HOOK
+        ));
     }
 }

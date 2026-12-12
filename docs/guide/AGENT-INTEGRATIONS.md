@@ -56,6 +56,8 @@ Global OMP installs target the profile reported by bare `omp config path`, writi
 
 All changes are idempotent -- safe to run again after upgrading. After agent setup, you'll be offered global git post-commit and post-checkout hooks. `tokensave uninstall` removes those hooks along with the agent integrations; pass `--keep-git-hooks` to leave them, or manage them on their own with `tokensave githooks`. `uninstall` keeps every index and setting; to delete those as well, see [Uninstalling](INSTALLATION.md#uninstalling).
 
+Set `manage_rules = false` in `~/.tokensave/config.toml` or `TOKENSAVE_MANAGE_RULES=0` for one run to keep both dedicated rules files and shared rules blocks under your control. When TokenSave manages rules, uninstall keeps your text below the marker in a dedicated rules file and only removes TokenSave's handlers from shared hook groups.
+
 ## Tool approvals
 
 Fresh installations auto-approve only classified read-only tools where per-tool approval is available. Write-capable tools remain available through the agent's confirmation flow.

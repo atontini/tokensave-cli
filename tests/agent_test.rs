@@ -443,6 +443,38 @@ fn test_cursor_install_preserves_foreign_hooks() {
 }
 
 #[test]
+fn cursor_hooks_handle_spaced_paths_without_claiming_unrelated_commands() {
+    let dir = TempDir::new().unwrap();
+    let mut ctx = make_install_ctx(dir.path());
+    let bin = dir.path().join("Custom Tools").join("tokensave");
+    ctx.tokensave_bin = bin.to_string_lossy().to_string();
+    let path = dir.path().join(".cursor").join("hooks.json");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let other = serde_json::json!({"command": "tokensave-lint hook-pre-tool-use"});
+    let config = serde_json::json!({"version": 1, "hooks": {"preToolUse": [other]}});
+    std::fs::write(&path, config.to_string()).unwrap();
+    for _ in 0..2 {
+        CursorIntegration.install(&ctx).unwrap();
+    }
+
+    let hooks = load_json_file(&path);
+    let entries = hooks["hooks"]["preToolUse"].as_array().unwrap();
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[0], other);
+    let quote = if cfg!(windows) { '"' } else { '\'' };
+    assert_eq!(
+        entries[1]["command"],
+        format!("{quote}{}{quote} hook-pre-tool-use", bin.display())
+    );
+
+    CursorIntegration.uninstall(&ctx).unwrap();
+    assert_eq!(
+        load_json_file(&path)["hooks"]["preToolUse"],
+        serde_json::json!([other])
+    );
+}
+
+#[test]
 fn test_cursor_uninstall_removes_only_tokensave_hooks() {
     let dir = TempDir::new().unwrap();
     let home = dir.path();

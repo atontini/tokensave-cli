@@ -454,16 +454,20 @@ fn find_hook_handler<'a>(
     event: &str,
 ) -> Option<&'a serde_json::Value> {
     let handlers = wrapper.get("hooks")?.as_array()?;
-    if event == claude_settings::SESSION_START {
-        return handlers.iter().find(|handler| {
-            crate::agents::uninstall::is_tokensave_hook(handler, SESSION_START_SUBCOMMAND)
-        });
-    }
-    handlers.iter().find(|handler| {
-        handler["command"]
-            .as_str()
-            .is_some_and(|c| c.contains("tokensave"))
-    })
+    handlers
+        .iter()
+        .find(|handler| is_claude_hook_for_repair(handler, event))
+}
+
+fn is_claude_hook_for_repair(handler: &serde_json::Value, event: &str) -> bool {
+    use crate::agents::uninstall::{is_tokensave_command, tokensave_hook_binary};
+
+    tokensave_hook_binary(handler, expected_hook_subcommand(event), true).is_some()
+        || (event != claude_settings::SESSION_START
+            && handler["args"]
+                .as_array()
+                .is_some_and(|args| args.len() == 1)
+            && is_tokensave_command(handler["command"].as_str()))
 }
 
 /// Parse a hook inner-entry into `(bin, subcommand)`.
@@ -478,11 +482,9 @@ fn parse_hook_command(cmd_entry: &serde_json::Value) -> Option<(String, String)>
         let sub = args.iter().find_map(|v| v.as_str()).unwrap_or("");
         return Some((command.to_string(), sub.to_string()));
     }
-    // Legacy single-string shape — best-effort split on first space.
-    let mut parts = command.splitn(2, char::is_whitespace);
-    let bin = parts.next().unwrap_or("").to_string();
-    let sub = parts.next().unwrap_or("").to_string();
-    Some((bin, sub))
+    let (binary, subcommand) = command.trim_end().rsplit_once(char::is_whitespace)?;
+    let binary = binary.trim_end().trim_matches(['\'', '"']);
+    Some((binary.to_string(), subcommand.to_string()))
 }
 
 /// Find the first tokensave hook entry under an event and return
@@ -551,32 +553,42 @@ fn install_permissions(settings: &mut serde_json::Value, tool_permissions: &[Str
     settings["permissions"]["allow"] = serde_json::Value::Array(allow);
 }
 
+fn clean_local_mcp_config(path: &Path) {
+    let Ok(contents) = std::fs::read_to_string(path) else {
+        return;
+    };
+    let Ok(mut config) = serde_json::from_str::<serde_json::Value>(&contents) else {
+        return;
+    };
+    let Some(servers) = config
+        .get_mut("mcpServers")
+        .and_then(serde_json::Value::as_object_mut)
+    else {
+        return;
+    };
+    if servers.remove("tokensave").is_none() {
+        return;
+    }
+
+    if servers.is_empty() && config.as_object().is_some_and(|root| root.len() == 1) {
+        if std::fs::remove_file(path).is_ok() {
+            crate::agent_note!(
+                "\x1b[32m✔\x1b[0m Removed local .mcp.json (using global config only)"
+            );
+        }
+    } else if backup_and_write_json(path, &config) {
+        crate::agent_note!(
+            "\x1b[32m✔\x1b[0m Removed tokensave from local .mcp.json (using global config only)"
+        );
+    }
+}
+
 /// Clean up local project config (.mcp.json and settings.local.json).
 fn install_clean_local_config() {
     let project_path = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
 
     let mcp_json_path = project_path.join(".mcp.json");
-    if mcp_json_path.exists() {
-        if let Ok(contents) = std::fs::read_to_string(&mcp_json_path) {
-            if let Ok(mut mcp_val) = serde_json::from_str::<serde_json::Value>(&contents) {
-                if let Some(servers) = mcp_val
-                    .get_mut("mcpServers")
-                    .and_then(|v| v.as_object_mut())
-                {
-                    if servers.remove("tokensave").is_some() {
-                        if servers.is_empty() {
-                            std::fs::remove_file(&mcp_json_path).ok();
-                            crate::agent_note!(
-                                "\x1b[32m✔\x1b[0m Removed local .mcp.json (using global config only)"
-                            );
-                        } else if backup_and_write_json(&mcp_json_path, &mcp_val) {
-                            crate::agent_note!("\x1b[32m✔\x1b[0m Removed tokensave from local .mcp.json (using global config only)");
-                        }
-                    }
-                }
-            }
-        }
-    }
+    clean_local_mcp_config(&mcp_json_path);
 
     let local_settings_path = project_path.join(".claude").join("settings.local.json");
     if local_settings_path.exists() {
@@ -748,65 +760,26 @@ fn uninstall_hook(settings: &mut serde_json::Value) -> bool {
 
 /// Remove tokensave entries from a single hook event. Returns true if modified.
 fn uninstall_single_hook(settings: &mut serde_json::Value, event: &str) -> bool {
-    if event == claude_settings::SESSION_START {
-        let changed = crate::agents::uninstall::remove_grouped_hooks(
-            settings,
-            event,
-            SESSION_START_SUBCOMMAND,
-        );
-        if changed
-            && settings["hooks"][event]
-                .as_array()
-                .is_some_and(Vec::is_empty)
-        {
-            if let Some(hooks) = settings["hooks"].as_object_mut() {
-                hooks.remove(event);
-                if hooks.is_empty() {
-                    settings
-                        .as_object_mut()
-                        .map(|config| config.remove("hooks"));
-                }
-            }
-        }
-        return changed;
-    }
-    let Some(arr) = settings["hooks"][event].as_array().cloned() else {
-        return false;
-    };
-    let filtered: Vec<serde_json::Value> = arr
-        .into_iter()
-        .filter(|h| {
-            !h.get("hooks")
-                .and_then(|a| a.as_array())
-                .is_some_and(|arr| {
-                    arr.iter().any(|entry| {
-                        entry
-                            .get("command")
-                            .and_then(|c| c.as_str())
-                            .is_some_and(|c| c.contains("tokensave"))
-                    })
-                })
-        })
-        .collect();
-    if filtered.len()
-        >= settings["hooks"][event]
+    let changed = crate::agents::uninstall::remove_grouped_hooks(
+        settings,
+        event,
+        expected_hook_subcommand(event),
+    );
+    if changed
+        && settings["hooks"][event]
             .as_array()
-            .map_or(0, std::vec::Vec::len)
+            .is_some_and(Vec::is_empty)
     {
-        return false;
-    }
-    if filtered.is_empty() {
-        if let Some(hooks) = settings.get_mut("hooks").and_then(|v| v.as_object_mut()) {
+        if let Some(hooks) = settings["hooks"].as_object_mut() {
             hooks.remove(event);
             if hooks.is_empty() {
-                settings.as_object_mut().map(|o| o.remove("hooks"));
+                settings
+                    .as_object_mut()
+                    .map(|config| config.remove("hooks"));
             }
         }
-    } else {
-        settings["hooks"][event] = serde_json::Value::Array(filtered);
     }
-    crate::agent_note!("\x1b[32m✔\x1b[0m Removed {event} hook");
-    true
+    changed
 }
 
 /// Remove tokensave tool permissions. Returns true if modified.
@@ -1127,8 +1100,7 @@ fn doctor_check_single_hook(dc: &mut DoctorCounters, settings: &serde_json::Valu
 ///
 /// Bin resolution per event:
 /// - missing → use `current_exe()`
-/// - legacy single-string shape → use `current_exe()` (the embedded path
-///   cannot be parsed unambiguously when it contains spaces — issue #81)
+/// - legacy single-string shape → reuse an existing binary, or use `current_exe()`
 /// - modern shape with wrong subcommand → reuse the existing bin
 fn doctor_fix_hooks(dc: &mut DoctorCounters, settings_path: &Path, settings: &serde_json::Value) {
     let current_exe = std::env::current_exe()
@@ -1160,7 +1132,7 @@ fn doctor_fix_hooks(dc: &mut DoctorCounters, settings_path: &Path, settings: &se
         let bin = match &current {
             // Modern shape with wrong subcommand or stale matcher: keep user's bin path.
             Some((b, _, false)) => Some(b.clone()),
-            // Legacy shape or missing: only repair if we know our own path.
+            Some((b, _, true)) if Path::new(b).is_file() => Some(b.clone()),
             _ => current_exe.clone(),
         };
         let Some(bin) = bin else {
@@ -1168,7 +1140,9 @@ fn doctor_fix_hooks(dc: &mut DoctorCounters, settings_path: &Path, settings: &se
         };
 
         if current.is_some() {
-            uninstall_single_hook(&mut settings, event);
+            crate::agents::uninstall::remove_grouped_hooks_matching(&mut settings, event, |hook| {
+                is_claude_hook_for_repair(hook, event)
+            });
         }
         let repaired_matcher =
             expected_matcher.map(|m| merged_hook_matcher(installed_matcher.as_deref(), m));
@@ -1446,8 +1420,44 @@ fn normalize_and_backfill_settings_file(path: &Path) {
     let Some(bin) = extract_tokensave_bin_from_hooks(&settings) else {
         return;
     };
+    let bin = if Path::new(&bin).is_file() || !bin.contains('/') {
+        bin
+    } else {
+        crate::agents::which_tokensave().unwrap_or(bin)
+    };
     let before = serde_json::to_string(&settings).unwrap_or_default();
     normalize_hook_command_paths(&mut settings);
+    for event in claude_settings::HOOK_EVENTS {
+        let subcommand = expected_hook_subcommand(event);
+        for wrapper in settings
+            .get_mut("hooks")
+            .and_then(|hooks| hooks.get_mut(event))
+            .and_then(serde_json::Value::as_array_mut)
+            .into_iter()
+            .flatten()
+        {
+            for hook in wrapper
+                .get_mut("hooks")
+                .and_then(serde_json::Value::as_array_mut)
+                .into_iter()
+                .flatten()
+            {
+                if hook.get("args").is_none() {
+                    if let Some(legacy) =
+                        crate::agents::uninstall::tokensave_hook_binary(hook, subcommand, true)
+                    {
+                        let executable = if Path::new(legacy.as_ref()).is_file() {
+                            legacy.as_ref()
+                        } else {
+                            &bin
+                        };
+                        hook["command"] = json!(executable);
+                        hook["args"] = json!([subcommand]);
+                    }
+                }
+            }
+        }
+    }
     install_hook_quiet(&mut settings, &bin);
     let after = serde_json::to_string(&settings).unwrap_or_default();
     if before != after {
@@ -1458,13 +1468,15 @@ fn normalize_and_backfill_settings_file(path: &Path) {
 /// Rewrite any tokensave hook command containing a backslash to use forward
 /// slashes. Fixes pre-v4.0.x Windows installs where backslashed paths got
 /// mangled by `bash -c` (e.g. `C:\Users\...` → `C:Users...` — see issue #38).
-/// Only touches commands that mention `tokensave` so unrelated hooks are left
-/// alone.
+/// Only normalizes recognized TokenSave handlers.
 fn normalize_hook_command_paths(settings: &mut serde_json::Value) {
     let Some(hooks) = settings.get_mut("hooks").and_then(|v| v.as_object_mut()) else {
         return;
     };
     for (event, entries) in hooks {
+        if !claude_settings::HOOK_EVENTS.contains(&event.as_str()) {
+            continue;
+        }
         let Some(arr) = entries.as_array_mut() else {
             continue;
         };
@@ -1473,9 +1485,7 @@ fn normalize_hook_command_paths(settings: &mut serde_json::Value) {
                 continue;
             };
             for cmd in cmds.iter_mut() {
-                if event == claude_settings::SESSION_START
-                    && !crate::agents::uninstall::is_tokensave_hook(cmd, SESSION_START_SUBCOMMAND)
-                {
+                if !is_claude_hook_for_repair(cmd, event) {
                     continue;
                 }
                 let Some(command_val) = cmd.get_mut("command") else {
@@ -1484,7 +1494,7 @@ fn normalize_hook_command_paths(settings: &mut serde_json::Value) {
                 let Some(command) = command_val.as_str() else {
                     continue;
                 };
-                if command.contains("tokensave") && command.contains('\\') {
+                if command.contains('\\') {
                     *command_val = serde_json::Value::String(command.replace('\\', "/"));
                 }
             }
@@ -1494,37 +1504,22 @@ fn normalize_hook_command_paths(settings: &mut serde_json::Value) {
 
 /// Extracts the tokensave binary path from any existing hook command.
 ///
-/// Scans all hook events for a command containing "tokensave" and returns
-/// the binary path. Handles both the modern `{command, args}` shape and the
-/// legacy single-string shape. Returns `None` if no tokensave hook is found.
+/// Extract the executable from an installed hook, including legacy commands
+/// with an unquoted executable path containing spaces.
 fn extract_tokensave_bin_from_hooks(settings: &serde_json::Value) -> Option<String> {
     let hooks = settings.get("hooks")?.as_object()?;
     for (event, entries) in hooks {
-        let Some(arr) = entries.as_array() else {
+        if !claude_settings::HOOK_EVENTS.contains(&event.as_str()) {
             continue;
-        };
-        for entry in arr {
-            let Some(cmds) = entry.get("hooks").and_then(|a| a.as_array()) else {
-                continue;
-            };
-            for cmd in cmds {
-                if event == claude_settings::SESSION_START
-                    && !crate::agents::uninstall::is_tokensave_hook(cmd, SESSION_START_SUBCOMMAND)
+        }
+        let subcommand = expected_hook_subcommand(event);
+        for entry in entries.as_array().into_iter().flatten() {
+            for hook in entry["hooks"].as_array().into_iter().flatten() {
+                if let Some(binary) =
+                    crate::agents::uninstall::tokensave_hook_binary(hook, subcommand, true)
                 {
-                    continue;
+                    return Some(binary.replace('\\', "/"));
                 }
-                let Some(raw) = cmd.get("command").and_then(|c| c.as_str()) else {
-                    continue;
-                };
-                if !raw.contains("tokensave") {
-                    continue;
-                }
-                let bin = if cmd.get("args").is_some() {
-                    raw.to_string()
-                } else {
-                    raw.split_whitespace().next().unwrap_or(raw).to_string()
-                };
-                return Some(bin.replace('\\', "/"));
             }
         }
     }
@@ -1604,6 +1599,70 @@ mod tests {
     // -----------------------------------------------------------------------
     // Uninstall tests
     // -----------------------------------------------------------------------
+
+    #[test]
+    fn uninstall_keeps_other_handlers_in_the_same_matcher() {
+        let custom = json!({"type": "command", "command": "tokensave-lint hook-stop"});
+        let mut settings = json!({"hooks": {"Stop": [{
+            "matcher": "custom",
+            "hooks": [
+                {"type": "command", "command": "tokensave hook-stop"},
+                custom
+            ]
+        }]}});
+        assert!(uninstall_hook(&mut settings));
+        assert_eq!(settings["hooks"]["Stop"][0]["matcher"], "custom");
+        assert_eq!(settings["hooks"]["Stop"][0]["hooks"], json!([custom]));
+        assert!(!uninstall_hook(&mut settings));
+    }
+
+    #[test]
+    fn local_mcp_cleanup_preserves_other_project_configuration() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join(".mcp.json");
+        std::fs::write(&path, r#"{"mcpServers":{"tokensave":{}},"custom":true}"#).unwrap();
+        clean_local_mcp_config(&path);
+        let config: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(config, json!({"mcpServers": {}, "custom": true}));
+
+        std::fs::write(&path, r#"{"mcpServers":{"tokensave":{},"other":{}}}"#).unwrap();
+        clean_local_mcp_config(&path);
+        let config: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(config, json!({"mcpServers": {"other": {}}}));
+
+        std::fs::write(&path, r#"{"mcpServers":{"tokensave":{}}}"#).unwrap();
+        clean_local_mcp_config(&path);
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn legacy_backfill_keeps_an_existing_binary_with_spaces() {
+        let temp = tempfile::tempdir().unwrap();
+        let bin_dir = temp.path().join("Custom Tools");
+        std::fs::create_dir(&bin_dir).unwrap();
+        let binary = bin_dir.join(if cfg!(windows) {
+            "tokensave.exe"
+        } else {
+            "tokensave"
+        });
+        std::fs::write(&binary, "").unwrap();
+        let binary = binary.to_string_lossy().replace('\\', "/");
+        let settings = json!({"hooks": {"Stop": [{"hooks": [
+            {"type": "command", "command": format!("{binary} hook-stop")}
+        ]}]}});
+        let path = temp.path().join("settings.json");
+        std::fs::write(&path, settings.to_string()).unwrap();
+        normalize_and_backfill_settings_file(&path);
+        let settings: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        for event in claude_settings::HOOK_EVENTS {
+            let handler = &settings["hooks"][event][0]["hooks"][0];
+            assert_eq!(handler["command"], binary);
+            assert_eq!(handler["args"], json!([expected_hook_subcommand(event)]));
+        }
+    }
 
     #[test]
     fn uninstall_hook_removes_all_events() {
@@ -1975,11 +2034,11 @@ mod tests {
 
         let after = std::fs::read_to_string(&path).unwrap();
         let parsed: serde_json::Value = serde_json::from_str(&after).unwrap();
+        let hook = &parsed["hooks"]["Stop"][0]["hooks"][0];
+        assert_eq!(hook["args"], json!(["hook-stop"]));
         assert_eq!(
-            parsed["hooks"]["Stop"][0]["hooks"][0]["command"]
-                .as_str()
-                .unwrap(),
-            "C:/Users/u/tokensave.exe hook-stop"
+            hook["command"],
+            json!(crate::agents::which_tokensave().unwrap())
         );
         // All managed events should now be present.
         assert!(parsed["hooks"]["PreToolUse"].is_array());
@@ -2029,11 +2088,13 @@ mod tests {
     #[test]
     fn doctor_passes_when_user_prompt_submit_present() {
         let mut dc = DoctorCounters::new();
-        let bin = std::env::current_exe()
-            .unwrap()
-            .to_str()
-            .unwrap()
-            .to_string();
+        let temp = tempfile::tempdir().unwrap();
+        let bin = temp.path().join(if cfg!(windows) {
+            "tokensave.exe"
+        } else {
+            "tokensave"
+        });
+        std::fs::write(&bin, "").unwrap();
         let settings = json!({
             "hooks": {
                 "UserPromptSubmit": [{

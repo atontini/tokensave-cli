@@ -1,5 +1,6 @@
 //! Read-only integration inventory and checked application of its changes.
 
+use std::borrow::Cow;
 use std::fmt::Write as _;
 use std::fs;
 use std::io::{self, Read, Write};
@@ -510,29 +511,72 @@ pub(crate) fn is_tokensave_command(command: Option<&str>) -> bool {
 }
 
 pub(crate) fn is_tokensave_hook(entry: &Value, subcommand: &str) -> bool {
-    let Some(command) = entry.get("command").and_then(Value::as_str) else {
-        return false;
-    };
-    if let Some(args) = entry.get("args").and_then(Value::as_array) {
-        return args.len() == 1
+    tokensave_hook_binary(entry, subcommand, false).is_some()
+}
+
+pub(crate) fn tokensave_hook_binary<'a>(
+    entry: &'a Value,
+    subcommand: &str,
+    allow_unquoted_path: bool,
+) -> Option<Cow<'a, str>> {
+    let command = entry.get("command")?.as_str()?;
+    if let Some(args) = entry.get("args") {
+        let args = args.as_array()?;
+        return (args.len() == 1
             && args[0].as_str() == Some(subcommand)
-            && is_tokensave_command(Some(command));
+            && is_tokensave_command(Some(command)))
+        .then_some(Cow::Borrowed(command));
     }
-    command
-        .trim_end()
-        .rsplit_once(char::is_whitespace)
-        .is_some_and(|(bin, sub)| {
-            let bin = bin.trim_end();
-            let quoted = (bin.starts_with('"') && bin.ends_with('"'))
-                || (bin.starts_with('\'') && bin.ends_with('\''));
-            sub == subcommand
-                && (quoted || !bin.contains(char::is_whitespace))
-                && !bin.contains([';', '|', '&', '`'])
-                && is_tokensave_command(Some(bin))
-        })
+    let (binary, actual_subcommand) = command.trim_end().rsplit_once(char::is_whitespace)?;
+    if actual_subcommand != subcommand {
+        return None;
+    }
+    let binary = binary.trim_end();
+    let bare = if let Some(inner) = binary.strip_prefix('\'').and_then(|b| b.strip_suffix('\'')) {
+        // The POSIX formatter encodes an apostrophe by closing the quoted
+        // word, escaping the apostrophe, and reopening the quoted word.
+        let escaped_quote = super::constants::POSIX_QUOTED_APOSTROPHE;
+        if inner.split(escaped_quote).any(|part| part.contains('\'')) {
+            return None;
+        }
+        if inner.contains(escaped_quote) {
+            Cow::Owned(inner.replace(escaped_quote, "'"))
+        } else {
+            Cow::Borrowed(inner)
+        }
+    } else if let Some(inner) = binary.strip_prefix('"').and_then(|b| b.strip_suffix('"')) {
+        if inner.contains('"') {
+            return None;
+        }
+        Cow::Borrowed(inner)
+    } else {
+        if binary.contains([';', '|', '&', '`', '"', '\'']) {
+            return None;
+        }
+        if let Some((first, _)) = binary.split_once(char::is_whitespace) {
+            let absolute = Path::new(binary).is_absolute()
+                || matches!(
+                    binary.as_bytes(),
+                    [b'A'..=b'Z' | b'a'..=b'z', b':', b'/' | b'\\', ..]
+                );
+            if !allow_unquoted_path || !absolute || Path::new(first).is_file() {
+                return None;
+            }
+        }
+        Cow::Borrowed(binary)
+    };
+    is_tokensave_command(Some(&bare)).then_some(bare)
 }
 
 pub(crate) fn remove_grouped_hooks(config: &mut Value, event: &str, subcommand: &str) -> bool {
+    remove_grouped_hooks_matching(config, event, |hook| is_tokensave_hook(hook, subcommand))
+}
+
+pub(crate) fn remove_grouped_hooks_matching(
+    config: &mut Value,
+    event: &str,
+    matches_hook: impl Fn(&Value) -> bool,
+) -> bool {
     let Some(groups) = config
         .get_mut("hooks")
         .and_then(|hooks| hooks.get_mut(event))
@@ -546,7 +590,7 @@ pub(crate) fn remove_grouped_hooks(config: &mut Value, event: &str, subcommand: 
             return true;
         };
         let before = hooks.len();
-        hooks.retain(|hook| !is_tokensave_hook(hook, subcommand));
+        hooks.retain(|hook| !matches_hook(hook));
         changed |= before != hooks.len();
         before == hooks.len()
             || !hooks.is_empty()

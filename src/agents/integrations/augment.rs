@@ -186,18 +186,6 @@ fn install_prompt_rules(rules_path: &Path) -> Result<()> {
 /// like the file tokensave wrote (guards against deleting a user-authored
 /// `tokensave.md` rule that happens to share the name).
 fn uninstall_prompt_rules(rules_path: &Path) {
-    if !rules_path.exists() {
-        return;
-    }
-    if let Ok(contents) = std::fs::read_to_string(rules_path) {
-        if !contents.contains("tokensave") {
-            crate::agent_note!(
-                "  {} does not contain tokensave rules, skipping",
-                rules_path.display()
-            );
-            return;
-        }
-    }
     remove_managed_rules_file(rules_path);
 }
 

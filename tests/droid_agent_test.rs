@@ -596,6 +596,42 @@ fn test_install_hook_idempotent() {
 }
 
 #[test]
+fn reinstall_replaces_a_missing_spaced_binary_and_preserves_a_valid_custom_hook() {
+    let dir = TempDir::new().unwrap();
+    let mut ctx = make_ctx(dir.path());
+    let filename = if cfg!(windows) {
+        "tokensave.exe"
+    } else {
+        "tokensave"
+    };
+    let old = dir.path().join("Old Tools").join(filename);
+    let new = dir.path().join("New Tools").join(filename);
+    for binary in [&old, &new] {
+        std::fs::create_dir_all(binary.parent().unwrap()).unwrap();
+        std::fs::write(binary, "").unwrap();
+    }
+    ctx.tokensave_bin = old.to_string_lossy().to_string();
+    DroidIntegration.install(&ctx).unwrap();
+    let path = settings_path(dir.path());
+    let installed = read_json(&path);
+
+    ctx.tokensave_bin = new.to_string_lossy().to_string();
+    DroidIntegration.install(&ctx).unwrap();
+    assert_eq!(read_json(&path), installed);
+
+    std::fs::remove_file(old).unwrap();
+    DroidIntegration.install(&ctx).unwrap();
+    let repaired = read_json(&path);
+    let entries = repaired["hooks"]["PreToolUse"].as_array().unwrap();
+    assert_eq!(entries.len(), 1);
+    let quote = if cfg!(windows) { '"' } else { '\'' };
+    let expected = format!("{quote}{}{quote} hook-droid-pre-tool-use", new.display());
+    assert_eq!(entries[0]["hooks"][0]["command"], expected);
+    DroidIntegration.install(&ctx).unwrap();
+    assert_eq!(read_json(&path), repaired);
+}
+
+#[test]
 fn test_install_migrates_stale_execute_only_matcher() {
     // An install written by an older tokensave used the `Execute`-only matcher.
     // Re-installing must upgrade it in place to `^(Execute|Grep|Task)$`, not leave a

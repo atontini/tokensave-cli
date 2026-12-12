@@ -576,32 +576,30 @@ fn strip_jsonc_comments(input: &str) -> String {
 /// Removes trailing commas that appear immediately before `}` or `]` (with
 /// optional whitespace/newlines in between).
 fn remove_trailing_commas(input: &str) -> String {
-    // We scan for comma, optional whitespace, then `}` or `]`.
-    let bytes = input.as_bytes();
-    let len = bytes.len();
-    let mut out = Vec::with_capacity(len);
-    let mut i = 0;
-
-    while i < len {
-        if bytes[i] == b',' {
-            // Peek ahead past whitespace.
-            let mut j = i + 1;
-            while j < len
-                && (bytes[j] == b' ' || bytes[j] == b'\t' || bytes[j] == b'\n' || bytes[j] == b'\r')
-            {
-                j += 1;
+    let mut out = String::with_capacity(input.len());
+    let mut in_string = false;
+    let mut escaped = false;
+    for (index, ch) in input.char_indices() {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_string = false;
             }
-            if j < len && (bytes[j] == b'}' || bytes[j] == b']') {
-                // Skip the comma; whitespace will be included normally.
-                i += 1;
-                continue;
-            }
+        } else if ch == '"' {
+            in_string = true;
+        } else if ch == ','
+            && input[index + 1..]
+                .trim_start_matches([' ', '\t', '\n', '\r'])
+                .starts_with(['}', ']'])
+        {
+            continue;
         }
-        out.push(bytes[i]);
-        i += 1;
+        out.push(ch);
     }
-
-    String::from_utf8(out).unwrap_or_else(|_| input.to_string())
+    out
 }
 
 /// Load a JSONC file for **editing**. Unlike [`load_jsonc_file`], this returns
@@ -878,6 +876,18 @@ mod jsonc_tests {
     }
 
     #[test]
+    fn jsonc_trailing_comma_cleanup_preserves_string_contents() {
+        let input = r#"{
+            // The punctuation inside both strings must survive.
+            "path": "雪, }",
+            "nested": ["quote: \" and backslash: \\, ]",],
+        }"#;
+        let parsed = parse_jsonc(input);
+        assert_eq!(parsed["path"], "雪, }");
+        assert_eq!(parsed["nested"][0], "quote: \" and backslash: \\, ]");
+    }
+
+    #[test]
     fn parse_jsonc_trailing_comma_with_whitespace() {
         let input = "{\n  \"a\": 1  ,\n}";
         let v = parse_jsonc(input);
@@ -891,13 +901,16 @@ mod jsonc_tests {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod safe_config_tests {
+    #[cfg(unix)]
+    use crate::agents::fs::MAX_SYMLINK_HOPS;
     use crate::agents::fs::{
         backup_and_write_json, backup_config_file, json_file_is_current, load_json_file,
         load_json_file_strict, load_jsonc_file_strict, safe_write_json_file, safe_write_text_file,
-        write_json_file, MAX_SYMLINK_HOPS,
+        write_json_file,
     };
     use crate::agents::rules::{remove_legacy_rules_block, remove_managed_rules_file};
     use std::fs;
+    #[cfg(unix)]
     use std::path::{Path, PathBuf};
 
     /// Create a temp directory that is cleaned up on drop.
@@ -1459,7 +1472,7 @@ mod safe_config_tests {
         let link_dir = tmpdir();
         let target_dir = tmpdir();
         let target = target_dir.path().join("dotfiles_tokensave.md");
-        fs::write(&target, "old rules").unwrap();
+        crate::agents::rules::write_managed_rules_file(&target, "old rules").unwrap();
 
         let link = link_dir.path().join("tokensave.md");
         symlink(&target, &link).unwrap();
@@ -1483,7 +1496,7 @@ mod safe_config_tests {
         let rules_dir = dir.path().join("rules");
         fs::create_dir_all(&rules_dir).unwrap();
         let path = rules_dir.join("tokensave.md");
-        fs::write(&path, "rules").unwrap();
+        crate::agents::rules::write_managed_rules_file(&path, "rules").unwrap();
 
         remove_managed_rules_file(&path);
 
