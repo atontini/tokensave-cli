@@ -683,7 +683,7 @@ fn replace_windows(
             if let Some(prev) = previous_version {
                 record_previous_version_value(prev);
             }
-            record_windows_upgrade_result(bin_dir, &Ok(()));
+            clear_windows_upgrade_failure(bin_dir);
             drop(lock_guard);
 
             if fs::remove_file(&backup_path).is_err() {
@@ -931,14 +931,18 @@ impl Drop for DeferredStage<'_> {
 }
 
 #[cfg(windows)]
+pub(super) fn clear_windows_upgrade_failure(bin_dir: &Path) {
+    let path = bin_dir.join(super::constants::WINDOWS_UPGRADE_FAILURE_FILENAME);
+    let _ = fs::remove_file(path);
+}
+
+#[cfg(windows)]
 fn record_windows_upgrade_result(bin_dir: &Path, result: &Result<()>) {
     use super::constants::{WINDOWS_UPGRADE_FAILURE_BYTES, WINDOWS_UPGRADE_FAILURE_FILENAME};
 
     let path = bin_dir.join(WINDOWS_UPGRADE_FAILURE_FILENAME);
     match result {
-        Ok(()) => {
-            let _ = fs::remove_file(path);
-        }
+        Ok(()) => clear_windows_upgrade_failure(bin_dir),
         Err(error) => {
             let message = error.to_string();
             let end = message.floor_char_boundary(WINDOWS_UPGRADE_FAILURE_BYTES);
@@ -1066,21 +1070,31 @@ pub fn run_windows_upgrade_worker() -> Result<()> {
 
 #[cfg(windows)]
 fn complete_windows_upgrade_job(job: &WorkerJob, bin_dir: &Path) -> Result<()> {
-    let result = finish_windows_upgrade(job, bin_dir);
-    if job.staged.is_some() {
-        record_windows_upgrade_result(bin_dir, &result);
-    }
-    result
-}
-
-#[cfg(windows)]
-fn finish_windows_upgrade(job: &WorkerJob, bin_dir: &Path) -> Result<()> {
-    use super::constants::WINDOWS_POLL_INTERVAL;
     use std::time::Instant;
 
     let timeout = worker_timeout();
     let deadline = Instant::now() + timeout;
-    let _lock_guard = acquire_windows_upgrade_lock(bin_dir, timeout)?;
+    let mut lock_guard = None;
+    let result = acquire_windows_upgrade_lock(bin_dir, timeout).and_then(|guard| {
+        lock_guard = Some(guard);
+        finish_windows_upgrade(job, bin_dir, deadline)
+    });
+    if job.staged.is_some() {
+        record_windows_upgrade_result(bin_dir, &result);
+    }
+    drop(lock_guard);
+    result
+}
+
+#[cfg(windows)]
+fn finish_windows_upgrade(
+    job: &WorkerJob,
+    bin_dir: &Path,
+    deadline: std::time::Instant,
+) -> Result<()> {
+    use super::constants::WINDOWS_POLL_INTERVAL;
+    use std::time::Instant;
+
     wait_for_pid_exit(job.wait_pid, deadline);
 
     let Some(staged) = &job.staged else {

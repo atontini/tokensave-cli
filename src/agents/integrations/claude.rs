@@ -1468,7 +1468,7 @@ fn normalize_and_backfill_settings_file(path: &Path) {
 /// Rewrite any tokensave hook command containing a backslash to use forward
 /// slashes. Fixes pre-v4.0.x Windows installs where backslashed paths got
 /// mangled by `bash -c` (e.g. `C:\Users\...` → `C:Users...` — see issue #38).
-/// Only normalizes recognized TokenSave handlers.
+/// Only normalizes recognized `TokenSave` handlers.
 fn normalize_hook_command_paths(settings: &mut serde_json::Value) {
     let Some(hooks) = settings.get_mut("hooks").and_then(|v| v.as_object_mut()) else {
         return;

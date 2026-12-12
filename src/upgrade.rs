@@ -599,6 +599,10 @@ fn replace_verified_standalone(path: &Path, published: &Path, staged: &Path) -> 
     {
         verify_standalone_bytes(path, published)?;
         self_replace::self_replace(staged).map_err(io_err("binary replacement failed"))?;
+        #[cfg(windows)]
+        if let Some(bin_dir) = path.parent() {
+            replace::clear_windows_upgrade_failure(bin_dir);
+        }
     }
     record_previous_version();
     Ok(())

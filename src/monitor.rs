@@ -1157,7 +1157,7 @@ mod tests {
         refresh_cost_cache_from_home(&mut cache, &db, dir.path(), 1).await;
         assert_eq!(cache.top_model, "model");
         refresh_cost_cache_from_home(&mut cache, &db, dir.path(), 86_400).await;
-        assert!(cache.top_model.is_empty());
+        assert_eq!(cache.top_model, "");
         assert_eq!(cache.top_model_cost, 0.0);
     }
 
