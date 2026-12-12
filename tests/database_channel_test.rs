@@ -224,3 +224,30 @@ async fn opening_an_empty_database_records_origin() {
     };
     assert_eq!(header(&path, "PRAGMA application_id").await, expected);
 }
+
+#[test]
+fn wipe_all_reports_a_global_database_that_cannot_be_removed() {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    let home = TempDir::new().unwrap();
+    let path = tokensave::config::get_global_tokensave_dir(home.path()).join("global.db");
+    std::fs::create_dir_all(&path).unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_tokensave"))
+        .args(["wipe", "--all"])
+        .current_dir(home.path())
+        .env("HOME", home.path())
+        .env("USERPROFILE", home.path())
+        .env("TOKENSAVE_SKIP_AGENT_MAINTENANCE", "1")
+        .stdin(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(b"go!\n").unwrap();
+    let result = child.wait_with_output().unwrap();
+    let output = String::from_utf8_lossy(&result.stderr);
+    assert!(path.is_dir());
+    assert!(output.contains("global.db"), "{output}");
+    assert!(output.contains("1 error(s)"), "{output}");
+    assert!(!output.contains("emptied global DB"), "{output}");
+}

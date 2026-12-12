@@ -140,7 +140,15 @@ async fn seeded_home() -> TempDir {
 }
 
 fn gain(home: &TempDir, args: &[&str]) -> String {
-    let output = std::process::Command::new(env!("CARGO_BIN_EXE_tokensave"))
+    gain_at(home, None, args)
+}
+
+fn gain_at(home: &TempDir, working_dir: Option<&std::path::Path>, args: &[&str]) -> String {
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_tokensave"));
+    if let Some(dir) = working_dir {
+        command.current_dir(dir);
+    }
+    let output = command
         .env("HOME", home.path())
         .env("USERPROFILE", home.path())
         .env("TOKENSAVE_UPDATE_CHECK", "off")
@@ -155,6 +163,42 @@ fn gain(home: &TempDir, args: &[&str]) -> String {
         String::from_utf8_lossy(&output.stderr)
     );
     String::from_utf8(output.stdout).expect("utf-8 stdout")
+}
+
+#[tokio::test]
+async fn gain_from_subdirectory_uses_the_initialized_project() {
+    let home = seeded_home().await;
+    let project = TempDir::new().expect("project");
+    let root = project.path().canonicalize().unwrap();
+    let ts = tokensave::tokensave::TokenSave::init(&root).await.unwrap();
+    drop(ts);
+    let child = root.join("child");
+    std::fs::create_dir(&child).unwrap();
+
+    let db_path = tokensave::config::get_global_tokensave_dir(home.path()).join("global.db");
+    let db = GlobalDb::open_at(&db_path).await.unwrap();
+    db.record_savings(
+        root.to_str().unwrap(),
+        "tokensave_context",
+        1_000,
+        10,
+        tokensave::tokensave::current_timestamp(),
+    )
+    .await;
+    drop(db);
+
+    let args = ["--range", "all", "--json"];
+    let at_root = gain_at(&home, Some(&root), &args);
+    assert_eq!(at_root, gain_at(&home, Some(&child), &args));
+    let local: serde_json::Value = serde_json::from_str(&at_root).unwrap();
+    assert_eq!(local["saved_tokens"], 990);
+    let all: serde_json::Value = serde_json::from_str(&gain_at(
+        &home,
+        Some(&child),
+        &["--all", "--range", "all", "--json"],
+    ))
+    .unwrap();
+    assert_eq!(all["saved_tokens"], 15_390);
 }
 
 #[tokio::test]

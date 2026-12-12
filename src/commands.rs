@@ -440,14 +440,27 @@ pub(crate) async fn handle_wipe(all: bool) -> tokensave::errors::Result<()> {
 
     if all {
         if let Some(global_dir) = home_tokensave.as_ref() {
-            for ext in ["db", "db-wal", "db-shm"] {
-                let p = global_dir.join(format!("global.{ext}"));
-                let _ = fs::remove_file(&p);
+            use tokensave::purge::constants::{GLOBAL_DB_FILENAME, GLOBAL_DB_SIDECARS};
+
+            let mut global_errors = 0;
+            for name in
+                std::iter::once(GLOBAL_DB_FILENAME).chain(GLOBAL_DB_SIDECARS.iter().copied())
+            {
+                let path = global_dir.join(name);
+                if let Err(error) = fs::remove_file(&path) {
+                    if error.kind() != io::ErrorKind::NotFound {
+                        global_errors += 1;
+                        eprintln!("  \x1b[31m✗\x1b[0m {} ({error})", path.display());
+                    }
+                }
             }
-            eprintln!(
-                "  \x1b[32m✔\x1b[0m emptied global DB at {}/global.db",
-                global_dir.display()
-            );
+            errors += global_errors;
+            if global_errors == 0 {
+                eprintln!(
+                    "  \x1b[32m✔\x1b[0m emptied global DB at {}",
+                    global_dir.join(GLOBAL_DB_FILENAME).display()
+                );
+            }
         }
     } else if !wiped_paths.is_empty() {
         if let Some(gdb) = tokensave::global_db::GlobalDb::open().await {
@@ -1244,9 +1257,11 @@ pub async fn handle_gain(
     let project_filter: Option<String> = if all {
         None
     } else {
-        std::env::current_dir()
-            .ok()
-            .map(|p| p.to_string_lossy().into_owned())
+        Some(
+            tokensave::config::resolve_path_with_discovery(None)
+                .to_string_lossy()
+                .into_owned(),
+        )
     };
 
     if history {

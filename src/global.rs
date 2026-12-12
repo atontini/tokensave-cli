@@ -9,7 +9,9 @@ pub(crate) async fn update_global_db(cg: &TokenSave) {
     if !tokensave::global_db::project_registration_enabled() {
         return;
     }
-    let tokens = cg.get_tokens_saved().await.unwrap_or(0);
+    let Ok(tokens) = cg.get_tokens_saved().await else {
+        return;
+    };
     if let Some(gdb) = tokensave::global_db::GlobalDb::open().await {
         let previous = gdb.get_project_tokens(cg.project_root()).await;
         gdb.upsert(cg.project_root(), tokens).await;

@@ -602,7 +602,7 @@ pub enum Commands {
         #[arg(long)]
         by_task: bool,
         /// Export format: csv or json
-        #[arg(long)]
+        #[arg(long, value_parser = ["csv", "json"])]
         export: Option<String>,
     },
     /// Find navigation turns a tokensave query could have served more cheaply
@@ -768,6 +768,17 @@ mod tests {
                 assert!(by_agent);
             }
             _ => panic!("expected Cost command"),
+        }
+    }
+
+    #[test]
+    fn cost_export_rejects_unknown_formats() {
+        let result = Cli::try_parse_from(["tokensave", "cost", "--export", "invalid"]);
+        assert!(
+            matches!(result, Err(error) if error.kind() == clap::error::ErrorKind::InvalidValue)
+        );
+        for format in ["csv", "json"] {
+            assert!(Cli::try_parse_from(["tokensave", "cost", "--export", format]).is_ok());
         }
     }
 

@@ -91,6 +91,8 @@ tokensave okf remove <name> [--project P]          # Remove an imported bundle
 tokensave scip-compare --index <file.scip> [--rebase-root] [--project P]  # Experimental, read-only
 ```
 
+`tokensave gain` from a subdirectory reports savings for its initialized project. Use `--all` for savings across projects. `tokensave cost --export` accepts `csv` or `json` and exits with an error for other values.
+
 Verbose version output includes the build commit, Cargo build profile, target
 triple and Rust compiler version. Values unavailable at build time are shown as
 `unknown`; source archives without Git metadata may not contain a commit. This

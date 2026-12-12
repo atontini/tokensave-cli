@@ -1217,7 +1217,8 @@ async fn run(cli: Cli) -> tokensave::errors::Result<()> {
                     serde_json::to_string_pretty(&stats).unwrap_or_default()
                 );
             } else {
-                let tokens_saved = cg.get_tokens_saved().await.unwrap_or(0);
+                let measured_savings = cg.get_tokens_saved().await.ok();
+                let tokens_saved = measured_savings.unwrap_or_default();
                 // Register project and read global total in one open.
                 // Subtract this project's count so "Global" means "all other projects".
                 let gdb = if tokensave::global_db::project_registration_enabled() {
@@ -1227,10 +1228,15 @@ async fn run(cli: Cli) -> tokensave::errors::Result<()> {
                 };
                 let global_tokens_saved = match &gdb {
                     Some(db) => {
-                        db.upsert(&project_path, tokens_saved).await;
+                        let project_savings = if let Some(saved) = measured_savings {
+                            db.upsert(&project_path, saved).await;
+                            saved
+                        } else {
+                            db.get_project_tokens(&project_path).await
+                        };
                         db.global_tokens_saved()
                             .await
-                            .map(|total| total.saturating_sub(tokens_saved))
+                            .map(|total| total.saturating_sub(project_savings))
                             .filter(|&other| other > 0)
                     }
                     None => None,
@@ -2137,7 +2143,11 @@ async fn run(cli: Cli) -> tokensave::errors::Result<()> {
                             );
                         }
                     }
-                    _ => eprintln!("Unknown export format '{fmt}'. Use 'json' or 'csv'."),
+                    _ => {
+                        return Err(tokensave::errors::TokenSaveError::Config {
+                            message: format!("Unknown export format '{fmt}'. Use 'json' or 'csv'."),
+                        })
+                    }
                 }
             } else if by_agent {
                 println!(
