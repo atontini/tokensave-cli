@@ -61,6 +61,7 @@ tokensave install [--agent NAME]   # Configure agent integration
 tokensave reinstall                # Refresh settings for all installed agents
 tokensave uninstall [--agent NAME] [--local] [--keep-git-hooks] [--dry-run] [--verbose | --quiet]
 tokensave purge [--dry-run] [--yes] [--local | --project PATH | --all-projects] [--include-history]   # Uninstall, then delete tokensave's settings, caches and indexes
+tokensave wipe --all               # Preview tracked projects and the global database before wiping
 tokensave serve [--idle-timeout-secs N] [--watch]   # Start MCP server (N: exit after N idle seconds; --watch: opt-in filesystem watcher)
 tokensave servers [--json]         # List running servers and the index each one holds
 tokensave monitor                  # Live TUI showing MCP calls across all projects
@@ -92,6 +93,11 @@ tokensave scip-compare --index <file.scip> [--rebase-root] [--project P]  # Expe
 ```
 
 `tokensave gain` from a subdirectory reports savings for its initialized project. Use `--all` for savings across projects. `tokensave cost --export` accepts `csv` or `json` and exits with an error for other values.
+
+`tokensave wipe --all` uses the displayed global database to look up tracked
+projects. After you confirm with `go!`, it wipes those project indexes and
+removes that database and its SQLite sidecar files. TokenSave resolves the
+home directory from `HOME`, then `USERPROFILE`, then the platform default.
 
 Verbose version output includes the build commit, Cargo build profile, target
 triple and Rust compiler version. Values unavailable at build time are shown as

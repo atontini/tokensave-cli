@@ -369,12 +369,9 @@ pub(crate) async fn handle_branch_action(action: BranchAction) -> tokensave::err
 /// Handles the `wipe` and `wipe --all` commands.
 pub(crate) async fn handle_wipe(all: bool) -> tokensave::errors::Result<()> {
     use std::fs;
-    use std::path::PathBuf;
 
-    let home_tokensave: Option<PathBuf> =
-        dirs::home_dir().map(|h| tokensave::config::get_global_tokensave_dir(&h));
-
-    let mut targets = global::gather_target_projects(all, &home_tokensave).await;
+    let global_db = tokensave::global_db::global_db_path();
+    let mut targets = global::gather_target_projects(all, global_db.as_deref()).await;
     if all {
         // wipe acts on the live `.tokensave/` directory; drop rows whose
         // directory is already gone (they're handled by `tokensave doctor`).
@@ -390,7 +387,7 @@ pub(crate) async fn handle_wipe(all: bool) -> tokensave::errors::Result<()> {
         return Ok(());
     }
 
-    global::print_flash_warning(all, &targets);
+    global::print_flash_warning(all, &targets, global_db.as_deref());
 
     eprint!("Type \x1b[1;32mgo!\x1b[0m to confirm (anything else aborts): ");
     io::stderr().flush().ok();
@@ -439,14 +436,15 @@ pub(crate) async fn handle_wipe(all: bool) -> tokensave::errors::Result<()> {
     }
 
     if all {
-        if let Some(global_dir) = home_tokensave.as_ref() {
-            use tokensave::purge::constants::{GLOBAL_DB_FILENAME, GLOBAL_DB_SIDECARS};
+        if let Some(db_path) = global_db.as_deref() {
+            use tokensave::purge::constants::GLOBAL_DB_SIDECARS;
 
+            let sidecars = db_path
+                .parent()
+                .into_iter()
+                .flat_map(|dir| GLOBAL_DB_SIDECARS.iter().map(move |name| dir.join(name)));
             let mut global_errors = 0;
-            for name in
-                std::iter::once(GLOBAL_DB_FILENAME).chain(GLOBAL_DB_SIDECARS.iter().copied())
-            {
-                let path = global_dir.join(name);
+            for path in std::iter::once(db_path.to_path_buf()).chain(sidecars) {
                 if let Err(error) = fs::remove_file(&path) {
                     if error.kind() != io::ErrorKind::NotFound {
                         global_errors += 1;
@@ -458,17 +456,19 @@ pub(crate) async fn handle_wipe(all: bool) -> tokensave::errors::Result<()> {
             if global_errors == 0 {
                 eprintln!(
                     "  \x1b[32m✔\x1b[0m emptied global DB at {}",
-                    global_dir.join(GLOBAL_DB_FILENAME).display()
+                    db_path.display()
                 );
             }
         }
     } else if !wiped_paths.is_empty() {
-        if let Some(gdb) = tokensave::global_db::GlobalDb::open().await {
-            let path_strs: Vec<String> = wiped_paths
-                .iter()
-                .map(|p| p.to_string_lossy().to_string())
-                .collect();
-            gdb.delete_projects(&path_strs).await;
+        if let Some(db_path) = global_db.as_deref() {
+            if let Some(gdb) = tokensave::global_db::GlobalDb::open_at(db_path).await {
+                let path_strs: Vec<String> = wiped_paths
+                    .iter()
+                    .map(|p| p.to_string_lossy().to_string())
+                    .collect();
+                gdb.delete_projects(&path_strs).await;
+            }
         }
     }
 
@@ -484,12 +484,10 @@ pub(crate) async fn handle_wipe(all: bool) -> tokensave::errors::Result<()> {
 
 /// Handles the `list` and `list --all` commands.
 pub(crate) async fn handle_list(all: bool) -> tokensave::errors::Result<()> {
-    use std::path::PathBuf;
     use tokensave::display::format_token_count;
 
-    let home_tokensave: Option<PathBuf> =
-        dirs::home_dir().map(|h| tokensave::config::get_global_tokensave_dir(&h));
-    let project_paths = global::gather_target_projects(all, &home_tokensave).await;
+    let global_db = tokensave::global_db::global_db_path();
+    let project_paths = global::gather_target_projects(all, global_db.as_deref()).await;
 
     if project_paths.is_empty() {
         if all {

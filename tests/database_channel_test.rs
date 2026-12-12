@@ -229,9 +229,10 @@ async fn opening_an_empty_database_records_origin() {
 fn wipe_all_reports_a_global_database_that_cannot_be_removed() {
     use std::io::Write;
     use std::process::{Command, Stdio};
+    use tokensave::purge::constants::GLOBAL_DB_FILENAME;
 
     let home = TempDir::new().unwrap();
-    let path = tokensave::config::get_global_tokensave_dir(home.path()).join("global.db");
+    let path = tokensave::config::get_global_tokensave_dir(home.path()).join(GLOBAL_DB_FILENAME);
     std::fs::create_dir_all(&path).unwrap();
     let mut child = Command::new(env!("CARGO_BIN_EXE_tokensave"))
         .args(["wipe", "--all"])
@@ -247,7 +248,16 @@ fn wipe_all_reports_a_global_database_that_cannot_be_removed() {
     let result = child.wait_with_output().unwrap();
     let output = String::from_utf8_lossy(&result.stderr);
     assert!(path.is_dir());
-    assert!(output.contains("global.db"), "{output}");
+    let displayed_path = format!("{} (", path.display());
+    // Both the preview and the removal error should identify the fixture.
+    assert_eq!(
+        output
+            .lines()
+            .filter(|line| line.contains(&displayed_path))
+            .count(),
+        2,
+        "{output}"
+    );
     assert!(output.contains("1 error(s)"), "{output}");
     assert!(!output.contains("emptied global DB"), "{output}");
 }

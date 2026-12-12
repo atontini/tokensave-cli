@@ -160,10 +160,13 @@ pub(crate) fn tokensave_dir_size(dir: &Path) -> u64 {
 /// Otherwise returns the local discovery from cwd / ancestors / descendants.
 pub(crate) async fn gather_target_projects(
     all: bool,
-    home_tokensave: &Option<std::path::PathBuf>,
+    global_db: Option<&Path>,
 ) -> Vec<std::path::PathBuf> {
     if all {
-        let Some(gdb) = tokensave::global_db::GlobalDb::open().await else {
+        let Some(path) = global_db else {
+            return Vec::new();
+        };
+        let Some(gdb) = tokensave::global_db::GlobalDb::open_at(path).await else {
             return Vec::new();
         };
         gdb.list_project_paths()
@@ -172,7 +175,8 @@ pub(crate) async fn gather_target_projects(
             .map(std::path::PathBuf::from)
             .collect()
     } else {
-        gather_local_projects(home_tokensave)
+        let home_tokensave = global_db.and_then(Path::parent).map(Path::to_path_buf);
+        gather_local_projects(&home_tokensave)
     }
 }
 
@@ -338,7 +342,11 @@ pub(crate) fn find_descendant_tokensave(
 }
 
 /// Prints the big flashing warning shown before a wipe.
-pub(crate) fn print_flash_warning(all: bool, targets: &[std::path::PathBuf]) {
+pub(crate) fn print_flash_warning(
+    all: bool,
+    targets: &[std::path::PathBuf],
+    global_db: Option<&Path>,
+) {
     // Banner is `INNER_WIDTH` display columns wide. The colored title row is
     // padded with red-background spaces so the highlight reaches the same
     // width as the `═` rules above and below — a fixed-width visual block
@@ -383,7 +391,7 @@ pub(crate) fn print_flash_warning(all: bool, targets: &[std::path::PathBuf]) {
         }
     }
     if all {
-        if let Some(p) = tokensave::global_db::global_db_path() {
+        if let Some(p) = global_db {
             eprintln!("  \x1b[31m✗\x1b[0m {} (global DB)", p.display());
         }
     }
