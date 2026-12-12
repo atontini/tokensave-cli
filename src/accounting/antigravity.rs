@@ -364,8 +364,8 @@ pub(crate) fn parse_line(
         &model,
         input_tokens,
         output_tokens,
-        cache_read_tokens,
         cache_write_tokens,
+        cache_read_tokens,
     );
     let unpriced = !pricing::is_priced(&model);
 
@@ -460,6 +460,11 @@ pub(crate) async fn ingest_home(gdb: &GlobalDb, home: &Path) -> AntigravityInges
 
         let mut line = String::new();
         let mut current_offset = seek_to;
+        // Offset of the last record that ended in a newline. An unterminated
+        // tail is a record still being appended: the stored offset stops
+        // before it so the next ingest re-reads it once complete, instead of
+        // consuming the fragment and losing the record forever.
+        let mut complete_offset = seek_to;
         let mut read_failed = false;
 
         loop {
@@ -473,12 +478,21 @@ pub(crate) async fn ingest_home(gdb: &GlobalDb, home: &Path) -> AntigravityInges
                 }
                 Ok(n) => {
                     current_offset += n as u64;
+                    let complete = line.ends_with('\n');
+                    if complete {
+                        complete_offset = current_offset;
+                    }
                     let trimmed = line.trim();
                     if trimmed.is_empty() {
                         continue;
                     }
                     if serde_json::from_str::<Value>(trimmed).is_err() {
-                        had_errors = true;
+                        // An unterminated tail is mid-write, not malformed:
+                        // it is retried on the next ingest and must not mark
+                        // the source Partial forever.
+                        if complete {
+                            had_errors = true;
+                        }
                         continue;
                     }
                     if let Some((turn, unpriced)) =
@@ -582,6 +596,28 @@ mod tests {
         let errored = r#"{"step_index":3,"type":"PLANNER_RESPONSE","status":"CORTEX_STEP_STATUS_ERROR","created_at":"2026-12-06T15:13:00Z","model":"gemini-4-neon-high","input_tokens":500,"cache_read_tokens":0,"output_tokens":20,"tool_calls":[]}"#;
         let (turn3, _) = parse_line(errored, "/repo/a", "conv-1").unwrap();
         assert_eq!(turn3.tool_names, "antigravity:error");
+    }
+
+    #[test]
+    fn cost_passes_cache_counters_in_the_declared_order() {
+        // Regression: the cache counters were swapped at the call site, so any
+        // priced model with differing cache_read/cache_write rates was costed
+        // wrong (cache-read volume billed at the cache-write rate and back).
+        let line = r#"{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-06T15:11:16Z","model":"claude-sonnet-4","input_tokens":10,"cache_read_tokens":100000,"cache_write_tokens":50000,"output_tokens":20,"tool_calls":[]}"#;
+        let (turn, unpriced) = parse_line(line, "/repo/a", "conv-1").unwrap();
+        assert!(!unpriced, "claude-sonnet-4 must be priced offline");
+        let expected = pricing::cost_of_turn("claude-sonnet-4", 10, 20, 50_000, 100_000);
+        assert!(
+            (turn.cost_usd - expected).abs() < f64::EPSILON,
+            "cost {} must equal the declared cache_write/cache_read order {}",
+            turn.cost_usd,
+            expected
+        );
+        // Guard against a symmetric swap hiding in cost_of_turn itself:
+        // cache writes are billed higher than cache reads, so charging the
+        // larger counter as a write must cost more.
+        let swapped = pricing::cost_of_turn("claude-sonnet-4", 10, 20, 100_000, 50_000);
+        assert!(swapped > expected);
     }
 
     #[test]

@@ -396,7 +396,12 @@ async fn ingest_claude_from_home(gdb: &GlobalDb, home: &Path) -> IngestStats {
 
         let (prev_offset, prev_mtime) = gdb.get_parse_offset(&path_str).await.unwrap_or((0, 0));
 
-        if mtime == prev_mtime && prev_offset > 0 {
+        // mtimes have one-second granularity: an append landing in the same
+        // second as the previous ingest does not change the stored mtime, so
+        // also require that the file has not grown past the stored offset.
+        // Without the length check that final second's records would be
+        // skipped forever.
+        if mtime == prev_mtime && prev_offset > 0 && meta.len() <= prev_offset {
             continue;
         }
 
@@ -428,6 +433,11 @@ async fn ingest_claude_from_home(gdb: &GlobalDb, home: &Path) -> IngestStats {
 
         let mut line = String::new();
         let mut current_offset = seek_to;
+        // Offset of the last record that ended in a newline. An unterminated
+        // tail is a record still being appended: the stored offset stops
+        // before it so the next ingest re-reads it once complete, instead of
+        // consuming the fragment and losing the record forever.
+        let mut complete_offset = seek_to;
         let mut read_failed = false;
 
         loop {
@@ -441,6 +451,9 @@ async fn ingest_claude_from_home(gdb: &GlobalDb, home: &Path) -> IngestStats {
                 }
                 Ok(n) => {
                     current_offset += n as u64;
+                    if line.ends_with('\n') {
+                        complete_offset = current_offset;
+                    }
                     let trimmed = line.trim();
                     if trimmed.is_empty() {
                         continue;
@@ -476,7 +489,8 @@ async fn ingest_claude_from_home(gdb: &GlobalDb, home: &Path) -> IngestStats {
         }
 
         if !read_failed {
-            gdb.set_parse_offset(&path_str, current_offset, mtime).await;
+            gdb.set_parse_offset(&path_str, complete_offset, mtime)
+                .await;
         }
     }
 

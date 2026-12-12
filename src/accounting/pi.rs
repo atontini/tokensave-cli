@@ -215,7 +215,10 @@ pub(crate) async fn ingest_dir(gdb: &GlobalDb, root: &Path) -> PiIngestResult {
             .map_or(0, |duration| duration.as_secs());
         let (previous_offset, previous_mtime) =
             gdb.get_parse_offset(&path_str).await.unwrap_or((0, 0));
-        if mtime == previous_mtime && previous_offset > 0 {
+        // mtimes have one-second granularity: an append landing in the same
+        // second as the previous ingest does not change the stored mtime, so
+        // also require that the file has not grown past the stored offset.
+        if mtime == previous_mtime && previous_offset > 0 && metadata.len() <= previous_offset {
             continue;
         }
         let seek_to = if mtime == previous_mtime || (previous_mtime > 0 && mtime > previous_mtime) {
@@ -237,6 +240,11 @@ pub(crate) async fn ingest_dir(gdb: &GlobalDb, root: &Path) -> PiIngestResult {
         let project_hash = project_hash_of(file_path);
         let session_id = session_id_of(file_path);
         let mut offset = seek_to;
+        // Offset of the last record that ended in a newline. The final line
+        // of a live session is routinely still being written; storing an
+        // offset past that fragment would lose the record when the writer
+        // completes it, so the stored offset stops before it.
+        let mut complete_offset = seek_to;
         let mut line = String::new();
         let mut read_failed = false;
 
@@ -251,9 +259,12 @@ pub(crate) async fn ingest_dir(gdb: &GlobalDb, root: &Path) -> PiIngestResult {
                 }
                 Ok(bytes) => {
                     // The offset advances past the bytes just read whether or
-                    // not the line parses, so a malformed line is skipped once
-                    // instead of stalling every later run on it.
+                    // not a complete line parses, so a malformed line is
+                    // skipped once instead of stalling every later run on it.
                     offset += bytes as u64;
+                    if line.ends_with('\n') {
+                        complete_offset = offset;
+                    }
                     let trimmed = line.trim();
                     if trimmed.is_empty() {
                         continue;
@@ -271,7 +282,8 @@ pub(crate) async fn ingest_dir(gdb: &GlobalDb, root: &Path) -> PiIngestResult {
         }
 
         if !read_failed {
-            gdb.set_parse_offset(&path_str, offset, mtime).await;
+            gdb.set_parse_offset(&path_str, complete_offset, mtime)
+                .await;
         }
     }
 
