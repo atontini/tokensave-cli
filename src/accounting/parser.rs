@@ -288,8 +288,7 @@ fn measure_result_content(content: &Value) -> u64 {
 
 /// Parse an ISO 8601 timestamp to unix epoch seconds.
 pub(crate) fn parse_timestamp(ts: &str) -> Option<u64> {
-    // Handle "2026-04-14T10:32:15.039Z" format
-    // Simple parsing without pulling in chrono: split on known positions
+    // Transcripts use ISO 8601 timestamps with optional fractional seconds.
     if ts.len() < 19 {
         return None;
     }
@@ -334,7 +333,29 @@ pub(crate) fn parse_timestamp(ts: &str) -> Option<u64> {
     }
     days += (day as i64) - 1;
 
-    Some((days as u64) * 86400 + hour * 3600 + min * 60 + sec)
+    let mut zone = ts.get(19..)?;
+    if let Some(fraction) = zone.strip_prefix('.') {
+        zone = fraction.trim_start_matches(|c: char| c.is_ascii_digit());
+        if zone.len() == fraction.len() {
+            return None;
+        }
+    }
+    let offset = match zone.as_bytes() {
+        b"Z" | b"" => 0,
+        [sign @ (b'+' | b'-'), h1, h2, b':', m1, m2]
+            if [h1, h2, m1, m2].into_iter().all(u8::is_ascii_digit) =>
+        {
+            let hours = i64::from((h1 - b'0') * 10 + (h2 - b'0'));
+            let minutes = i64::from((m1 - b'0') * 10 + (m2 - b'0'));
+            if hours >= 24 || minutes >= 60 {
+                return None;
+            }
+            (hours * 3600 + minutes * 60) * if *sign == b'+' { 1 } else { -1 }
+        }
+        _ => return None,
+    };
+    let local_seconds = days * 86400 + (hour * 3600 + min * 60 + sec) as i64;
+    u64::try_from(local_seconds - offset).ok()
 }
 
 fn is_leap(y: i64) -> bool {
@@ -792,6 +813,20 @@ mod tests {
         assert_eq!(parse_timestamp("2026-01-01T00:60:00Z"), None);
         assert_eq!(parse_timestamp("1969-12-31T23:59:59Z"), None);
         assert_eq!(parse_timestamp("2026/01/01 00:00:00Z"), None);
+    }
+
+    #[test]
+    fn timestamp_offsets_preserve_the_utc_instant() {
+        let expected = parse_timestamp("2026-01-01T00:15:00Z").unwrap();
+        assert_eq!(
+            parse_timestamp("2026-01-01T05:45:00.123+05:30"),
+            Some(expected)
+        );
+        assert_eq!(parse_timestamp("2025-12-31T20:45:00-03:30"), Some(expected));
+        assert_eq!(parse_timestamp("1970-01-01T00:00:00+00:01"), None);
+        assert_eq!(parse_timestamp("2026-01-01T00:15:00+24:00"), None);
+        assert_eq!(parse_timestamp("2026-01-01T00:15:00-01:60"), None);
+        assert_eq!(parse_timestamp("2026-01-01T00:15:00.Z"), None);
     }
 
     #[cfg(unix)]

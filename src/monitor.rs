@@ -297,6 +297,24 @@ impl MmapReader {
 
 use std::io::Write;
 
+fn acquire_monitor_lock(dir: &Path) -> std::io::Result<Option<std::fs::File>> {
+    // Keep the lock file in place across runs so every process locks the same
+    // file, even when a new monitor starts as the previous one exits.
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(dir.join(LOCK_FILENAME))?;
+    match FileExt::try_lock_exclusive(&file) {
+        Ok(()) => Ok(Some(file)),
+        Err(error) if error.raw_os_error() == fs2::lock_contended_error().raw_os_error() => {
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    }
+}
+
 /// Run the monitor TUI. Blocks until Ctrl+C.
 pub fn run() -> std::io::Result<()> {
     use crossterm::{
@@ -311,19 +329,10 @@ pub fn run() -> std::io::Result<()> {
     })?;
     std::fs::create_dir_all(&dir)?;
 
-    // Single-instance lock.
-    let lock_path = dir.join(LOCK_FILENAME);
-    let lock_file = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(&lock_path)?;
-
-    if lock_file.try_lock_exclusive().is_err() {
+    let Some(_lock_file) = acquire_monitor_lock(&dir)? else {
         eprintln!("Monitor already running.");
         return Ok(());
-    }
+    };
 
     // Initialize without truncating data written by another process.
     ensure_mmap_size(&open_mmap_file(&dir.join(MMAP_FILENAME))?)?;
@@ -368,9 +377,6 @@ pub fn run() -> std::io::Result<()> {
     // Restore terminal.
     execute!(stdout, cursor::Show, LeaveAlternateScreen)?;
     terminal::disable_raw_mode()?;
-
-    let _ = lock_file.unlock();
-    let _ = std::fs::remove_file(&lock_path);
 
     result
 }
@@ -966,6 +972,22 @@ mod tests {
     use crate::global_db::GlobalDb;
     use std::fs;
     use tempfile::TempDir;
+
+    #[test]
+    fn monitor_lock_survives_restart_and_reports_open_failures() {
+        let dir = TempDir::new().unwrap();
+        let first = super::acquire_monitor_lock(dir.path()).unwrap().unwrap();
+        assert!(super::acquire_monitor_lock(dir.path()).unwrap().is_none());
+        drop(first);
+        assert!(dir.path().join(super::LOCK_FILENAME).is_file());
+        assert!(super::acquire_monitor_lock(dir.path()).unwrap().is_some());
+        assert_eq!(
+            super::acquire_monitor_lock(&dir.path().join("missing"))
+                .unwrap_err()
+                .kind(),
+            std::io::ErrorKind::NotFound
+        );
+    }
 
     #[tokio::test]
     async fn refresh_cost_cache_hides_copilot_rows_after_source_removal() {

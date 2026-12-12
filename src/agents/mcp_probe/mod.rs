@@ -114,9 +114,9 @@ impl Drop for ChildGuard {
 }
 
 /// Launch `command args` in `cwd` with `envs` added, send `initialize`, the
-/// `initialized` notification and `tools/list`, and time the answers.
-/// Never runs longer than `deadline` (capped at [`MAX_PROBE_DURATION`]) plus
-/// the shutdown grace.
+/// `initialized` notification and `tools/list`, and time the answers from
+/// before spawning the process. The response wait shares a single deadline
+/// (capped at [`MAX_PROBE_DURATION`]), followed by the shutdown grace.
 pub fn probe_stdio_server(
     command: &Path,
     args: &[String],
@@ -125,6 +125,7 @@ pub fn probe_stdio_server(
     deadline: Duration,
 ) -> Result<HandshakeTimings, ProbeError> {
     let deadline = deadline.min(MAX_PROBE_DURATION);
+    let start = Instant::now();
     let mut child = Command::new(command)
         .args(args)
         .current_dir(cwd)
@@ -153,7 +154,7 @@ pub fn probe_stdio_server(
         }
     });
 
-    let result = run_handshake(&mut guard, &rx, deadline);
+    let result = run_handshake(&mut guard, &rx, start, deadline);
     guard.shut_down();
     result
 }
@@ -161,9 +162,9 @@ pub fn probe_stdio_server(
 fn run_handshake(
     guard: &mut ChildGuard,
     rx: &Receiver<String>,
+    start: Instant,
     deadline: Duration,
 ) -> Result<HandshakeTimings, ProbeError> {
-    let start = Instant::now();
     let initialize = json!({
         "jsonrpc": "2.0",
         "id": INITIALIZE_ID,
