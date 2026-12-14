@@ -9,6 +9,7 @@ and this project uses [maintenance-based versioning](TOKENSAVE-VERSIONING.md), n
 
 ### Changed
 
+- Update `llm-prices` from 1.3 to 1.10 for exact model prices in cost accounting: seven OpenAI model ids are now priced exactly (`gpt-6.2-sol`, `gpt-6.2-astra` and their healthcare and law variants, `gpt-6.1-sol-healthcare`, `gpt-6-astra-healthcare`) instead of by family prefix, and the `gpt-5.6-sol` and `gpt-6-rosalind` rows carry corrected prices. No Anthropic row changed.
 - Migrate `tokensave monitor` to Ratatui with the Crossterm backend behind an independent `tui` Cargo feature (enabled by default in standard distributions; omitted by `--no-default-features` for minimal headless builds without terminal dependencies). Adds responsive small-terminal degradation, RAII and signal/panic terminal restoration, graceful non-TTY refusal, bounded in-memory project/tool aggregation, and deterministic `TestBackend` widget tests (Refs #1430).
 
 ### Fixed
