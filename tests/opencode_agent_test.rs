@@ -1091,8 +1091,12 @@ fn uninstall_removes_grants_but_keeps_user_rules() {
     assert_eq!(config["permission"], serde_json::json!({"edit": "ask"}));
 }
 
+/// Doctor counts do not change whether or not the plugin is found, so this
+/// only proves the report is information-only; detection itself is asserted
+/// by the unit tests in `src/agents/integrations/opencode.rs` and
+/// `opencode/plugin.rs`.
 #[test]
-fn doctor_plugin_detection_is_information_only() {
+fn doctor_plugin_presence_never_changes_issue_counts() {
     let _env = env_v1();
     let dir = TempDir::new().unwrap();
     let home = dir.path();
@@ -1107,15 +1111,31 @@ fn doctor_plugin_detection_is_information_only() {
     assert_eq!((with.issues, with.warnings), (0, 0));
 }
 
+/// Sets `TOKENSAVE_MANAGE_PERMISSIONS=0` and removes it on drop, so a
+/// panicking install cannot leak it into later tests. Create it only while
+/// holding [`ENV_LOCK`].
+struct ManagePermissionsOff;
+
+impl ManagePermissionsOff {
+    fn set() -> Self {
+        std::env::set_var("TOKENSAVE_MANAGE_PERMISSIONS", "0");
+        Self
+    }
+}
+
+impl Drop for ManagePermissionsOff {
+    fn drop(&mut self) {
+        std::env::remove_var("TOKENSAVE_MANAGE_PERMISSIONS");
+    }
+}
+
 #[test]
 fn permissions_left_alone_when_management_is_off() {
     let _env = env_v1();
-    std::env::set_var("TOKENSAVE_MANAGE_PERMISSIONS", "0");
+    let _manage = ManagePermissionsOff::set();
     let dir = TempDir::new().unwrap();
     let home = dir.path();
-    let result = OpenCodeIntegration.install(&make_ctx(home));
-    std::env::remove_var("TOKENSAVE_MANAGE_PERMISSIONS");
-    result.unwrap();
+    OpenCodeIntegration.install(&make_ctx(home)).unwrap();
 
     let config = read_json(&opencode_config_path(home));
     assert!(config.get("permission").is_none());

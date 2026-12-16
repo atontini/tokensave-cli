@@ -18,6 +18,7 @@ and this project uses [maintenance-based versioning](TOKENSAVE-VERSIONING.md), n
 
 ### Fixed
 
+- `tokensave doctor --agent opencode` now also finds the TokenSave OpenCode plugin in the project's `.opencode/plugins/` or listed in the project `opencode.json`, including after a `--local` install without a global config, instead of reporting it as missing. The doctor plugin test now asserts detection, not only issue counts (Refs #1454).
 - Keep OpenCode V2 managed rules beside the selected global MCP configuration, including when a custom XDG directory is active. Uninstall also removes managed rules left in the default directory by split installations (Refs #1411).
 
 ## [8.0.0-rc.6] - 2026-12-12

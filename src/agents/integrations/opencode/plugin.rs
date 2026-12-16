@@ -52,16 +52,27 @@ fn found_in_config(config: &Value) -> bool {
     })
 }
 
-/// Whether the `TokenSave` `OpenCode` plugin is installed for the global
-/// config in `config_dir`.
-pub(super) fn is_installed(config_dir: &Path, config: &Value) -> bool {
-    found_in_config(config) || found_in_plugin_dirs(config_dir)
+/// One place `OpenCode` loads plugins from: a directory holding `plugins/`
+/// or `plugin/`, and the config whose plugin list may name the package.
+#[derive(Clone, Copy)]
+pub(super) struct PluginLocation<'a> {
+    /// The global config directory, or a project's `.opencode/` directory.
+    pub dir: &'a Path,
+    /// The `opencode.json` read for that scope (`Value::Null` when absent).
+    pub config: &'a Value,
+}
+
+/// Whether the `TokenSave` `OpenCode` plugin is installed at `location`.
+fn is_installed(location: PluginLocation<'_>) -> bool {
+    found_in_config(location.config) || found_in_plugin_dirs(location.dir)
 }
 
 /// Reports the plugin as information only: users may choose not to install
-/// the guardrail, so its absence is never an issue.
-pub(super) fn doctor_check(dc: &mut DoctorCounters, config_dir: &Path, config: &Value) {
-    if is_installed(config_dir, config) {
+/// the guardrail, so its absence is never an issue. Returns whether the
+/// plugin was found in any of `locations`.
+pub(super) fn doctor_check(dc: &mut DoctorCounters, locations: &[PluginLocation<'_>]) -> bool {
+    let found = locations.iter().copied().any(is_installed);
+    if found {
         dc.pass("TokenSave OpenCode plugin installed (search guardrail)");
     } else {
         dc.info(&format!(
@@ -69,6 +80,7 @@ pub(super) fn doctor_check(dc: &mut DoctorCounters, config_dir: &Path, config: &
              install it from {PLUGIN_SOURCE}"
         ));
     }
+    found
 }
 
 #[cfg(test)]
@@ -93,17 +105,22 @@ mod tests {
     #[test]
     fn plugin_files_are_found_in_either_plugin_directory() {
         let dir = tempfile::TempDir::new().unwrap();
-        assert!(!is_installed(dir.path(), &json!({})));
+        let empty = json!({});
+        let at = PluginLocation {
+            dir: dir.path(),
+            config: &empty,
+        };
+        assert!(!is_installed(at));
         std::fs::create_dir_all(dir.path().join("plugin")).unwrap();
         std::fs::write(dir.path().join("plugin").join("other.ts"), "").unwrap();
-        assert!(!is_installed(dir.path(), &json!({})), "unrelated plugin");
+        assert!(!is_installed(at), "unrelated plugin");
         std::fs::create_dir_all(dir.path().join("plugins")).unwrap();
         std::fs::write(
             dir.path().join("plugins").join("tokensave-guardrail.ts"),
             "",
         )
         .unwrap();
-        assert!(is_installed(dir.path(), &json!({})));
+        assert!(is_installed(at));
     }
 
     #[test]
@@ -111,5 +128,33 @@ mod tests {
         assert!(!found_in_config(&json!({ "plugins": ["opencode-acme"] })));
         assert!(!found_in_config(&json!({ "plugins": "tokensave" })));
         assert!(!found_in_config(&json!({})));
+        assert!(!found_in_config(&Value::Null));
+    }
+
+    #[test]
+    fn doctor_check_reports_whether_any_location_has_the_plugin() {
+        let global = tempfile::TempDir::new().unwrap();
+        let project = tempfile::TempDir::new().unwrap();
+        let none = Value::Null;
+        let locations = [
+            PluginLocation {
+                dir: global.path(),
+                config: &none,
+            },
+            PluginLocation {
+                dir: project.path(),
+                config: &none,
+            },
+        ];
+        let mut dc = DoctorCounters::new();
+        assert!(!doctor_check(&mut dc, &locations));
+
+        std::fs::create_dir_all(project.path().join("plugins")).unwrap();
+        std::fs::write(project.path().join("plugins").join("tokensave.ts"), "").unwrap();
+        assert!(
+            doctor_check(&mut dc, &locations),
+            "found in the second location"
+        );
+        assert_eq!((dc.issues, dc.warnings), (0, 0), "information only");
     }
 }

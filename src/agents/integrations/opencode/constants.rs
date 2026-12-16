@@ -6,6 +6,11 @@
 /// still accepted).
 pub(super) const PLUGIN_DIRS: [&str; 2] = ["plugins", "plugin"];
 
+/// Directory, under a project root, that holds the project's `plugins/`
+/// (`OpenCode` does not scan a `plugins/` folder beside a project-root
+/// `opencode.json`).
+pub(super) const PROJECT_PLUGIN_ROOT: &str = ".opencode";
+
 /// Config keys that list plugin packages or paths (`plugins` in current
 /// releases, `plugin` in older ones).
 pub(super) const PLUGIN_CONFIG_KEYS: [&str; 2] = ["plugins", "plugin"];

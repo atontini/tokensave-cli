@@ -185,7 +185,7 @@ impl AgentIntegration for OpenCodeIntegration {
         let v2 = opencode_is_v2();
         doctor_check_config(dc, &ctx.home, v2);
         doctor_check_prompt(dc, &ctx.home, v2);
-        doctor_check_guardrail_and_permissions(dc, &ctx.home, v2);
+        doctor_check_guardrail_and_permissions(dc, &ctx.home, &ctx.project_path, v2);
     }
 
     fn healthcheck_project(&self, dc: &mut DoctorCounters, ctx: &HealthcheckContext) -> bool {
@@ -618,20 +618,52 @@ fn doctor_check_config(dc: &mut DoctorCounters, home: &Path, v2: bool) {
 }
 
 /// Checks the read-only tool approvals of the global install for the
-/// detected major, and reports whether the `TokenSave` plugin is installed.
-fn doctor_check_guardrail_and_permissions(dc: &mut DoctorCounters, home: &Path, v2: bool) {
+/// detected major, and reports whether the `TokenSave` plugin is installed,
+/// globally or in the project. Returns whether the plugin was found.
+fn doctor_check_guardrail_and_permissions(
+    dc: &mut DoctorCounters,
+    home: &Path,
+    project_path: &Path,
+    v2: bool,
+) -> bool {
     let config_path = opencode_config_path(home);
-    if !config_path.exists() {
-        return;
+    let project_config_path = opencode_project_config_path(project_path);
+    let has_global = config_path.exists();
+    let has_project = project_config_path.exists();
+    if !has_global && !has_project {
+        return false;
     }
-    let config = load_json_file(&config_path);
-    if crate::agents::permissions_management_enabled(home) {
-        permissions::doctor_check(dc, &config, v2);
+    let config = if has_global {
+        load_json_file(&config_path)
     } else {
-        dc.pass(PERMISSIONS_USER_MANAGED_DOCTOR);
+        serde_json::Value::Null
+    };
+    if has_global {
+        if crate::agents::permissions_management_enabled(home) {
+            permissions::doctor_check(dc, &config, v2);
+        } else {
+            dc.pass(PERMISSIONS_USER_MANAGED_DOCTOR);
+        }
     }
-    let config_dir = config_path.parent().unwrap_or(home);
-    plugin::doctor_check(dc, config_dir, &config);
+    let project_config = if has_project {
+        load_json_file(&project_config_path)
+    } else {
+        serde_json::Value::Null
+    };
+    let project_plugin_root = project_path.join(constants::PROJECT_PLUGIN_ROOT);
+    plugin::doctor_check(
+        dc,
+        &[
+            plugin::PluginLocation {
+                dir: config_path.parent().unwrap_or(home),
+                config: &config,
+            },
+            plugin::PluginLocation {
+                dir: &project_plugin_root,
+                config: &project_config,
+            },
+        ],
+    )
 }
 
 /// Whether the MCP entry launches `tokensave serve`.
@@ -669,8 +701,97 @@ fn doctor_check_prompt(dc: &mut DoctorCounters, home: &Path, v2: bool) {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
-    use super::parse_opencode_major;
+    use super::{
+        constants, doctor_check_guardrail_and_permissions, opencode_config_path,
+        opencode_project_config_path, parse_opencode_major,
+    };
+    use crate::agents::DoctorCounters;
+
+    fn write(path: &std::path::Path, text: &str) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+
+    #[test]
+    fn doctor_detects_the_global_plugin() {
+        let home = tempfile::TempDir::new().unwrap();
+        let project = tempfile::TempDir::new().unwrap();
+        let config = opencode_config_path(home.path());
+        write(&config, "{}");
+        let mut dc = DoctorCounters::new();
+        assert!(!doctor_check_guardrail_and_permissions(
+            &mut dc,
+            home.path(),
+            project.path(),
+            false
+        ));
+        write(
+            &config
+                .parent()
+                .unwrap()
+                .join("plugins")
+                .join("tokensave-guardrail.ts"),
+            "",
+        );
+        assert!(doctor_check_guardrail_and_permissions(
+            &mut dc,
+            home.path(),
+            project.path(),
+            false
+        ));
+    }
+
+    #[test]
+    fn doctor_detects_a_project_plugin_without_a_global_config() {
+        let home = tempfile::TempDir::new().unwrap();
+        let project = tempfile::TempDir::new().unwrap();
+        let mut dc = DoctorCounters::new();
+        assert!(
+            !doctor_check_guardrail_and_permissions(&mut dc, home.path(), project.path(), true),
+            "nothing installed: nothing to report"
+        );
+        write(&opencode_project_config_path(project.path()), "{}");
+        assert!(!doctor_check_guardrail_and_permissions(
+            &mut dc,
+            home.path(),
+            project.path(),
+            true
+        ));
+        write(
+            &project
+                .path()
+                .join(constants::PROJECT_PLUGIN_ROOT)
+                .join("plugins")
+                .join("tokensave-guardrail.ts"),
+            "",
+        );
+        assert!(doctor_check_guardrail_and_permissions(
+            &mut dc,
+            home.path(),
+            project.path(),
+            true
+        ));
+        assert_eq!((dc.issues, dc.warnings), (0, 0));
+    }
+
+    #[test]
+    fn doctor_detects_a_plugin_listed_in_the_project_config() {
+        let home = tempfile::TempDir::new().unwrap();
+        let project = tempfile::TempDir::new().unwrap();
+        write(
+            &opencode_project_config_path(project.path()),
+            r#"{"plugins": ["@tokensave/opencode@0.1.0"]}"#,
+        );
+        let mut dc = DoctorCounters::new();
+        assert!(doctor_check_guardrail_and_permissions(
+            &mut dc,
+            home.path(),
+            project.path(),
+            true
+        ));
+    }
 
     #[test]
     fn parses_version_command_output() {
