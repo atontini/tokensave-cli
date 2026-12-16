@@ -20,6 +20,8 @@ tokensave gain --by-tool          # calls and tokens saved per tool
 tokensave gain --json
 ```
 
+An agent can read the same report through the `tokensave_gain` MCP tool. See [Project lifecycle](MCP-TOOLS.md#project-lifecycle).
+
 `--by-tool` prints one row per tool name for the selected range and project, most-called first. With `--json` each row is an object with `tool`, `calls` and `saved_tokens`. It reads the same ledger as the other views, so it counts the same calls; it cannot be combined with `--history`. The ledger has no session id, so there is no per-session breakdown.
 
 A row is written for each `tools/call` on the served project that its tool handler answers, including calls with a redundant scalar `graph_root`. These calls write no row: `tokensave_more`; calls that select another graph or federate across graphs; calls a server with no default project answers from the client's roots; calls refused before dispatch (an invalid argument, no default project, a branch-drift or strict-mode refusal); and calls whose handler fails. The write is best-effort: if the global database cannot be opened, the row is skipped. The `tokensave_metrics` line and `report_savings` do not affect it.

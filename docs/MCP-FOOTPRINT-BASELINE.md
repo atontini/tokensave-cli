@@ -103,7 +103,7 @@ The context argument alias (Refs #1149) changes the default schema by -183 UTF-8
 process: the default `tools/list` result (core toolset, no area listed) plus
 the `initialize` instructions with savings reporting off and no sibling
 projects. It fails when that exceeds `DEFAULT_FOOTPRINT_BYTES`, now recorded as
-20,856 bytes after the schema changes below. A separate
+20,982 bytes after the schema changes below. A separate
 `ALWAYS_LOAD_FOOTPRINT_BYTES` guard caps the eager schemas at 5,022 bytes. The `serverInfo`
 version and project-dependent text are left out so the count is the same on
 every host.
@@ -124,6 +124,7 @@ Changes to the constant since the baseline:
 | 25,068 B | +352 B | Issue #1023 adds the `start_line` and `end_line` properties and allows `start_line` to satisfy the conditional range requirement. The schema documents the aliases and how duplicate bounds are handled. |
 | 22,834 B | −2,234 B | Issue #1367 (tokensave-mcp 0.2.1, tokensave-dev/tokensave-mcp#15): shorter parameter descriptions for `tokensave_search`, `tokensave_context` and `tokensave_callers`, and one short `path_include`/`path_exclude` description shared by five tools. The alwaysLoad set changed from search, context, status, callees and impact to search, context, callers and status: 10,721 → 7,082 bytes sent on every turn by clients that defer the other schemas. |
 | 20,856 B | −1,978 B | Issues #1367 and #1402: shorter retrieval and graph selector descriptions. Graph status is loaded on demand, leaving a 5,022-byte eager schema budget. |
+| 20,982 B | +126 B | tokensave-dev/tokensave-mcp#40 (PR tokensave-dev/tokensave-mcp#61): the new `lifecycle` area for `tokensave_init`, `tokensave_sync` and `tokensave_gain`, listed in the core-toolset area map of the instructions and the `tokensave_more` description and enum. The three tool schemas are not in the default list. |
 
 ## Cold start
 
