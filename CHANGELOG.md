@@ -7,6 +7,10 @@ and this project uses [maintenance-based versioning](TOKENSAVE-VERSIONING.md), n
 
 ## [Unreleased]
 
+### Added
+
+- OpenCode read-only approvals and the guardrail hook command (Refs #1447). With `manage_permissions` on, `tokensave install --agent opencode` approves the read-only tools by exact name (OpenCode 1 `permission`, OpenCode 2 `permissions` rules); user rules and a single-string `permission` are left alone, no wildcard is written, and uninstall removes only those grants. The new hidden `tokensave hook-opencode-pre-tool-use` command answers the TokenSave OpenCode plugin from [tokensave-plugins](https://github.com/tokensave-dev/tokensave-plugins/tree/main/opencode): it blocks a native code-symbol search with the same redirect the other agents get and lets every other call through. The CLI does not write the plugin; install it through OpenCode. `tokensave doctor --agent opencode` reports the approvals and whether the plugin is installed.
+
 ### Changed
 
 - Update `llm-prices` from 1.3 to 1.10 for exact model prices in cost accounting: seven OpenAI model ids are now priced exactly (`gpt-6.2-sol`, `gpt-6.2-astra` and their healthcare and law variants, `gpt-6.1-sol-healthcare`, `gpt-6-astra-healthcare`) instead of by family prefix, and the `gpt-5.6-sol` and `gpt-6-rosalind` rows carry corrected prices. No Anthropic row changed.

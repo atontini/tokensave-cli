@@ -974,3 +974,168 @@ fn opencode_local_writes_project_config() {
         .iter()
         .any(|v| v.as_str() == Some("tokensave.md")));
 }
+
+// ===========================================================================
+// Read-only tool approvals and plugin detection (the guardrail plugin itself
+// is maintained in tokensave-plugins)
+// ===========================================================================
+
+fn opencode_plugins_dir(home: &Path) -> std::path::PathBuf {
+    home.join(".config").join("opencode").join("plugins")
+}
+
+fn healthcheck(home: &Path) -> DoctorCounters {
+    let mut dc = DoctorCounters::new();
+    let hctx = HealthcheckContext {
+        home: home.to_path_buf(),
+        project_path: home.to_path_buf(),
+    };
+    OpenCodeIntegration.healthcheck(&mut dc, &hctx);
+    dc
+}
+
+#[test]
+fn v1_install_writes_permission_object_and_no_plugin() {
+    let _env = env_v1();
+    let dir = TempDir::new().unwrap();
+    let home = dir.path();
+    OpenCodeIntegration.install(&make_ctx(home)).unwrap();
+
+    assert!(
+        !opencode_plugins_dir(home).exists(),
+        "the CLI never writes the OpenCode plugin"
+    );
+    let config = read_json(&opencode_config_path(home));
+    assert_eq!(
+        config["permission"]["tokensave_tokensave_context"].as_str(),
+        Some("allow")
+    );
+    assert!(config.get("permissions").is_none());
+    assert!(
+        config["permission"].get("tokensave_*").is_none(),
+        "install never writes a wildcard grant"
+    );
+    assert_eq!(
+        healthcheck(home).issues,
+        0,
+        "a missing plugin is not an issue"
+    );
+}
+
+#[test]
+fn v2_install_writes_permissions_rules() {
+    let _env = env_v2();
+    let dir = TempDir::new().unwrap();
+    let home = dir.path();
+    OpenCodeIntegration.install(&make_ctx(home)).unwrap();
+
+    let config = read_json(&opencode_config_path(home));
+    let rules = config["permissions"].as_array().unwrap();
+    assert!(rules
+        .iter()
+        .any(|r| r["action"] == "tokensave_tokensave_context"
+            && r["resource"] == "*"
+            && r["effect"] == "allow"));
+    assert!(config.get("permission").is_none());
+    assert_eq!(healthcheck(home).issues, 0);
+}
+
+#[test]
+fn reinstall_after_major_change_switches_permission_shape() {
+    let dir = TempDir::new().unwrap();
+    let home = dir.path();
+    {
+        let _env = env_v1();
+        OpenCodeIntegration.install(&make_ctx(home)).unwrap();
+    }
+    let _env = env_v2();
+    OpenCodeIntegration.install(&make_ctx(home)).unwrap();
+    let config = read_json(&opencode_config_path(home));
+    assert!(config.get("permission").is_none());
+    assert!(config["permissions"].is_array());
+    assert_eq!(healthcheck(home).issues, 0);
+}
+
+#[test]
+fn existing_plugin_file_is_untouched_by_install_and_uninstall() {
+    let _env = env_v1();
+    let dir = TempDir::new().unwrap();
+    let home = dir.path();
+    let plugin = opencode_plugins_dir(home).join("tokensave-guardrail.ts");
+    std::fs::create_dir_all(plugin.parent().unwrap()).unwrap();
+    std::fs::write(&plugin, "// plugin installed through OpenCode\n").unwrap();
+
+    let ctx = make_ctx(home);
+    OpenCodeIntegration.install(&ctx).unwrap();
+    OpenCodeIntegration.uninstall(&ctx).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(&plugin).unwrap(),
+        "// plugin installed through OpenCode\n"
+    );
+}
+
+#[test]
+fn uninstall_removes_grants_but_keeps_user_rules() {
+    let _env = env_v1();
+    let dir = TempDir::new().unwrap();
+    let home = dir.path();
+    let config_path = opencode_config_path(home);
+    std::fs::create_dir_all(config_path.parent().unwrap()).unwrap();
+    std::fs::write(&config_path, r#"{"permission": {"edit": "ask"}}"#).unwrap();
+
+    let ctx = make_ctx(home);
+    OpenCodeIntegration.install(&ctx).unwrap();
+    OpenCodeIntegration.uninstall(&ctx).unwrap();
+
+    let config = read_json(&config_path);
+    assert_eq!(config["permission"], serde_json::json!({"edit": "ask"}));
+}
+
+#[test]
+fn doctor_plugin_detection_is_information_only() {
+    let _env = env_v1();
+    let dir = TempDir::new().unwrap();
+    let home = dir.path();
+    OpenCodeIntegration.install(&make_ctx(home)).unwrap();
+    let without = healthcheck(home);
+    assert_eq!((without.issues, without.warnings), (0, 0));
+
+    let plugin = opencode_plugins_dir(home).join("tokensave-guardrail.ts");
+    std::fs::create_dir_all(plugin.parent().unwrap()).unwrap();
+    std::fs::write(&plugin, "export default {}\n").unwrap();
+    let with = healthcheck(home);
+    assert_eq!((with.issues, with.warnings), (0, 0));
+}
+
+#[test]
+fn permissions_left_alone_when_management_is_off() {
+    let _env = env_v1();
+    std::env::set_var("TOKENSAVE_MANAGE_PERMISSIONS", "0");
+    let dir = TempDir::new().unwrap();
+    let home = dir.path();
+    let result = OpenCodeIntegration.install(&make_ctx(home));
+    std::env::remove_var("TOKENSAVE_MANAGE_PERMISSIONS");
+    result.unwrap();
+
+    let config = read_json(&opencode_config_path(home));
+    assert!(config.get("permission").is_none());
+    assert!(config.get("permissions").is_none());
+}
+
+#[test]
+fn local_install_writes_no_project_plugin() {
+    let _env = env_v2();
+    let home = TempDir::new().unwrap();
+    let proj = TempDir::new().unwrap();
+    let ctx = InstallContext {
+        home: home.path().to_path_buf(),
+        tokensave_bin: "/usr/bin/tokensave".to_string(),
+        tool_permissions: vec![],
+        scope: InstallScope::Local {
+            project_path: proj.path().to_path_buf(),
+        },
+        force_permission_style: false,
+    };
+    OpenCodeIntegration.install(&ctx).unwrap();
+    assert!(!proj.path().join(".opencode").exists());
+}

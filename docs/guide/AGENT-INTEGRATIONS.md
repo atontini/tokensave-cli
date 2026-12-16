@@ -48,6 +48,8 @@ Setup registers the MCP server and the agent's integration. It also offers globa
 
 OpenCode V2 stores TokenSave's global rules in the `AGENTS.md` beside its selected `opencode.json`. If an earlier install split the files across config directories, rerun `tokensave install --agent opencode` to add the rules beside the active config.
 
+OpenCode has no shell hooks, but its plugins run before every tool call. The search guardrail is the [TokenSave OpenCode plugin](https://github.com/tokensave-dev/tokensave-plugins/tree/main/opencode), which you install through OpenCode; `tokensave install` does not write it. Before native `grep`, `glob` and `bash` (OpenCode 2: `shell`) calls, the plugin asks the hidden `tokensave hook-opencode-pre-tool-use` command, which blocks a code-symbol search with the same redirect the other agents get and lets every other call through. `TOKENSAVE_DISABLE_GREP_HOOK=1` in the environment that launches OpenCode turns the guardrail off. `tokensave doctor --agent opencode` reports whether the plugin is installed; a missing plugin is information, not a problem.
+
 The Pi extension and Pi session-accounting details below describe stable builds; beta currently retains its earlier Pi integration.
 
 Each agent gets its MCP server registered in the native config format. Claude Code additionally gets managed prompt rules, a SessionStart hook, a PreToolUse hook (blocks wasteful Explore agents), a UserPromptSubmit hook, a Stop hook, and tool permission entries when managed approvals are enabled. Pi gets `"exposure": "direct"` on its MCP entry -- Pi otherwise defaults a server to `codemode`, which declares none of its tools to the model -- prompt rules in `AGENTS.md`, and a managed TypeScript extension that supplies the same guardrail, savings reset, and session receipt, because Pi has no shell hooks. That extension also names the retrieval tools the session actually declares in its per-turn guidance, and appends one rule each to Pi's `read`, `grep`, `find` and `bash` guidelines pointing them at the tokensave tool that answers that tool, so Pi's own "use read instead of cat" advice no longer wins by default. Kiro gets global MCP config, `tokensave.md` steering loaded as a resource, and a tokensave-managed default agent with per-tool read-only approvals, delegation guardrail hooks, and post-write sync; user-managed Kiro agents are preserved.
@@ -72,6 +74,7 @@ Fresh installations auto-approve only classified read-only tools where per-tool 
 | Kiro CLI 2.x | Exact read-only MCP selectors in the TokenSave profile's `allowedTools` |
 | Kilo CLI | Exact read-only `"tokensave_<tool>": "allow"` entries in `kilo.jsonc` `permission` (a single-string `permission` is left alone) |
 | Gemini CLI and Qwen Code | Leave whole-server trust unset so the agent can prompt |
+| OpenCode | Exact read-only `"tokensave_<tool>": "allow"` entries in `opencode.json` `permission` (OpenCode 1), or `{ "action": "tokensave_<tool>", "resource": "*", "effect": "allow" }` rules appended to `permissions` (OpenCode 2); user rules and a single-string `permission` are left alone |
 | Other integrations | Leave approvals to the agent's policy |
 
 Kiro CLI V3 uses capability-based permissions. Follow Kiro's profile migration instructions when converting a CLI 2.x profile. [Kiro configuration reference](https://kiro.dev/docs/cli/v3/agent-config/)

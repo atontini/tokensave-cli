@@ -3,8 +3,21 @@
 //!
 //! Handles registration of the tokensave MCP server in `OpenCode`'s config
 //! file (`$HOME/.config/opencode/opencode.json` or `$XDG_CONFIG_HOME/opencode/opencode.json`),
-//! and V2 prompt rules via `AGENTS.md` beside that config. `OpenCode` has no hook system or
-//! declarative tool permissions — it uses interactive runtime approval.
+//! and V2 prompt rules via `AGENTS.md` beside that config.
+//!
+//! `OpenCode` has no shell hooks, but its plugins run before every tool call.
+//! The search guardrail is the `TokenSave` `OpenCode` plugin from tokensave-plugins
+//! (`opencode/`), which the user installs through `OpenCode`; it asks
+//! `tokensave hook-opencode-pre-tool-use` ([`hook`]) before native searches.
+//! This integration never writes or removes plugin files: doctor only reports
+//! whether the plugin is installed. Unless `manage_permissions` is off, install
+//! also approves the read-only tools by exact name: V1 `permission`, V2
+//! `permissions` rules.
+
+mod constants;
+pub mod hook;
+mod permissions;
+mod plugin;
 
 use std::path::Path;
 
@@ -20,7 +33,7 @@ const INSTRUCTIONS_ENTRY: &str = "tokensave.md";
 /// Filename of the project-local `OpenCode` config read by doctor.
 const CONFIG_FILE_NAME: &str = "opencode.json";
 
-/// Argument that identifies a TokenSave MCP launch command.
+/// Argument that identifies a `TokenSave` MCP launch command.
 const SERVE_ARG: &str = "serve";
 
 /// `OpenCode` agent.
@@ -44,7 +57,28 @@ impl AgentIntegration for OpenCodeIntegration {
         let rules_path = opencode_rules_path(&config_path);
         let instructions_entry = instructions_entry_for(&ctx.scope, &rules_path);
         let v2 = opencode_is_v2();
-        install_mcp_server(&config_path, &ctx.tokensave_bin, &instructions_entry, v2)?;
+        let permissions_managed = crate::agents::permissions_management_enabled(&ctx.home);
+        let approved = crate::agents::approved_tool_names(&ctx.tool_permissions);
+        let grants = permissions_managed.then(|| PermissionGrants {
+            approved: &approved,
+            reset: ctx.force_permission_style,
+        });
+        install_mcp_server(
+            &config_path,
+            &ctx.tokensave_bin,
+            &instructions_entry,
+            v2,
+            grants,
+        )?;
+        if permissions_managed {
+            crate::agent_note!(
+                "\x1b[32m✔\x1b[0m Allowed {} read-only tokensave tools in {}",
+                approved.len(),
+                config_path.display()
+            );
+        } else {
+            crate::agent_note!("{PERMISSIONS_USER_MANAGED_NOTE}");
+        }
 
         // Resolved after the config write: on a fresh install that is what
         // creates the config directory, and the V2 rules block must land in
@@ -76,7 +110,13 @@ impl AgentIntegration for OpenCodeIntegration {
         crate::agent_note!("Setup complete. Next steps:");
         crate::agent_note!("  1. cd into your project and run: tokensave init");
         crate::agent_note!("  2. Start a new OpenCode session — tokensave tools are now available");
-        crate::agent_note!("  3. OpenCode will prompt for approval on first use of each tool");
+        crate::agent_note!(
+            "  3. OpenCode will prompt for approval on first use of each write tool"
+        );
+        crate::agent_note!(
+            "  4. For the search guardrail, install the TokenSave OpenCode plugin: {}",
+            constants::PLUGIN_SOURCE
+        );
         Ok(())
     }
 
@@ -84,7 +124,8 @@ impl AgentIntegration for OpenCodeIntegration {
         let config_path = opencode_config_path_for(ctx);
         let rules_path = opencode_rules_path(&config_path);
         let instructions_entry = instructions_entry_for(&ctx.scope, &rules_path);
-        uninstall_mcp_server(&config_path, &instructions_entry);
+        let permissions_managed = crate::agents::permissions_management_enabled(&ctx.home);
+        uninstall_mcp_server(&config_path, &instructions_entry, permissions_managed);
         let prompt_path = opencode_prompt_path_for(ctx);
         for path in std::iter::once(&prompt_path)
             .chain(previous_global_prompt_path(ctx, &prompt_path).as_ref())
@@ -109,16 +150,18 @@ impl AgentIntegration for OpenCodeIntegration {
         let config_path = opencode_config_path_for(ctx);
         let rules_path = opencode_rules_path(&config_path);
         let entry = instructions_entry_for(&ctx.scope, &rules_path);
+        let permissions_managed = crate::agents::permissions_management_enabled(&ctx.home);
         plan.json(
-            "MCP server and instructions reference",
+            "MCP server, instructions reference and tool permissions",
             &config_path,
             true,
-            |config| {
+            move |config| {
                 let legacy = crate::agents::uninstall::remove_mcp(config, &["mcp"]);
                 let current = crate::agents::uninstall::remove_mcp(config, &["mcp", "servers"]);
                 let instructions = crate::agents::rules_management_enabled()
                     && remove_instructions_entry(config, &entry);
-                legacy || current || instructions
+                let grants = permissions_managed && permissions::remove(config);
+                legacy || current || instructions || grants
             },
         );
         let prompt_path = opencode_prompt_path_for(ctx);
@@ -142,6 +185,7 @@ impl AgentIntegration for OpenCodeIntegration {
         let v2 = opencode_is_v2();
         doctor_check_config(dc, &ctx.home, v2);
         doctor_check_prompt(dc, &ctx.home, v2);
+        doctor_check_guardrail_and_permissions(dc, &ctx.home, v2);
     }
 
     fn healthcheck_project(&self, dc: &mut DoctorCounters, ctx: &HealthcheckContext) -> bool {
@@ -326,7 +370,14 @@ fn previous_global_prompt_path(ctx: &InstallContext, current: &Path) -> Option<s
 // Install helpers
 // ---------------------------------------------------------------------------
 
-/// Register MCP server in opencode.json.
+/// Read-only tool approvals install writes, when `manage_permissions` is on.
+struct PermissionGrants<'a> {
+    approved: &'a [String],
+    /// Drop existing tokensave `allow` grants first (`--reset-tool-approvals`).
+    reset: bool,
+}
+
+/// Register MCP server (and, when given, tool approvals) in opencode.json.
 ///
 /// Safety: creates a `.bak` backup before writing and restores it on any
 /// error. Uses strict JSON parsing so an existing file with invalid syntax
@@ -336,6 +387,7 @@ fn install_mcp_server(
     tokensave_bin: &str,
     instructions_entry: &str,
     v2: bool,
+    grants: Option<PermissionGrants<'_>>,
 ) -> Result<()> {
     let backup = backup_config_file(config_path)?;
     let mut config = match load_json_file_strict(config_path) {
@@ -382,6 +434,9 @@ fn install_mcp_server(
         remove_instructions_entry(&mut config, instructions_entry);
     } else {
         add_instructions_entry(&mut config, instructions_entry);
+    }
+    if let Some(grants) = grants {
+        permissions::add(&mut config, grants.approved, grants.reset, v2);
     }
 
     safe_write_json_file(config_path, &config, backup.as_deref())?;
@@ -435,8 +490,9 @@ fn remove_instructions_entry(config: &mut serde_json::Value, entry: &str) -> boo
 // Uninstall helpers
 // ---------------------------------------------------------------------------
 
-/// Remove MCP server (and its `"instructions"` entry) from opencode.json.
-fn uninstall_mcp_server(config_path: &Path, instructions_entry: &str) {
+/// Remove MCP server (and its `"instructions"` entry and, when managed, the
+/// tokensave tool approvals) from opencode.json.
+fn uninstall_mcp_server(config_path: &Path, instructions_entry: &str, permissions_managed: bool) {
     if !config_path.exists() {
         return;
     }
@@ -466,8 +522,9 @@ fn uninstall_mcp_server(config_path: &Path, instructions_entry: &str) {
         }
     }
     let instructions_removed = remove_instructions_entry(&mut config, instructions_entry);
+    let grants_removed = permissions_managed && permissions::remove(&mut config);
 
-    if !mcp_removed && !instructions_removed {
+    if !mcp_removed && !instructions_removed && !grants_removed {
         crate::agent_note!(
             "  No tokensave MCP server in {}, skipping",
             config_path.display()
@@ -558,6 +615,23 @@ fn doctor_check_config(dc: &mut DoctorCounters, home: &Path, v2: bool) {
             "MCP server args missing \"{SERVE_ARG}\" — run `tokensave install --agent opencode`"
         ));
     }
+}
+
+/// Checks the read-only tool approvals of the global install for the
+/// detected major, and reports whether the `TokenSave` plugin is installed.
+fn doctor_check_guardrail_and_permissions(dc: &mut DoctorCounters, home: &Path, v2: bool) {
+    let config_path = opencode_config_path(home);
+    if !config_path.exists() {
+        return;
+    }
+    let config = load_json_file(&config_path);
+    if crate::agents::permissions_management_enabled(home) {
+        permissions::doctor_check(dc, &config, v2);
+    } else {
+        dc.pass(PERMISSIONS_USER_MANAGED_DOCTOR);
+    }
+    let config_dir = config_path.parent().unwrap_or(home);
+    plugin::doctor_check(dc, config_dir, &config);
 }
 
 /// Whether the MCP entry launches `tokensave serve`.

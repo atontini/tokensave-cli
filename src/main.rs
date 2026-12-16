@@ -1753,6 +1753,12 @@ async fn run(cli: Cli) -> tokensave::errors::Result<()> {
                 process::exit(code);
             }
         }
+        Commands::HookOpencodePreToolUse => {
+            let code = tokensave::agents::opencode::hook::hook_pre_tool_use();
+            if code != 0 {
+                process::exit(code);
+            }
+        }
         Commands::Serve {
             path,
             timings,
@@ -2415,6 +2421,7 @@ fn should_skip_agent_install_maintenance(command: &Commands) -> bool {
             | Commands::HookPiPreToolUse
             | Commands::HookPiStop
             | Commands::HookKiloPreToolUse
+            | Commands::HookOpencodePreToolUse
     )
 }
 
@@ -2748,6 +2755,7 @@ mod startup_tests {
             Commands::HookPiPreToolUse,
             Commands::HookPiStop,
             Commands::HookKiloPreToolUse,
+            Commands::HookOpencodePreToolUse,
         ] {
             assert!(
                 should_skip_agent_install_maintenance(&command),

@@ -414,6 +414,9 @@ pub enum Commands {
     /// Kilo CLI tool-call guardrail handler (called by the Kilo plugin, not by users directly)
     #[command(name = "hook-kilo-pre-tool-use", hide = true)]
     HookKiloPreToolUse,
+    /// OpenCode tool-call guardrail handler (called by the OpenCode plugin, not by users directly)
+    #[command(name = "hook-opencode-pre-tool-use", hide = true)]
+    HookOpencodePreToolUse,
     /// Start MCP server over stdio
     Serve {
         /// Project path
