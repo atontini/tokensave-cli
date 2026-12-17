@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::json;
 
+use crate::agents::hook_binary::{hook_subcommand_support, HookSupport};
 use crate::errors::Result;
 
 use super::*;
@@ -397,22 +398,62 @@ fn install_migrate_old_mcp(settings: &mut serde_json::Value, settings_path: &Pat
 
 /// Add all tokensave hooks (idempotent). Prints progress messages.
 fn install_hook(settings: &mut serde_json::Value, tokensave_bin: &str) {
-    install_hook_inner(settings, tokensave_bin, false);
+    install_hook_inner(settings, tokensave_bin, false, &hook_subcommand_support);
 }
 
 /// Add all tokensave hooks silently (for post-upgrade migration).
 fn install_hook_quiet(settings: &mut serde_json::Value, tokensave_bin: &str) {
-    install_hook_inner(settings, tokensave_bin, true);
+    install_hook_inner(settings, tokensave_bin, true, &hook_subcommand_support);
 }
 
-fn install_hook_inner(settings: &mut serde_json::Value, tokensave_bin: &str, quiet: bool) {
+/// True when `bin` exists and its probe rejects `subcommand`. A missing or
+/// unverifiable binary is not treated as rejecting: only a binary that ran
+/// and refused the subcommand is.
+fn hook_binary_rejects(bin: &str, subcommand: &str, support: &HookSupportProbe<'_>) -> bool {
+    Path::new(bin).exists() && support(bin, subcommand) == HookSupport::Unsupported
+}
+
+/// Add every tokensave hook, never leaving or writing one on a binary that
+/// rejects its subcommand (3740e19e added `hook-claude-session-start`, which
+/// older installed binaries reject).
+fn install_hook_inner(
+    settings: &mut serde_json::Value,
+    tokensave_bin: &str,
+    quiet: bool,
+    support: &HookSupportProbe<'_>,
+) {
     for event in claude_settings::HOOK_EVENTS {
+        let subcommand = expected_hook_subcommand(event);
+        if hook_binary_rejects(tokensave_bin, subcommand, support) {
+            crate::agent_note!(
+                "\x1b[33mwarning:\x1b[0m {tokensave_bin} does not implement \"{subcommand}\"; \
+                 {event} hook not written. Run `tokensave install` from a binary that does."
+            );
+            continue;
+        }
+        let mut matcher = expected_hook_matcher(event).map(str::to_string);
+        if let Some((old_bin, _, _)) = find_tokensave_hook(settings, event) {
+            if hook_binary_rejects(&old_bin, subcommand, support) {
+                // Keep any tools the user added to the matcher.
+                let installed = find_tokensave_hook_matcher(settings, event);
+                matcher = matcher.map(|m| merged_hook_matcher(installed.as_deref(), &m));
+                crate::agents::uninstall::remove_grouped_hooks_matching(settings, event, |hook| {
+                    is_claude_hook_for_repair(hook, event)
+                });
+                if !quiet {
+                    crate::agent_note!(
+                        "\x1b[32m✔\x1b[0m Moved {event} hook from {old_bin}, which does not \
+                         implement \"{subcommand}\""
+                    );
+                }
+            }
+        }
         install_single_hook(
             settings,
             event,
             tokensave_bin,
-            expected_hook_subcommand(event),
-            expected_hook_matcher(event),
+            subcommand,
+            matcher.as_deref(),
             quiet,
         );
     }
@@ -958,9 +999,12 @@ fn doctor_check_settings_json(dc: &mut DoctorCounters, home: &Path) {
             settings_path.display()
         ));
     } else {
-        doctor_check_hook(dc, &settings);
+        // Probe each (binary, subcommand) pair once for both the check and
+        // the repair: a probe may start the configured binary.
+        let support = memoized_hook_support();
+        doctor_check_hook(dc, &settings, &support);
         if !dc.read_only {
-            doctor_fix_hooks(dc, &settings_path, &settings);
+            doctor_fix_hooks_with(dc, &settings_path, &settings, &support);
         }
     }
     if permissions_management_enabled(home) {
@@ -1055,15 +1099,42 @@ fn find_tokensave_hook_matcher(settings: &serde_json::Value, event: &str) -> Opt
 }
 
 /// Check all tokensave hooks in settings.
-fn doctor_check_hook(dc: &mut DoctorCounters, settings: &serde_json::Value) {
+/// Probe callback: does this hook binary implement this hook subcommand?
+type HookSupportProbe<'a> = dyn Fn(&str, &str) -> HookSupport + 'a;
+
+/// [`hook_subcommand_support`] with each `(binary, subcommand)` answer kept
+/// for the rest of one doctor run.
+fn memoized_hook_support() -> impl Fn(&str, &str) -> HookSupport {
+    let answers = std::cell::RefCell::new(std::collections::HashMap::new());
+    move |bin: &str, sub: &str| {
+        let key = (bin.to_string(), sub.to_string());
+        if let Some(answer) = answers.borrow().get(&key) {
+            return *answer;
+        }
+        let answer = hook_subcommand_support(bin, sub);
+        answers.borrow_mut().insert(key, answer);
+        answer
+    }
+}
+
+fn doctor_check_hook(
+    dc: &mut DoctorCounters,
+    settings: &serde_json::Value,
+    support: &HookSupportProbe<'_>,
+) {
     for event in claude_settings::HOOK_EVENTS {
-        doctor_check_single_hook(dc, settings, event);
+        doctor_check_single_hook(dc, settings, event, support);
     }
 }
 
 /// Check a single hook event for a tokensave entry.
 /// Validates that the subcommand is correct for this event.
-fn doctor_check_single_hook(dc: &mut DoctorCounters, settings: &serde_json::Value, event: &str) {
+fn doctor_check_single_hook(
+    dc: &mut DoctorCounters,
+    settings: &serde_json::Value,
+    event: &str,
+    support: &HookSupportProbe<'_>,
+) {
     let Some((bin, sub, is_legacy)) = find_tokensave_hook(settings, event) else {
         dc.fail(&format!("{event} hook NOT installed"));
         return;
@@ -1100,12 +1171,25 @@ fn doctor_check_single_hook(dc: &mut DoctorCounters, settings: &serde_json::Valu
 
     dc.pass(&format!("{event} hook installed"));
 
-    if Path::new(&bin).exists() {
-        dc.pass(&format!("Hook binary exists: {bin}"));
-    } else {
+    if !Path::new(&bin).exists() {
         dc.fail(&format!(
             "Hook binary not found: {bin} — run `tokensave install`"
         ));
+        return;
+    }
+    dc.pass(&format!("Hook binary exists: {bin}"));
+
+    // A newer build can register a subcommand on an older installed binary
+    // that rejects it, which fails every run of the hook.
+    match support(&bin, expected_sub) {
+        HookSupport::Supported => {}
+        HookSupport::Unsupported => dc.fail(&format!(
+            "{event} hook binary {bin} does not implement \"{expected_sub}\" (older tokensave?) — \
+             will be auto-repaired to the running executable"
+        )),
+        HookSupport::Unknown => dc.warn(&format!(
+            "Could not verify that {bin} implements \"{expected_sub}\" for the {event} hook"
+        )),
     }
 }
 
@@ -1116,7 +1200,20 @@ fn doctor_check_single_hook(dc: &mut DoctorCounters, settings: &serde_json::Valu
 /// - missing → use `current_exe()`
 /// - legacy single-string shape → reuse an existing binary, or use `current_exe()`
 /// - modern shape with wrong subcommand → reuse the existing bin
+/// - any bin that rejects the expected subcommand → use `current_exe()`, the
+///   only binary known to implement every subcommand this build registers
+#[cfg(test)]
 fn doctor_fix_hooks(dc: &mut DoctorCounters, settings_path: &Path, settings: &serde_json::Value) {
+    doctor_fix_hooks_with(dc, settings_path, settings, &hook_subcommand_support);
+}
+
+/// [`doctor_fix_hooks`] with the subcommand probe injected.
+fn doctor_fix_hooks_with(
+    dc: &mut DoctorCounters,
+    settings_path: &Path,
+    settings: &serde_json::Value,
+    support: &HookSupportProbe<'_>,
+) {
     let current_exe = std::env::current_exe()
         .ok()
         .and_then(|p| p.to_str().map(String::from));
@@ -1135,9 +1232,10 @@ fn doctor_fix_hooks(dc: &mut DoctorCounters, settings_path: &Path, settings: &se
                 .as_deref()
                 .is_some_and(|actual| matcher_covers_expected(actual, m))
         });
+        let rejects_subcommand = |bin: &str| hook_binary_rejects(bin, expected_sub, support);
         let correct = current
             .as_ref()
-            .is_some_and(|(_, s, legacy)| !*legacy && s == expected_sub)
+            .is_some_and(|(b, s, legacy)| !*legacy && s == expected_sub && !rejects_subcommand(b))
             && matcher_ok;
         if correct {
             continue;
@@ -1148,6 +1246,11 @@ fn doctor_fix_hooks(dc: &mut DoctorCounters, settings_path: &Path, settings: &se
             Some((b, _, false)) => Some(b.clone()),
             Some((b, _, true)) if Path::new(b).is_file() => Some(b.clone()),
             _ => current_exe.clone(),
+        };
+        // Never move a hook onto a binary that rejects its subcommand.
+        let bin = match bin {
+            Some(b) if rejects_subcommand(&b) => current_exe.clone(),
+            other => other,
         };
         let Some(bin) = bin else {
             continue;
@@ -1917,6 +2020,190 @@ mod tests {
         }
     }
 
+    /// An older installed binary (here a file that exists) whose probe
+    /// rejects only the session-start subcommand, as Homebrew 7.19.1 rejects
+    /// `hook-claude-session-start` from 3740e19e.
+    fn older_binary(dir: &Path) -> String {
+        let bin = dir.join("tokensave");
+        std::fs::write(&bin, "").unwrap();
+        bin.to_string_lossy().into_owned()
+    }
+
+    /// Like the real probe, accepts the running executable without asking it.
+    fn rejects_session_start(bin: &str, sub: &str) -> HookSupport {
+        if sub == SESSION_START_SUBCOMMAND && bin != running_exe() {
+            HookSupport::Unsupported
+        } else {
+            HookSupport::Supported
+        }
+    }
+
+    fn running_exe() -> String {
+        std::env::current_exe()
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .to_string()
+    }
+
+    #[test]
+    fn doctor_moves_a_hook_off_a_binary_that_rejects_its_subcommand() {
+        let dir = tempfile::tempdir().unwrap();
+        let old_bin = older_binary(dir.path());
+        let settings_path = dir.path().join("settings.json");
+        let settings = settings_with_all_hooks(&old_bin);
+        std::fs::write(&settings_path, serde_json::to_string(&settings).unwrap()).unwrap();
+
+        let mut dc = DoctorCounters::default();
+        doctor_fix_hooks_with(&mut dc, &settings_path, &settings, &rejects_session_start);
+
+        let after: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&settings_path).unwrap()).unwrap();
+        let session = &after["hooks"][claude_settings::SESSION_START][0];
+        assert_eq!(session["hooks"][0]["command"], json!(running_exe()));
+        assert_eq!(
+            session["hooks"][0]["args"],
+            json!([SESSION_START_SUBCOMMAND])
+        );
+        assert_eq!(
+            session["matcher"],
+            json!(claude_settings::SESSION_START_MATCHER)
+        );
+        for event in ["PreToolUse", "UserPromptSubmit", "Stop"] {
+            assert_eq!(
+                after["hooks"][event], settings["hooks"][event],
+                "{event}: a hook the binary supports must stay untouched"
+            );
+        }
+    }
+
+    #[test]
+    fn install_moves_a_hook_off_a_binary_that_rejects_its_subcommand() {
+        let dir = tempfile::tempdir().unwrap();
+        let old_bin = older_binary(dir.path());
+        let mut settings = settings_with_all_hooks(&old_bin);
+        // A tool the user added to the matcher must survive the move.
+        settings["hooks"][claude_settings::SESSION_START][0]["matcher"] =
+            json!(format!("{}|custom", claude_settings::SESSION_START_MATCHER));
+        let before = settings.clone();
+
+        install_hook_inner(&mut settings, &running_exe(), true, &rejects_session_start);
+
+        let session = &settings["hooks"][claude_settings::SESSION_START];
+        assert_eq!(
+            session.as_array().unwrap().len(),
+            1,
+            "old entry must be replaced"
+        );
+        assert_eq!(session[0]["hooks"][0]["command"], json!(running_exe()));
+        assert_eq!(
+            session[0]["hooks"][0]["args"],
+            json!([SESSION_START_SUBCOMMAND])
+        );
+        assert!(session[0]["matcher"].as_str().unwrap().ends_with("|custom"));
+        for event in ["PreToolUse", "UserPromptSubmit", "Stop"] {
+            assert_eq!(
+                settings["hooks"][event], before["hooks"][event],
+                "{event}: a hook the binary supports must stay untouched"
+            );
+        }
+    }
+
+    #[test]
+    fn install_does_not_write_a_hook_its_binary_rejects() {
+        let dir = tempfile::tempdir().unwrap();
+        let old_bin = older_binary(dir.path());
+        let mut settings = json!({});
+
+        install_hook_inner(&mut settings, &old_bin, true, &rejects_session_start);
+
+        assert!(settings["hooks"][claude_settings::SESSION_START].is_null());
+        for event in ["PreToolUse", "UserPromptSubmit", "Stop"] {
+            assert_eq!(
+                settings["hooks"][event][0]["hooks"][0]["command"],
+                json!(old_bin)
+            );
+        }
+    }
+
+    #[test]
+    fn install_keeps_hooks_it_cannot_verify() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = older_binary(dir.path());
+        let mut settings = settings_with_all_hooks(&bin);
+        let before = settings.clone();
+
+        install_hook_inner(&mut settings, &running_exe(), true, &|_, _| {
+            HookSupport::Unknown
+        });
+
+        assert_eq!(settings, before);
+    }
+
+    #[test]
+    fn doctor_keeps_hooks_it_cannot_verify() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = older_binary(dir.path());
+        let settings_path = dir.path().join("settings.json");
+        let settings = settings_with_all_hooks(&bin);
+        std::fs::write(&settings_path, serde_json::to_string(&settings).unwrap()).unwrap();
+
+        let mut dc = DoctorCounters::default();
+        doctor_fix_hooks_with(&mut dc, &settings_path, &settings, &|_, _| {
+            HookSupport::Unknown
+        });
+
+        let after: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&settings_path).unwrap()).unwrap();
+        assert_eq!(after, settings);
+    }
+
+    /// A hook with a wrong subcommand is normally repaired onto the binary it
+    /// already names. That binary must not be kept when it rejects the
+    /// subcommand the repair writes.
+    #[test]
+    fn doctor_does_not_repair_a_subcommand_onto_a_binary_that_rejects_it() {
+        const EVENT: &str = "UserPromptSubmit";
+        let dir = tempfile::tempdir().unwrap();
+        let old_bin = older_binary(dir.path());
+        let settings_path = dir.path().join("settings.json");
+        let mut settings = settings_with_all_hooks(&old_bin);
+        settings["hooks"][EVENT][0]["hooks"][0]["args"] = json!(["hook-stop"]);
+        std::fs::write(&settings_path, serde_json::to_string(&settings).unwrap()).unwrap();
+
+        let rejects_prompt_submit = |_: &str, sub: &str| {
+            if sub == expected_hook_subcommand(EVENT) {
+                HookSupport::Unsupported
+            } else {
+                HookSupport::Supported
+            }
+        };
+        let mut dc = DoctorCounters::default();
+        doctor_fix_hooks_with(&mut dc, &settings_path, &settings, &rejects_prompt_submit);
+
+        let after: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&settings_path).unwrap()).unwrap();
+        let inner = &after["hooks"][EVENT][0]["hooks"][0];
+        assert_eq!(inner["command"], json!(running_exe()));
+        assert_eq!(inner["args"], json!([expected_hook_subcommand(EVENT)]));
+    }
+
+    #[test]
+    fn doctor_check_reports_a_binary_that_rejects_its_subcommand() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = settings_with_all_hooks(&older_binary(dir.path()));
+
+        let mut dc = DoctorCounters::default();
+        doctor_check_hook(&mut dc, &settings, &rejects_session_start);
+        assert_eq!(dc.issues, 1);
+        assert_eq!(dc.warnings, 0);
+
+        let mut dc = DoctorCounters::default();
+        doctor_check_hook(&mut dc, &settings, &|_, _| HookSupport::Unknown);
+        assert_eq!(dc.issues, 0);
+        assert_eq!(dc.warnings, claude_settings::HOOK_EVENTS.len() as u32);
+    }
+
     #[test]
     fn doctor_is_noop_on_correctly_installed_hooks() {
         let bin = "/usr/bin/tokensave";
@@ -2095,7 +2382,9 @@ mod tests {
                 }]
             }
         });
-        doctor_check_single_hook(&mut dc, &settings, "UserPromptSubmit");
+        doctor_check_single_hook(&mut dc, &settings, "UserPromptSubmit", &|_, _| {
+            HookSupport::Supported
+        });
         assert!(dc.issues > 0, "should report missing UserPromptSubmit hook");
     }
 
@@ -2120,7 +2409,9 @@ mod tests {
                 }]
             }
         });
-        doctor_check_single_hook(&mut dc, &settings, "UserPromptSubmit");
+        doctor_check_single_hook(&mut dc, &settings, "UserPromptSubmit", &|_, _| {
+            HookSupport::Supported
+        });
         assert_eq!(
             dc.issues, 0,
             "should pass when UserPromptSubmit hook is present"
@@ -2137,7 +2428,9 @@ mod tests {
                 }]
             }
         });
-        doctor_check_single_hook(&mut dc, &settings, "UserPromptSubmit");
+        doctor_check_single_hook(&mut dc, &settings, "UserPromptSubmit", &|_, _| {
+            HookSupport::Supported
+        });
         assert!(dc.issues > 0, "should report wrong subcommand");
     }
 
@@ -2151,7 +2444,7 @@ mod tests {
                 }]
             }
         });
-        doctor_check_single_hook(&mut dc, &settings, "Stop");
+        doctor_check_single_hook(&mut dc, &settings, "Stop", &|_, _| HookSupport::Supported);
         assert!(dc.issues > 0, "should report wrong subcommand for Stop");
     }
 
@@ -2165,7 +2458,9 @@ mod tests {
                 }]
             }
         });
-        doctor_check_single_hook(&mut dc, &settings, "UserPromptSubmit");
+        doctor_check_single_hook(&mut dc, &settings, "UserPromptSubmit", &|_, _| {
+            HookSupport::Supported
+        });
         assert!(dc.issues > 0, "should report missing subcommand");
     }
 

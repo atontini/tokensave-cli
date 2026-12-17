@@ -25,3 +25,16 @@ pub(super) const TOKENSAVE_COMMAND: &str = "tokensave";
 
 /// POSIX shell sequence for a literal apostrophe inside a quoted word.
 pub(super) const POSIX_QUOTED_APOSTROPHE: &str = "'\\''";
+
+/// Flag passed to a hook binary to ask whether it implements a subcommand
+/// without running it: clap prints the subcommand's help and exits 0, or
+/// rejects an unknown subcommand with a usage error.
+pub(super) const HOOK_PROBE_HELP_FLAG: &str = "--help";
+
+/// Upper bound on one hook-subcommand probe. The probe only parses arguments,
+/// so anything slower is treated as "could not verify", never as a failure.
+pub(super) const HOOK_PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Interval between exit checks while a hook-subcommand probe runs.
+pub(super) const HOOK_PROBE_POLL_INTERVAL: std::time::Duration =
+    std::time::Duration::from_millis(20);

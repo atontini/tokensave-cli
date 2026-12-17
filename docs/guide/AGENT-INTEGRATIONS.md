@@ -226,6 +226,12 @@ the rules in an existing installation, run `tokensave install --agent claude`
 again (include `--local` for a project installation) and start a new Claude
 Code session.
 
+If the hook fails with `unrecognized subcommand 'hook-claude-session-start'`,
+the hook names an older tokensave binary than the one that added it. Run
+`tokensave doctor --agent claude` or `tokensave install --agent claude` from the
+newer binary to move the hook to it, or upgrade the older installation; see
+[Troubleshooting](TROUBLESHOOTING.md).
+
 ### PreToolUse hook
 
 The native `tokensave hook-pre-tool-use` command handles Agent, Grep, Glob, and Bash tool calls without requiring bash or jq. It blocks Explore agents, provides guidance for eligible Grep searches, and redirects path-shaped discovery (`Glob`, `find -name`, `fd --extension`) over code extensions to `tokensave_files`.

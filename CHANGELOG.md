@@ -18,6 +18,7 @@ and this project uses [maintenance-based versioning](TOKENSAVE-VERSIONING.md), n
 
 ### Fixed
 
+- `tokensave doctor --agent claude` and `tokensave install --agent claude` now check that the binary each Claude Code hook names implements the hook's subcommand. A `SessionStart` hook from 3740e19e (#1401) on an older installed binary, such as Homebrew 7.19.1, failed every session start with `unrecognized subcommand 'hook-claude-session-start'`, while doctor reported the hook as installed and install skipped it as already present. The running executable is accepted without starting it; any other binary is probed with `<subcommand> --help` (5-second limit). Doctor reports a rejected hook and moves it to the running executable; install moves it to the binary being installed, keeps user-added matcher tools, and does not write a hook that binary rejects. Unverifiable binaries are left unchanged with a warning (Refs #1401).
 - `tokensave doctor --agent opencode` now also finds the TokenSave OpenCode plugin in the project's `.opencode/plugins/` or listed in the project `opencode.json`, including after a `--local` install without a global config, instead of reporting it as missing. The doctor plugin test now asserts detection, not only issue counts (Refs #1454).
 - Keep OpenCode V2 managed rules beside the selected global MCP configuration, including when a custom XDG directory is active. Uninstall also removes managed rules left in the default directory by split installations (Refs #1411).
 

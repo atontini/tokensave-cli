@@ -35,6 +35,8 @@ Agents that are not installed therefore add no issues or warnings. If tokensave 
 
 Doctor also validates that each installed hook uses the correct tokensave subcommand and auto-repairs broken hooks.
 
+For Claude Code, doctor also checks that the binary each hook names implements the hook's subcommand. A newer build can add a hook that an older installed binary rejects, for example `hook-claude-session-start` on a Homebrew 7.19.1 binary, which fails every session start with `unrecognized subcommand`. Doctor accepts the running executable without starting it. For any other binary it runs `<binary> <subcommand> --help` with a 5-second limit. A binary that rejects the subcommand is reported as an issue and its hook is moved to the running executable; hooks the binary supports keep their path. A binary that cannot be started or does not answer in time is reported as a warning and left unchanged. `--read-only` reports without repairing. `tokensave install --agent claude` applies the same check: it moves such a hook to the binary being installed, keeping any tools you added to its matcher, and does not write a hook that the binary being installed rejects.
+
 ## Debug diagnostics
 
 Diagnostic events are off by default. Use `--debug` for one command, set

@@ -164,6 +164,7 @@ macro_rules! agent_note_inline {
 
 pub mod constants;
 pub mod fs;
+pub mod hook_binary;
 pub mod hooks;
 pub mod integrations;
 pub mod mcp_probe;
