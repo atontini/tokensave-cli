@@ -1,6 +1,6 @@
-# TokenSave cli — documentation guidance
+# Documentation
 
-Read with [AGENTS.md](AGENTS.md). All rules below remain mandatory within their scope.
+Read with the [repository guidance](../../AGENTS.md). Apply every section relevant to the task. Paths shown in code and commands are relative to the repository root.
 
 ## Graphs and diagrams
 
@@ -96,7 +96,7 @@ overwritten.
   wiki out of date.
 - Keep one authoritative page per documentation topic. Link to it from the
   README, contributor guidance, and other docs. Keep the installation commands
-  consistent between the README and [the installation guide](docs/guide/INSTALLATION.md),
+  consistent between the README and [the installation guide](../guide/INSTALLATION.md),
   as required by the branch-specific installation rules above.
   The README covers common methods. Less common methods, such as installing
   from upstream `main`, belong in the installation guide.
@@ -114,6 +114,5 @@ overwritten.
 - Design notes, evaluations, and reports remain in `docs/` outside
   `docs/guide/` and are not published to the wiki.
 
-See [CONTRIBUTING.md](CONTRIBUTING.md#documentation) for the contributor-facing
+See [CONTRIBUTING.md](../../CONTRIBUTING.md#documentation) for the contributor-facing
 version of these rules.
-

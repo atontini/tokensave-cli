@@ -230,6 +230,6 @@ serialized.
 - Consider fuzzing the vendored grammars, or running them under sanitizers on
   a Linux CI job, as a separate evaluation.
 
-The [Rust memory safety and soundness review](../AGENTS.md#rust-memory-safety-and-soundness-review)
-section in `AGENTS.md` defines the checks future changes in these areas must
+The [Rust memory safety and soundness review](agent-guidance/engineering.md#rust-memory-safety-and-soundness-review)
+section defines the checks future changes in these areas must
 apply.

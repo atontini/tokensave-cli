@@ -116,7 +116,7 @@ cargo test --locked --no-default-features --features lite
 
 On `main`, Rust code follows
 [Google's Rust Style Guide](https://google.github.io/styleguide/rustguide.html).
-[AGENTS.md](AGENTS.md#rust-style-guide-main-only) defines the scope, the
+[Rust style guidance](docs/agent-guidance/engineering.md#rust-style-guide-main-only) defines the scope, the
 precedence and TokenSave's documented exceptions. TokenSave's own rules take
 precedence; for example, library code must not use `unwrap()` or `expect()`.
 This applies to `main` only; `beta` has not adopted the guide.
@@ -209,7 +209,7 @@ or intentional path-syntax fixtures.
 ## Named Constants
 
 Contributors and AI coding agents MUST name meaningful values in new and
-modified code (#1069). [AGENTS.md](AGENTS.md#named-constants-and-single-sources-of-truth)
+modified code (#1069). [named constants guidance](docs/agent-guidance/engineering.md#named-constants-and-single-sources-of-truth)
 holds the full rule; in short:
 
 - Give limits, widths, timeouts, sizes, file and directory names,
@@ -313,7 +313,7 @@ concurrency, filesystem state or callbacks also need a soundness review. It
 covers panic and unwind safety, trait implementations that do not keep their
 promises, and process-wide OS state such as environment variables, signals,
 mapped files and `process::exit`. The checks are listed in
-[AGENTS.md](AGENTS.md#rust-memory-safety-and-soundness-review), and the current
+[memory safety guidance](docs/agent-guidance/engineering.md#rust-memory-safety-and-soundness-review), and the current
 `unsafe` inventory and findings are in
 [docs/MEMORY-SAFETY-AUDIT.md](docs/MEMORY-SAFETY-AUDIT.md).
 

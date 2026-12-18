@@ -1,6 +1,6 @@
-# TokenSave cli — releases guidance
+# Releases
 
-Read with [AGENTS.md](AGENTS.md). All rules below remain mandatory within their scope.
+Read with the [repository guidance](../../AGENTS.md). Apply every section relevant to the task. Paths shown in code and commands are relative to the repository root.
 
 ## Changelog on tokensave.dev
 
@@ -45,4 +45,3 @@ CI and build changes, dependency bumps, internal tests, typo fixes.
 Announce only what is merged or released. For work that has not shipped yet,
 open the issue now (step 1) and write the post (step 3) when it ships. Open
 the issue when you open the pull request for the change, and link the two.
-
