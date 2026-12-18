@@ -213,6 +213,7 @@ fn base_cache() -> CostCache {
         week_augment_cost: 0.0,
         augment_state: CoverageState::Absent,
         last_refresh: std::time::Instant::now(),
+        ..CostCache::new()
     }
 }
 
@@ -709,273 +710,265 @@ fn monitor_cli_handles_non_tty_or_disabled_tui_gracefully() {
     );
 }
 
+#[test]
+fn monitor_json_runs_without_tty_and_bounds_project_details() {
+    let home = TempDir::new().unwrap();
+    let dir = home.path().join(".tokensave");
+    for (project, tool, tokens) in [
+        ("alpha", "tokensave_context", 80),
+        ("alpha", "tokensave_search", 20),
+        ("bravo", "tokensave_context", 300),
+    ] {
+        write(
+            &dir,
+            &home.path().join(project),
+            "tokensave",
+            tool,
+            tokens,
+            500,
+        );
+    }
+
+    let run = |args: &[&str]| {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_tokensave"))
+            .arg("monitor")
+            .args(args)
+            .env("HOME", home.path())
+            .env("USERPROFILE", home.path())
+            .current_dir(home.path())
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(!output.stdout.contains(&0x1b));
+        serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()
+    };
+
+    let all = run(&["--json", "--limit", "1"]);
+    assert_eq!(all["schema_version"], 1);
+    assert_eq!(all["activity_window"], "retained_ring");
+    assert_eq!(all["project_count"], 2);
+    assert_eq!(all["projects"].as_array().unwrap().len(), 1);
+    assert_eq!(all["projects"][0]["name"], "bravo");
+    assert_eq!(all["tools"][0]["estimated_tokens_saved"], 380);
+    assert!(all["accounting"]["efficiency_percent"].is_null());
+    assert!(all["accounting"]["today_utc"]["estimated_cost_usd"].is_null());
+
+    let filtered = run(&["--json", "--project", "alpha"]);
+    assert_eq!(filtered["project_count"], 1);
+    assert_eq!(filtered["projects"][0]["estimated_tokens_saved"], 100);
+    assert_eq!(filtered["tools"][0]["estimated_tokens_saved"], 80);
+    assert_eq!(filtered["tools"][1]["name"], "tokensave_search");
+}
+
+#[test]
+fn monitor_json_describes_missing_activity() {
+    let home = TempDir::new().unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_tokensave"))
+        .args(["monitor", "--json"])
+        .env("HOME", home.path())
+        .env("USERPROFILE", home.path())
+        .current_dir(home.path())
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let snapshot: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(snapshot["activity_status"], "missing");
+    assert!(snapshot["oldest_event_unix_seconds"].is_null());
+    assert_eq!(snapshot["project_count"], 0);
+    assert_eq!(snapshot["tool_count"], 0);
+}
+
+#[test]
+fn monitor_json_retains_zero_savings_event_metadata() {
+    let home = TempDir::new().unwrap();
+    let dir = home.path().join(".tokensave");
+    write(
+        &dir,
+        &home.path().join("alpha"),
+        "tokensave",
+        "tokensave_context",
+        0,
+        500,
+    );
+    let timestamp = reader(&dir).entry(0).unwrap().timestamp;
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_tokensave"))
+        .args(["monitor", "--json"])
+        .env("HOME", home.path())
+        .env("USERPROFILE", home.path())
+        .current_dir(home.path())
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let snapshot: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(snapshot["activity_status"], "available");
+    assert_eq!(snapshot["oldest_event_unix_seconds"], timestamp);
+    assert_eq!(snapshot["newest_event_unix_seconds"], timestamp);
+    assert_eq!(snapshot["estimated_tokens_saved"], 0);
+    assert_eq!(snapshot["project_count"], 0);
+    assert_eq!(snapshot["tool_count"], 0);
+}
+
 #[cfg(feature = "tui")]
 mod ratatui_widget_tests {
     use super::*;
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
     use ratatui::backend::TestBackend;
-    use ratatui::buffer::Buffer;
-    use ratatui::style::Color;
     use ratatui::Terminal;
     use tokensave::monitor::{
-        classify_event, render_frame, MonitorAction, MonitorEntry, MonitorState,
+        classify_event, Dashboard, MonitorAction, MonitorEntry, MonitorState,
     };
 
     fn entry(project: &str, tool: &str, delta: u64) -> MonitorEntry {
         MonitorEntry {
-            prefix: "tokensave".to_string(),
-            project: project.to_string(),
-            tool_name: tool.to_string(),
+            prefix: "tokensave".to_owned(),
+            project: project.to_owned(),
+            tool_name: tool.to_owned(),
             delta,
             before: delta * 3,
             timestamp: 1_700_000_000,
         }
     }
 
-    fn buffer_row_text(buf: &Buffer, y: u16) -> String {
-        let width = buf.area().width;
-        let mut line = String::with_capacity(width as usize);
-        for x in 0..width {
-            line.push_str(buf[(x, y)].symbol());
-        }
-        line
+    fn draw(
+        terminal: &mut Terminal<TestBackend>,
+        dashboard: &mut Dashboard,
+        state: &MonitorState,
+        cache: &CostCache,
+    ) -> String {
+        terminal
+            .draw(|frame| dashboard.render(frame, state, cache))
+            .unwrap();
+        let buf = terminal.backend().buffer();
+        (0..buf.area().height)
+            .map(|y| {
+                (0..buf.area().width)
+                    .map(|x| buf[(x, y)].symbol())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 
-    fn buffer_lines(buf: &Buffer) -> Vec<String> {
-        (0..buf.area().height)
-            .map(|y| buffer_row_text(buf, y))
-            .collect()
+    fn key(dashboard: &mut Dashboard, state: &mut MonitorState, code: KeyCode) {
+        let action = classify_event(&Event::Key(KeyEvent::new(code, KeyModifiers::NONE)));
+        assert!(dashboard.apply_action(action, state));
     }
 
     #[test]
-    fn ratatui_renders_cost_panel_recency_colors_and_right_aligned_footer() {
+    fn dashboard_resizes_with_shared_totals_and_honest_cost_labels() {
         let mut state = MonitorState::new();
         state.ingest_live(&[
-            entry("alpha", "tokensave_dead_code", 64_920),
-            entry("taskflow", "tokensave_context", 287),
-            entry("taskflow", "tokensave_search", 184),
-            entry("taskflow", "tokensave_callers", 103),
-            entry("taskflow", "tokensave_impact", 287),
+            entry("alpha", "tokensave_context", 600),
+            entry("bravo", "tokensave_context", 300),
+            entry("bravo", "tokensave_search", 100),
         ]);
         let cache = CostCache {
-            today_cost: 3.63,
-            week_cost: 334.61,
-            tokens_saved: 36_053_872,
-            efficiency_pct: 93.0,
-            top_model: "claude-opus-4-8".to_string(),
-            top_model_cost: 3.63,
+            today_cost: 4.63,
+            week_cost: 301.0,
+            reported_pi_costs: [Some(1.0), Some(1.0)],
+            today_augment_cost: 0.63,
+            week_augment_cost: 1.0,
+            augment_state: CoverageState::Partial,
+            coverage: ["augment", "claude", "codex", "copilot", "droid", "pi"]
+                .map(|agent| tokensave::accounting::parser::SourceCoverage {
+                    agent,
+                    state: CoverageState::Partial,
+                    sessions: 1,
+                })
+                .into(),
+            tokens_saved: 1_000,
+            savings_present: true,
+            estimated_costs: [Some(3.0), Some(299.0)],
+            refreshed_at: Some(1_700_000_000),
             ..base_cache()
         };
-
-        let backend = TestBackend::new(120, 20);
-        let mut terminal = Terminal::new(backend).unwrap();
-        terminal
-            .draw(|frame| render_frame(frame, &mut state, &cache))
-            .unwrap();
-
-        let buf = terminal.backend().buffer();
-        let rows = buffer_lines(buf);
-
-        // Cost panel (rows 0..=1 in cyan, row 2 horizontal border).
-        assert!(
-            rows[0].starts_with("  Spent: $3.63 today | $334.61 7d    Saved: 36.1M"),
-            "row 0: {:?}",
-            rows[0]
-        );
-        assert!(
-            rows[1].starts_with("  Efficiency: 93%    Top model: claude-opus-4-8 ($3.63)"),
-            "row 1: {:?}",
-            rows[1]
-        );
-        assert_eq!(buf[(2, 0)].fg, Color::Cyan);
-        assert_eq!(buf[(2, 1)].fg, Color::Cyan);
-        assert!(
-            rows[2].chars().all(|ch| ch == '\u{2500}'),
-            "expected full-width cost separator at row 2, got: {:?}",
-            rows[2]
-        );
-
-        // Find tool rows and verify recency colors (Latest=Green, 2nd=Indexed(208), 3rd=Yellow, older=Reset).
-        let find_row = |needle: &str| -> u16 {
-            rows.iter()
-                .position(|line| line.contains(needle))
-                .unwrap_or_else(|| panic!("missing row containing {needle:?} in {rows:#?}"))
-                as u16
-        };
-
-        let y_older = find_row("tokensave_dead_code  64,920");
-        let y_third = find_row("tokensave_search  184");
-        let y_second = find_row("tokensave_callers  103");
-        let y_latest = find_row("tokensave_impact  287");
-        let y_total = find_row("TOTAL  65,781");
-
-        assert_eq!(buf[(2, y_older)].fg, Color::Reset);
-        assert_eq!(buf[(2, y_third)].fg, Color::Yellow);
-        assert_eq!(buf[(2, y_second)].fg, Color::Indexed(208));
-        assert_eq!(buf[(2, y_latest)].fg, Color::Green);
-        assert!(y_total > y_latest);
-
-        // Footer (rows 16..=19): top border, right-aligned saved tokens, right-aligned hint, bottom border.
-        assert!(rows[16].chars().all(|ch| ch == '\u{2500}'));
-        assert!(
-            rows[17].ends_with("TokenSave Monitor  36,053,872 saved tokens"),
-            "footer summary must right-align without clipping: {:?}",
-            rows[17]
-        );
-        assert!(
-            rows[18].ends_with("\u{2191}\u{2193}/PgUp/PgDn scroll | Ctrl+R reset | Ctrl+C quit"),
-            "footer keybindings must right-align accurately with Unicode arrows: {:?}",
-            rows[18]
-        );
-        assert!(rows[19].chars().all(|ch| ch == '\u{2500}'));
-    }
-
-    #[test]
-    fn ratatui_hides_cost_panel_when_no_activity() {
-        let mut state = MonitorState::new();
-        state.ingest_live(&[entry("tokensave", "tokensave_context", 4_200)]);
-        let inactive_cache = base_cache();
-
-        let backend = TestBackend::new(80, 12);
-        let mut terminal = Terminal::new(backend).unwrap();
-        terminal
-            .draw(|frame| render_frame(frame, &mut state, &inactive_cache))
-            .unwrap();
-
-        let rows = buffer_lines(terminal.backend().buffer());
-        assert!(
-            !rows.iter().any(|line| line.contains("Spent:")),
-            "inactive cost cache must not render cost panel: {rows:#?}"
-        );
-        // Log viewport expands to 12 - 4 = 8 rows.
-        assert_eq!(state.viewport_lines(), 8);
-        assert!(rows[7].starts_with("TOTAL  4,200"), "rows: {rows:#?}");
-    }
-
-    #[test]
-    fn ratatui_scrolling_reset_and_resize_update_buffer_deterministically() {
-        let mut state = MonitorState::new();
-        for idx in 0..15 {
-            state.ingest_live(&[entry(
-                &format!("project-{idx:02}"),
-                "tokensave_search",
-                (idx + 1) * 100,
-            )]);
+        let mut dashboard = Dashboard::default();
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        for (width, height) in [(80, 24), (120, 40), (200, 50)] {
+            terminal.backend_mut().resize(width, height);
+            let screen = draw(&mut terminal, &mut dashboard, &state, &cache);
+            for expected in [
+                "TokenSave Monitor",
+                "Updated 22:13 UTC",
+                "Est. USD today UTC",
+                "$3.00",
+                "$299.00",
+                "1.0k tokens",
+                "N/A",
+                "augment partial",
+                "$0.63",
+                "Projects",
+                "Tools",
+                "alpha",
+                "tokensave_context",
+                "900",
+            ] {
+                assert!(
+                    screen.contains(expected),
+                    "missing {expected} in {width}×{height}\n{screen}"
+                );
+            }
         }
+        terminal.backend_mut().resize(44, 24);
+        let screen = draw(&mut terminal, &mut dashboard, &state, &cache);
+        assert!(screen.contains("Pi reported USD $1.00 / $1.00"), "{screen}");
+        assert!(
+            screen.contains("Augment subagent USD $0.63 / $1.00"),
+            "{screen}"
+        );
+        for (width, height) in [(34, 10), (24, 3), (16, 1), (0, 0)] {
+            terminal.backend_mut().resize(width, height);
+            draw(&mut terminal, &mut dashboard, &state, &cache);
+        }
+    }
+
+    #[test]
+    fn dashboard_keeps_selection_through_sort_refresh_and_drilldown() {
+        let mut state = MonitorState::new();
+        state.ingest_live(&[
+            entry("alpha", "tokensave_context", 600),
+            entry("bravo", "tokensave_search", 300),
+        ]);
+        let mut dashboard = Dashboard::default();
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
         let cache = base_cache();
+        draw(&mut terminal, &mut dashboard, &state, &cache);
 
-        let backend = TestBackend::new(80, 12);
-        let mut terminal = Terminal::new(backend).unwrap();
-        terminal
-            .draw(|frame| render_frame(frame, &mut state, &cache))
-            .unwrap();
-
-        // Bottom-anchored initial view ends with TOTAL.
-        let initial_rows = buffer_lines(terminal.backend().buffer());
-        assert!(initial_rows[7].starts_with("TOTAL  12,000"));
-
-        // KeyRelease on Windows must be a no-op; KeyPress scrolls up.
-        let release_up = Event::Key(KeyEvent::new_with_kind(
-            KeyCode::Up,
+        let release = Event::Key(KeyEvent::new_with_kind(
+            KeyCode::Down,
             KeyModifiers::NONE,
             KeyEventKind::Release,
         ));
-        assert_eq!(classify_event(&release_up), MonitorAction::Noop);
+        assert_eq!(classify_event(&release), MonitorAction::Noop);
+        key(&mut dashboard, &mut state, KeyCode::Down);
+        key(&mut dashboard, &mut state, KeyCode::Char('s'));
+        state.ingest_live(&[entry("aardvark", "tokensave_read", 900)]);
+        draw(&mut terminal, &mut dashboard, &state, &cache);
+        key(&mut dashboard, &mut state, KeyCode::Enter);
 
-        let press_pgup = Event::Key(KeyEvent::new(KeyCode::PageUp, KeyModifiers::NONE));
-        assert!(state.apply_action(classify_event(&press_pgup)));
-        terminal
-            .draw(|frame| render_frame(frame, &mut state, &cache))
-            .unwrap();
-        let scrolled_rows = buffer_lines(terminal.backend().buffer());
+        let details = draw(&mut terminal, &mut dashboard, &state, &cache);
+        assert!(details.contains("Tools · bravo"));
+        assert!(details.contains("tokensave_search"));
+        assert!(!details.contains("tokensave_context"));
+        key(&mut dashboard, &mut state, KeyCode::Tab);
+        key(&mut dashboard, &mut state, KeyCode::Home);
+        key(&mut dashboard, &mut state, KeyCode::Enter);
+        let details = draw(&mut terminal, &mut dashboard, &state, &cache);
+        assert!(details.contains("Tools · aardvark"));
+        key(&mut dashboard, &mut state, KeyCode::Esc);
         assert!(
-            !scrolled_rows[7].starts_with("TOTAL"),
-            "PageUp must scroll away from TOTAL: {scrolled_rows:#?}"
+            draw(&mut terminal, &mut dashboard, &state, &cache).contains("Tools · All projects")
         );
-
-        // Terminal resize to taller height clamps scroll offset and redraws cleanly.
-        let resize_ev = Event::Resize(64, 40);
-        assert_eq!(classify_event(&resize_ev), MonitorAction::Redraw);
-        terminal.backend_mut().resize(64, 40);
-        terminal
-            .draw(|frame| render_frame(frame, &mut state, &cache))
-            .unwrap();
-        assert_eq!(state.scroll_offset(), 0);
-        let resized_rows = buffer_lines(terminal.backend().buffer());
-        assert!(resized_rows
-            .iter()
-            .any(|line| line.starts_with("project-00 (100)")));
-        assert!(resized_rows
-            .iter()
-            .any(|line| line.starts_with("TOTAL  12,000")));
-
-        // Ctrl+R resets accumulated totals and redraws empty TOTAL 0.
-        let ctrl_r = Event::Key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL));
-        assert!(state.apply_action(classify_event(&ctrl_r)));
-        terminal
-            .draw(|frame| render_frame(frame, &mut state, &cache))
-            .unwrap();
-        let reset_rows = buffer_lines(terminal.backend().buffer());
-        assert!(reset_rows.iter().any(|line| line.starts_with("TOTAL  0")));
-        assert!(!reset_rows.iter().any(|line| line.contains("project-00")));
-    }
-
-    #[test]
-    fn ratatui_handles_small_narrow_and_zero_terminals_without_panic() {
-        let mut state = MonitorState::new();
-        state.ingest_live(&[
-            entry("tokensave", "tokensave_context", 12_345),
-            entry("other", "tokensave_search", 678),
-        ]);
-        let multi_agent_cache = CostCache {
-            today_cost: 2.50,
-            week_cost: 19.00,
-            tokens_saved: 500_000,
-            efficiency_pct: 80.0,
-            top_model: "claude-sonnet-4".to_string(),
-            top_model_cost: 2.00,
-            today_credits: Some(1_000),
-            week_credits: Some(4_000),
-            week_droid_tokens: 20_000,
-            droid_state: CoverageState::Complete,
-            today_aiu: Some(900_000_000_000),
-            week_aiu: Some(1_500_000_000_000),
-            copilot_state: CoverageState::Complete,
-            today_augment_cost: 0.50,
-            week_augment_cost: 1.50,
-            augment_state: CoverageState::Partial,
-            ..base_cache()
-        };
-
-        // 8 rows tall with 5-line multi-agent cost cache: collapses cost panel to 1 primary line + border
-        // so 2 log rows and 4-row footer still fit cleanly.
-        let mut term_tight = Terminal::new(TestBackend::new(80, 8)).unwrap();
-        term_tight
-            .draw(|frame| render_frame(frame, &mut state, &multi_agent_cache))
-            .unwrap();
-        let tight_rows = buffer_lines(term_tight.backend().buffer());
-        assert!(tight_rows[0].contains("USD spent: $2.50 today"));
-        assert!(tight_rows[1].chars().all(|ch| ch == '\u{2500}'));
-        assert!(tight_rows[3].contains("TOTAL  13,023"));
-
-        // Narrow 34-column terminal selects compact keybinding hint that fits without clipping.
-        let mut term_narrow = Terminal::new(TestBackend::new(34, 10)).unwrap();
-        term_narrow
-            .draw(|frame| render_frame(frame, &mut state, &base_cache()))
-            .unwrap();
-        let narrow_rows = buffer_lines(term_narrow.backend().buffer());
+        key(&mut dashboard, &mut state, KeyCode::Char('?'));
+        assert!(draw(&mut terminal, &mut dashboard, &state, &cache).contains("Keyboard shortcuts"));
+        key(&mut dashboard, &mut state, KeyCode::Esc);
+        assert!(dashboard.apply_action(MonitorAction::Reset, &mut state));
         assert!(
-            narrow_rows[8].contains("^R reset | ^C quit"),
-            "narrow hint row: {:?}",
-            narrow_rows[8]
+            draw(&mut terminal, &mut dashboard, &state, &cache).contains("No observed activity")
         );
-
-        // Tiny 3-row and 1-row viewports render compact layout without panic.
-        for (w, h) in [(24, 3), (16, 1), (0, 0)] {
-            let mut term_tiny = Terminal::new(TestBackend::new(w, h)).unwrap();
-            term_tiny
-                .draw(|frame| render_frame(frame, &mut state, &multi_agent_cache))
-                .unwrap();
-        }
     }
 }

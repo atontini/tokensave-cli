@@ -650,8 +650,18 @@ pub enum Commands {
         #[arg(long)]
         json: bool,
     },
-    /// Live token savings monitor (global, all projects)
-    Monitor,
+    /// Live observability dashboard or a finite JSON snapshot
+    Monitor {
+        /// Print a snapshot as JSON without opening the dashboard.
+        #[arg(long)]
+        json: bool,
+        /// Match a project display name exactly in the JSON breakdown.
+        #[arg(long, requires = "json")]
+        project: Option<String>,
+        /// Limit the number of rows in each JSON breakdown.
+        #[arg(long, requires = "json", value_parser = clap::value_parser!(u16).range(1..=256))]
+        limit: Option<u16>,
+    },
     /// Report memory usage of all tokensave instances on this machine (#253 diagnostics)
     Memory {
         /// Purge slots left behind by dead processes

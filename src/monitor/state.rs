@@ -29,6 +29,11 @@ pub enum MonitorAction {
     ScrollBottom,
     /// Terminal resized; re-layout and redraw without mutating data.
     Redraw,
+    FocusNext,
+    OpenProject,
+    Back,
+    Sort,
+    Help,
     /// Event carries no state change.
     Noop,
 }
@@ -72,8 +77,9 @@ pub struct LogRow {
 /// avoiding unbounded per-event retention across long-running sessions.
 #[derive(Debug, Clone)]
 pub struct MonitorState {
-    projects: BTreeMap<String, BTreeMap<String, u64>>,
+    pub(super) projects: BTreeMap<String, BTreeMap<String, u64>>,
     recent_updates: Vec<(String, String)>,
+    pub(super) incomplete: bool,
     scroll_offset: usize,
     viewport_lines: usize,
 }
@@ -90,6 +96,7 @@ impl MonitorState {
         Self {
             projects: BTreeMap::new(),
             recent_updates: Vec::with_capacity(MAX_RECENT_UPDATES),
+            incomplete: false,
             scroll_offset: 0,
             viewport_lines: INITIAL_VIEWPORT_LINES,
         }
@@ -139,10 +146,12 @@ impl MonitorState {
         if !self.projects.contains_key(&entry.project)
             && self.projects.len() >= MAX_TRACKED_PROJECTS
         {
+            self.incomplete = true;
             return false;
         }
         let tools = self.projects.entry(entry.project.clone()).or_default();
         if !tools.contains_key(&entry.tool_name) && tools.len() >= MAX_TOOLS_PER_PROJECT {
+            self.incomplete = true;
             return false;
         }
         let total = tools.entry(entry.tool_name.clone()).or_default();
@@ -165,13 +174,20 @@ impl MonitorState {
     pub fn apply_action(&mut self, action: MonitorAction) -> bool {
         let before_offset = self.scroll_offset;
         match action {
-            MonitorAction::Quit | MonitorAction::Noop => return false,
+            MonitorAction::Quit
+            | MonitorAction::Noop
+            | MonitorAction::FocusNext
+            | MonitorAction::OpenProject
+            | MonitorAction::Back
+            | MonitorAction::Sort
+            | MonitorAction::Help => return false,
             MonitorAction::Redraw => return true,
             MonitorAction::Reset => {
                 let had_state = !self.projects.is_empty()
                     || !self.recent_updates.is_empty()
                     || self.scroll_offset != 0;
                 self.projects.clear();
+                self.incomplete = false;
                 self.recent_updates.clear();
                 self.scroll_offset = 0;
                 return had_state;

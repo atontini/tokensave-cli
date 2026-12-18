@@ -57,10 +57,8 @@ pub(super) const INITIAL_STALE_OFFSET: Duration = Duration::from_secs(999);
 /// Minimum USD spend treated as visible activity in the cost panel.
 pub(super) const MIN_VISIBLE_COST_USD: f64 = 0.001;
 /// Seconds in one UTC day.
-#[cfg(any(feature = "tui", test))]
 pub(super) const SECONDS_PER_DAY: u64 = 86_400;
 /// Days in the rolling weekly cost window.
-#[cfg(any(feature = "tui", test))]
 pub(super) const DAYS_PER_WEEK: u64 = 7;
 
 // ── State bounds ────────────────────────────────────────────────────
@@ -80,48 +78,14 @@ pub(super) const TEMP_DIR_PREFIX: &str = ".tmp";
 pub(super) const MIN_LOG_LINES: usize = 1;
 /// Default logical viewport height before the first frame is drawn.
 pub(super) const INITIAL_VIEWPORT_LINES: usize = 20;
-/// Height of the standard footer (top rule + 2 text rows + bottom rule).
-#[cfg(feature = "tui")]
-pub(super) const FOOTER_HEIGHT: u16 = 4;
-/// Minimum terminal height required for the full 4-row bordered footer + 1 log row.
-#[cfg(feature = "tui")]
-pub(super) const MIN_STANDARD_HEIGHT: usize = (FOOTER_HEIGHT as usize) + MIN_LOG_LINES;
-/// Minimum terminal width that fits the full keybinding legend without clipping.
-#[cfg(feature = "tui")]
-pub(super) const FULL_HINT_MIN_WIDTH: usize = 48;
-/// Minimum terminal width that fits the medium-length keybinding legend.
-#[cfg(feature = "tui")]
-pub(super) const COMPACT_HINT_MIN_WIDTH: usize = 30;
-/// ANSI 256-color index for the second-most-recent update (orange).
-#[cfg(feature = "tui")]
-pub(super) const RECENCY_SECOND_ANSI_INDEX: u8 = 208;
-
-// ── UI copy and diagnostics ─────────────────────────────────────────
-
-/// Product title shown in the monitor footer.
-#[cfg(feature = "tui")]
-pub(super) const MONITOR_TITLE: &str = "TokenSave Monitor";
-/// Unit suffix shown after the lifetime saved-token count in the footer.
-#[cfg(feature = "tui")]
-pub(super) const SAVED_TOKENS_SUFFIX: &str = "saved tokens";
-/// Full keyboard shortcut legend for standard terminals.
-#[cfg(feature = "tui")]
-pub(super) const KEYBINDINGS_HINT: &str =
-    "\u{2191}\u{2193}/PgUp/PgDn scroll | Ctrl+R reset | Ctrl+C quit";
-/// Medium keyboard shortcut legend for narrow terminals.
-#[cfg(feature = "tui")]
-pub(super) const COMPACT_KEYBINDINGS_HINT: &str = "\u{2191}\u{2193} scroll | ^R reset | ^C quit";
-/// Short keyboard shortcut legend for very narrow terminals.
-#[cfg(feature = "tui")]
-pub(super) const TINY_KEYBINDINGS_HINT: &str = "^R reset | ^C quit";
 /// Notice printed when another `tokensave monitor` instance holds `monitor.lock`.
 #[cfg(feature = "tui")]
 pub(super) const ALREADY_RUNNING_MSG: &str = "Monitor already running.";
 /// Error returned when `tokensave monitor` is invoked without an interactive TTY.
 #[cfg(feature = "tui")]
 pub(super) const NON_TTY_ERROR_MSG: &str =
-    "tokensave monitor requires an interactive terminal (TTY); use `tokensave status`, `tokensave gain`, or `tokensave cost` in non-interactive environments";
+    "tokensave monitor requires an interactive terminal (TTY); use `tokensave monitor --json` in non-interactive environments";
 /// Error returned when `tokensave` was compiled without the `tui` Cargo feature.
 #[cfg(not(feature = "tui"))]
 pub(super) const TUI_DISABLED_ERROR_MSG: &str =
-    "tokensave monitor is unavailable because this binary was built without the `tui` feature; rebuild with `--features tui` or use `tokensave status`, `tokensave gain`, or `tokensave cost`";
+    "tokensave monitor is unavailable because this binary was built without the `tui` feature; rebuild with `--features tui` or use `tokensave monitor --json`";

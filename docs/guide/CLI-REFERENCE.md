@@ -64,7 +64,8 @@ tokensave purge [--dry-run] [--yes] [--local | --project PATH | --all-projects] 
 tokensave wipe --all               # Preview tracked projects and the global database before wiping
 tokensave serve [--idle-timeout-secs N] [--watch]   # Start MCP server (N: exit after N idle seconds; --watch: opt-in filesystem watcher)
 tokensave servers [--json]         # List running servers and the index each one holds
-tokensave monitor                  # Live TUI showing MCP calls across all projects
+tokensave monitor                  # Live dashboard for activity across projects
+tokensave monitor --json [--project NAME] [--limit N]  # One machine-readable snapshot
 tokensave memory [--clean]         # Per-instance RSS report for all tokensave processes
 tokensave upgrade [--source auto|github|crates] [--dry-run] [--standalone] # Upgrade in place or show installer guidance; release candidates need upgrade_prerelease or an interactive yes
 tokensave channel [stable|beta]    # Show or switch update channel
@@ -92,7 +93,7 @@ tokensave okf remove <name> [--project P]          # Remove an imported bundle
 tokensave scip-compare --index <file.scip> [--rebase-root] [--project P]  # Experimental, read-only
 ```
 
-`tokensave gain` from a subdirectory reports savings for its initialized project. Use `--all` for savings across projects. `tokensave cost --export` accepts `csv` or `json` and exits with an error for other values. `tokensave monitor` requires an interactive terminal (TTY) and the `tui` Cargo feature (enabled by default).
+`tokensave gain` from a subdirectory reports savings for its initialized project. Use `--all` for savings across projects. `tokensave cost --export` accepts `csv` or `json` and exits with an error for other values. `tokensave monitor` opens the interactive dashboard when a TTY and the default `tui` Cargo feature are available. `tokensave monitor --json` returns one snapshot in any build. See [the monitor guide](TOKEN-TRACKING.md#live-monitor) for keyboard controls and JSON fields.
 
 `tokensave wipe --all` uses the displayed global database to look up tracked
 projects. After you confirm with `go!`, it wipes those project indexes and

@@ -124,17 +124,44 @@ Bash turns ingested by an earlier version were stored without this classificatio
 
 ```bash
 tokensave monitor
+tokensave monitor --json
+tokensave monitor --json --project my-repo --limit 10
 ```
 
-A global Ratatui-powered TUI that shows MCP tool calls from all projects in real time, via a shared memory-mapped ring buffer at `~/.tokensave/monitor.mmap`. Entries are grouped alphabetically by project with per-tool token deltas, a running `TOTAL`, and recency highlighting for the three most recently active tools. Use `↑`/`↓`, `PgUp`/`PgDn`, and `Home`/`End` to scroll, `Ctrl+R` to reset the in-view session totals, and `Ctrl+C` or `q` to quit.
+The Ratatui dashboard shows estimated token savings by project and tool. Use
+`Tab` to switch tables, `↑`/`↓`, `PgUp`/`PgDn`, and `Home`/`End` to move,
+`S` to toggle name and token sorting, and `Enter` to show the selected project's
+tools. `Esc` returns to all tools. Press `?` for help, `Ctrl+R` to clear the
+live activity totals for this dashboard session, or `Q` or `Ctrl+C` to quit.
 
-A cost panel at the top shows today's USD spend, savings, efficiency, and top model (refreshed every 30 seconds). When the panel is active, it also shows available local source coverage; Copilot AIU gets its own line when Droid usage is also shown, so the amount remains visible and is never combined with USD totals. Augment subagent spend is shown separately as partial USD because main-agent usage is not sourced.
+The activity feed starts with retained observations from
+`~/.tokensave/monitor.mmap` and accumulates observations while the dashboard is
+open. Token deltas estimate savings on observed retrievals. For historical
+savings and recorded call totals, use `tokensave gain --by-tool`. The cost
+cards show USD estimates for today (UTC) and the rolling seven days, along with
+lifetime estimated savings from the ledger. The provider panel shows available
+coverage, reported Pi and Augment subagent USD, Droid credits, and Copilot AIU
+in their original units. Efficiency is unavailable because the savings and
+usage sources cover different windows. Local accounting refreshes in the
+background every 30 seconds.
 
-`tokensave monitor` requires an interactive terminal (TTY) and the `tui` Cargo feature (enabled in default Cargo installs and all prebuilt distributions; omitted in minimal `--no-default-features` headless builds — see [Language tiers and release archives](INSTALLATION.md#language-tiers-and-release-archives)). In non-interactive shells or pipes it exits immediately without entering raw mode and points to `tokensave status`, `tokensave gain`, and `tokensave cost`.
+The dashboard requires an interactive terminal and the default `tui` feature.
+The `--json` mode works in headless builds and pipelines. It collects local
+accounting once and writes a single JSON object to stdout. The optional
+`--project` matches the activity feed's exact project display name and scopes
+both activity tables. The name is a directory basename, so projects with
+identical basenames share a row. Accounting totals remain global. The
+`--limit` flag caps each table to 1–256 rows (default 20), sorted by estimated
+tokens with names breaking ties.
 
-<p align="center">
-  <img src="../../src/resources/monitor-screenshot.png" alt="tokensave monitor TUI" width="800">
-</p>
+| Snapshot field | Meaning |
+| --- | --- |
+| `schema_version` | Output schema version, currently `1`. |
+| `activity_window`, `activity_status` | `retained_ring` and one of `available`, `partial` (older entries overwritten or collection bounds reached), `empty`, or `missing`. |
+| `oldest_event_unix_seconds`, `newest_event_unix_seconds` | Timestamps of retained events, including calls with zero estimated savings, or `null` when unavailable. |
+| `project_filter`, `estimated_tokens_saved` | Optional filter and summed estimate for its scope, before truncation. |
+| `projects`, `tools` | Rows with `name` and `estimated_tokens_saved`. `project_count` and `tool_count` give the row counts before truncation. |
+| `accounting` | `today_utc` and `rolling_7_days` windows with Unix second boundaries, estimated USD, reported provider USD, Droid credits, and Copilot nano-AIU. Also includes source coverage, lifetime estimated savings, top model, and efficiency. Unavailable metrics are `null`, including `accounting` when the ledger cannot be opened. |
 
 ## Memory diagnostics
 

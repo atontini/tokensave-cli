@@ -15,7 +15,10 @@
 mod constants;
 mod cost;
 #[cfg(feature = "tui")]
+mod dashboard;
+#[cfg(feature = "tui")]
 mod input;
+mod report;
 mod ring;
 mod state;
 #[cfg(feature = "tui")]
@@ -25,11 +28,12 @@ use std::io;
 
 pub use cost::{cost_panel_lines, truncate_to_chars, CostCache};
 #[cfg(feature = "tui")]
+pub use dashboard::Dashboard;
+#[cfg(feature = "tui")]
 pub use input::classify_event;
+pub use report::write_snapshot;
 pub use ring::{write_entry, write_entry_to, MmapReader, MonitorEntry};
 pub use state::{LogRow, LogRowKind, MonitorAction, MonitorState, RecencyRank};
-#[cfg(feature = "tui")]
-pub use tui::render_frame;
 
 /// Run the `tokensave monitor` TUI. Blocks until `Ctrl+C`, `q`, or a
 /// cancellation signal when compiled with the `tui` feature.

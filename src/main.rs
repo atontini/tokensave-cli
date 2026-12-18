@@ -637,6 +637,21 @@ async fn run(cli: Cli) -> tokensave::errors::Result<()> {
         return Ok(());
     }
 
+    if let Commands::Monitor {
+        json: true,
+        project,
+        limit,
+    } = &command
+    {
+        if let Err(e) =
+            tokensave::monitor::write_snapshot(project.as_deref(), limit.unwrap_or(20)).await
+        {
+            eprintln!("Monitor error: {e}");
+            process::exit(1);
+        }
+        return Ok(());
+    }
+
     let skip_agent_install_maintenance = agent_maintenance_disabled_from_env(
         std::env::var("TOKENSAVE_SKIP_AGENT_MAINTENANCE")
             .ok()
@@ -2304,7 +2319,7 @@ async fn run(cli: Cli) -> tokensave::errors::Result<()> {
         } => {
             commands::handle_gain(all, history, by_tool, &range, json).await?;
         }
-        Commands::Monitor => {
+        Commands::Monitor { .. } => {
             tokensave::cancel::install_signal_handlers();
             if let Err(e) = tokensave::monitor::run() {
                 eprintln!("Monitor error: {e}");
