@@ -7,7 +7,16 @@ and this project uses [maintenance-based versioning](TOKENSAVE-VERSIONING.md), n
 
 ## [Unreleased]
 
+## [8.0.0-rc.7] - 2026-12-18
+
+Seventh release candidate for 8.0.0, built on `tokensave-core` 0.1.9 and
+`tokensave-mcp` 0.2.6. Enable release candidates with `upgrade_prerelease = true`
+or `TOKENSAVE_UPGRADE_PRERELEASE=1` before running `tokensave upgrade`, or install
+with `cargo install tokensave --version 8.0.0-rc.7 --locked`.
+
 ### Added
+
+- The live monitor has a redesigned dashboard. Run `tokensave monitor --json` for a single machine-readable snapshot, optionally filtered with `--project NAME` or limited with `--limit N`. JSON snapshots also work in headless builds ([#1463](https://github.com/tokensave-dev/tokensave-cli/pull/1463)).
 
 - OpenCode read-only approvals and the guardrail hook command (Refs #1447). With `manage_permissions` on, `tokensave install --agent opencode` approves the read-only tools by exact name (OpenCode 1 `permission`, OpenCode 2 `permissions` rules); user rules and a single-string `permission` are left alone, no wildcard is written, and uninstall removes only those grants. The new hidden `tokensave hook-opencode-pre-tool-use` command answers the TokenSave OpenCode plugin from [tokensave-plugins](https://github.com/tokensave-dev/tokensave-plugins/tree/main/opencode): it blocks a native code-symbol search with the same redirect the other agents get and lets every other call through. The CLI does not write the plugin; install it through OpenCode. `tokensave doctor --agent opencode` reports the approvals and whether the plugin is installed.
 
