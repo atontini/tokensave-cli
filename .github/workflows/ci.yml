@@ -87,10 +87,13 @@ jobs:
               - 'tokensave-tui/Cargo.toml'
               - '.cargo/audit.toml'
               - '.github/workflows/advisories.yml'
-            # rustfmt formats Rust sources only; a toolchain bump changes rustfmt.
+            # rustfmt formats Rust sources only; a toolchain bump changes rustfmt,
+            # and `cargo fmt --all` iterates the members listed in the workspace
+            # manifests.
             fmt:
               - *ci
               - *toolchain
+              - *workspace
               - '**/*.rs'
             # Keep CLI validation independent from the terminal frontend.
             cli_check:
@@ -159,7 +162,7 @@ jobs:
           - name: Windows
             runner: windows-latest
 
-    steps: &workspace-test-steps
+    steps: &cli-test-steps
       - uses: actions/checkout@v5
 
       # The Linux runner ships with ~10 GB free, which our 713 MB cache restore
@@ -208,7 +211,7 @@ jobs:
     # Use the Intel pool after repeated timeouts in the hosted arm64 queue.
     # An unassigned macOS job must not mask Windows or Linux failures.
     runs-on: macos-15-intel
-    steps: *workspace-test-steps
+    steps: *cli-test-steps
 
   clippy:
     name: Clippy
