@@ -3793,6 +3793,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "tokensave-tui"
+version = "0.1.0"
+dependencies = [
+ "crossterm",
+ "ratatui",
+]
+
+[[package]]
 name = "tokio"
 version = "1.54.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

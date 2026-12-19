@@ -62,11 +62,13 @@ jobs:
           filters: |
             ci: &ci
               - '.github/workflows/ci.yml'
+              - '.github/scripts/non-code-only.sh'
             toolchain: &toolchain
               - 'rust-toolchain.toml'
             cargo: &cargo
               - 'Cargo.toml'
               - 'Cargo.lock'
+              - 'tokensave-tui/Cargo.toml'
               - '.cargo/**'
               - 'build.rs'
               # Modules build.rs includes with #[path].
@@ -76,17 +78,20 @@ jobs:
             # (src/resources/**, pi_extension.ts, the default bench queries).
             lib: &lib
               - 'src/**'
+              - 'tokensave-tui/src/**'
 
             audit:
               - *ci
               - 'Cargo.toml'
               - 'Cargo.lock'
+              - 'tokensave-tui/Cargo.toml'
               - '.cargo/audit.toml'
               - '.github/workflows/advisories.yml'
             # rustfmt formats Rust sources only; a toolchain bump changes rustfmt.
             fmt:
               - *ci
               - *toolchain
+              - *cargo
               - '**/*.rs'
             # MSRV `cargo check` builds no test, bench or example targets and
             # pins its own toolchain.
@@ -102,6 +107,9 @@ jobs:
               - *cargo
               - *lib
               - 'tests/**/*.rs'
+              - 'tokensave-tui/tests/**'
+              - 'tokensave-tui/examples/**'
+              - 'tokensave-tui/benches/**'
               - 'examples/**'
             # Full test matrix and feature tiers. Tests read fixtures through
             # include_str! and CARGO_MANIFEST_DIR, and env_var_namespace_test
@@ -115,6 +123,9 @@ jobs:
               - 'examples/**'
               - '**/*.rs'
               - 'scripts/upgrade-windows.ps1'
+              - 'tokensave-tui/tests/**'
+              - 'tokensave-tui/examples/**'
+              - 'tokensave-tui/benches/**'
             pi:
               - *ci
               - 'src/agents/integrations/pi_extension.ts'
@@ -177,6 +188,15 @@ jobs:
         # transport suites (mcp_server_test, report_savings_test, ...); it
         # adds no dependencies, so this is a superset of the plain run.
         run: cargo test --workspace --locked --features test-transport
+
+      - name: Check TUI targets
+        run: cargo check -p tokensave-tui --all-targets --locked
+
+      - name: Strict TUI Clippy
+        run: cargo clippy -p tokensave-tui --all-targets --locked -- -D warnings
+
+      - name: Test TUI targets
+        run: cargo test -p tokensave-tui --all-targets --locked
 
       - name: Test Windows Cargo upgrades
         if: runner.os == 'Windows'
@@ -250,14 +270,14 @@ jobs:
         with:
           prefix-key: v1-rust-features
       - name: Test lite (minimal, without tui)
-        run: cargo test --workspace --locked --no-default-features --features lite
+        run: cargo test -p tokensave --locked --no-default-features --features lite
       - name: Test lite with tui
         run: >-
-          cargo test --workspace --locked --no-default-features --features lite,tui --test integration monitor_test::
+          cargo test -p tokensave --locked --no-default-features --features lite,tui --test integration monitor_test::
       - name: Check medium (without tui)
-        run: cargo check --workspace --all-targets --locked --no-default-features --features medium
+        run: cargo check -p tokensave --all-targets --locked --no-default-features --features medium
       - name: Check full without tui
-        run: cargo check --workspace --all-targets --locked --no-default-features --features full
+        run: cargo check -p tokensave --all-targets --locked --no-default-features --features full
 
   pi-extension:
     name: Pi extension and Kilo plugin
