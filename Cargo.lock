@@ -689,16 +689,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "dekobon-tree-sitter-groovy"
-version = "0.9.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "040d5ddbfe523b53f354c5c86f60bbedcf7eab55fff53a51ad96bb7788be9032"
-dependencies = [
- "cc",
- "tree-sitter-language",
-]
-
-[[package]]
 name = "deranged"
 version = "0.5.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1896,15 +1886,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "hashlink"
-version = "0.12.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8fe4badf6aa94b0c8888a01da97c6c5b5757556ca683880f3bc77ff3ca3d2aae"
-dependencies = [
- "hashbrown 0.17.2",
-]
-
-[[package]]
 name = "heck"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2611,26 +2592,6 @@ dependencies = [
  "objc2-core-services",
  "walkdir 2.5.1",
  "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "notify"
-version = "9.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5482d5bd11b91a337521980e5d52fe115bdccfb4c217099daaf0abd69159dc4e"
-dependencies = [
- "bitflags 2.13.2",
- "inotify",
- "kqueue",
- "libc",
- "log",
- "mio",
- "notify-types",
- "objc2-core-foundation",
- "objc2-core-services",
- "walkdir 2.5.1",
- "windows-sys 0.61.2",
- "xxhash-rust",
 ]
 
 [[package]]
@@ -3695,7 +3656,7 @@ dependencies = [
  "clap",
  "crossterm",
  "ctor",
- "dekobon-tree-sitter-groovy 0.9.0",
+ "dekobon-tree-sitter-groovy",
  "dirs 7.0.0",
  "dunce",
  "flate2",
@@ -3713,7 +3674,6 @@ dependencies = [
  "logo-art",
  "memmap2",
  "mio",
- "notify 9.0.0",
  "ratatui",
  "rayon",
  "regex",
@@ -3739,7 +3699,6 @@ dependencies = [
  "ureq",
  "walkdir 3.1.1",
  "windows-sys 0.101.0",
- "yaml-rust2 0.13.2",
  "zip",
 ]
 
@@ -3787,7 +3746,7 @@ dependencies = [
  "tree-sitter-vhdl",
  "walkdir 2.5.1",
  "windows-sys 0.61.2",
- "yaml-rust2 0.10.4",
+ "yaml-rust2",
 ]
 
 [[package]]
@@ -3844,7 +3803,7 @@ version = "0.2.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d033c3d1c129baabed0853192ceae3f7630dada8f59ffab5c634f9cd4a8a4e82"
 dependencies = [
- "dekobon-tree-sitter-groovy 0.2.2",
+ "dekobon-tree-sitter-groovy",
  "dunce",
  "gix",
  "glob",
@@ -3853,7 +3812,7 @@ dependencies = [
  "libc",
  "libsql",
  "mio",
- "notify 8.2.2",
+ "notify",
  "rayon",
  "serde",
  "serde_json",
@@ -3864,7 +3823,7 @@ dependencies = [
  "tokio-util",
  "toml",
  "tree-sitter",
- "yaml-rust2 0.10.4",
+ "yaml-rust2",
 ]
 
 [[package]]
@@ -5024,12 +4983,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "xxhash-rust"
-version = "0.8.21"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "40de123dbb523ebcc00d61ec01840ad192578afc378d859f3429caa38308fad5"
-
-[[package]]
 name = "yaml-rust2"
 version = "0.10.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5037,18 +4990,7 @@ checksum = "2462ea039c445496d8793d052e13787f2b90e750b833afee748e601c17621ed9"
 dependencies = [
  "arraydeque",
  "encoding_rs",
- "hashlink 0.10.0",
-]
-
-[[package]]
-name = "yaml-rust2"
-version = "0.13.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4a8af4469040402b7fe43c26575bab9a3069f0717c4a2931ecf4fb8728ee4cec"
-dependencies = [
- "arraydeque",
- "encoding_rs",
- "hashlink 0.12.3",
+ "hashlink",
 ]
 
 [[package]]
