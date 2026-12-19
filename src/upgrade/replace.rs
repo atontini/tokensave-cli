@@ -338,7 +338,7 @@ fn restore_backup(backup: &Path, target: &Path) -> Result<()> {
 fn random_hex_token() -> Result<String> {
     use std::fmt::Write;
     let mut raw = [0u8; 32];
-    getrandom::getrandom(&mut raw).map_err(|e| TokenSaveError::Update {
+    getrandom::fill(&mut raw).map_err(|e| TokenSaveError::Update {
         message: format!("failed to generate random token: {e}"),
     })?;
     let mut out = String::with_capacity(64);
@@ -562,7 +562,10 @@ fn acquire_windows_upgrade_lock(bin_dir: &Path, timeout: std::time::Duration) ->
 }
 
 #[cfg(windows)]
-fn wait_for_sibling_target_processes(target_exe: &Path, timeout: std::time::Duration) {
+fn wait_for_sibling_target_processes(
+    target_exe: &Path,
+    timeout: std::time::Duration,
+) -> Result<()> {
     use std::time::Instant;
     use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
 
@@ -575,11 +578,13 @@ fn wait_for_sibling_target_processes(target_exe: &Path, timeout: std::time::Dura
     let deadline = Instant::now() + timeout;
 
     while Instant::now() < deadline {
-        let mut sys = System::new();
+        let mut sys = System::new().map_err(|error| TokenSaveError::Update {
+            message: format!("cannot inspect sibling TokenSave processes: {error}"),
+        })?;
         sys.refresh_processes_specifics(
             ProcessesToUpdate::All,
             true,
-            ProcessRefreshKind::new().with_exe(sysinfo::UpdateKind::Always),
+            ProcessRefreshKind::nothing().with_exe(sysinfo::UpdateKind::Always),
         );
         let any_running = sys.processes().values().any(|proc| {
             proc.pid().as_u32() != self_pid
@@ -594,10 +599,11 @@ fn wait_for_sibling_target_processes(target_exe: &Path, timeout: std::time::Dura
                 })
         });
         if !any_running {
-            return;
+            return Ok(());
         }
         std::thread::sleep(WINDOWS_POLL_INTERVAL);
     }
+    Ok(())
 }
 
 #[cfg(windows)]
@@ -635,7 +641,7 @@ fn replace_windows(
     })?;
 
     let lock_guard = acquire_windows_upgrade_lock(bin_dir, WINDOWS_LOCK_ACQUIRE_TIMEOUT)?;
-    wait_for_sibling_target_processes(target_exe, WINDOWS_PROCESS_EXIT_TIMEOUT);
+    wait_for_sibling_target_processes(target_exe, WINDOWS_PROCESS_EXIT_TIMEOUT)?;
 
     if let Some(published) = expected_published {
         verify_standalone_bytes(target_exe, published)?;
@@ -886,26 +892,29 @@ fn worker_timeout() -> std::time::Duration {
 }
 
 #[cfg(windows)]
-fn wait_for_pid_exit(pid: u32, deadline: std::time::Instant) {
+fn wait_for_pid_exit(pid: u32, deadline: std::time::Instant) -> Result<()> {
     use super::constants::WINDOWS_POLL_INTERVAL;
     use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 
     if pid == 0 {
-        return;
+        return Ok(());
     }
     let target_pid = Pid::from_u32(pid);
     while std::time::Instant::now() < deadline {
-        let mut sys = System::new();
+        let mut sys = System::new().map_err(|error| TokenSaveError::Update {
+            message: format!("cannot inspect process {pid}: {error}"),
+        })?;
         sys.refresh_processes_specifics(
             ProcessesToUpdate::Some(&[target_pid]),
             true,
-            ProcessRefreshKind::new(),
+            ProcessRefreshKind::nothing(),
         );
         if sys.process(target_pid).is_none() {
-            return;
+            return Ok(());
         }
         std::thread::sleep(WINDOWS_POLL_INTERVAL);
     }
+    Ok(())
 }
 
 #[cfg(windows)]
@@ -1095,7 +1104,7 @@ fn finish_windows_upgrade(
     use super::constants::WINDOWS_POLL_INTERVAL;
     use std::time::Instant;
 
-    wait_for_pid_exit(job.wait_pid, deadline);
+    wait_for_pid_exit(job.wait_pid, deadline)?;
 
     let Some(staged) = &job.staged else {
         // Cleanup-only mode: remove the leftover backup once the parent exits.

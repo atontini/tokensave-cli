@@ -135,7 +135,7 @@ required-features = ["full"]
 # are forwarded from this crate; `clap` adds `ValueEnum` derives.
 tokensave-core = { version = "=0.1.9", default-features = false, features = ["clap"] }
 # MCP server, agent hooks and project registry, shared with the agent plugins.
-tokensave-mcp = "=0.2.6"
+tokensave-mcp = "=0.2.7"
 # Only the local-file engine (`core`). libsql's default `replication`,
 # `remote`, `sync` and `tls` features pull in a hyper 0.14 / rustls 0.22 /
 # tonic network stack that tokensave never uses (it only calls
@@ -143,14 +143,12 @@ tokensave-mcp = "=0.2.6"
 libsql = { version = "0.10.0", default-features = false, features = ["core"] }
 tree-sitter = "0.26"
 tokensave-large-treesitters = "0.5.0"
-dekobon-tree-sitter-groovy = "0.2"
 clap = { version = "4.6", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 toml = "1"
 toml_edit = "0.25"
 jsonc-parser = { version = "0.34.0", features = ["cst", "serde_json"] }
-yaml-rust2 = "0.10"
 ureq = { version = "3", features = ["json", "platform-verifier"] }
 tokio = { version = "1", features = ["full"] }
 tokio-util = "0.7"
@@ -160,26 +158,22 @@ llm-prices = "1.10"
 tracing = "0.1"
 sha2 = "0.11"
 glob = "0.3"
-walkdir = "2"
+walkdir = "3"
 ignore = "0.4"
 gix = { version = "0.91", default-features = false, features = ["revision", "blob-diff", "sha1"] }
-dirs = "6"
+dirs = "7"
 hex = "0.4"
 # Exclusive-create temp files/dirs for the upgrade download (#525): the old
 # predictable `/tmp/tokensave_upgrade_<pid>` path was followed through symlinks.
 tempfile = "3"
 rayon = "1"
-getrandom = "0.2"
+getrandom = "0.4"
 memmap2 = "0.9"
 crossterm = { version = "0.29", optional = true }
 ratatui = { version = "0.30", default-features = false, features = ["crossterm_0_29"], optional = true }
 fs2 = "0.4"
-sysinfo = { version = "0.32", default-features = false, features = ["system"] }
+sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 tree-sitter-hcl = { version = "1.1", optional = true }
-# Opt-in filesystem watcher for `serve` (#937). Off by default; nothing
-# constructs a watcher unless `filesystem_watch_enabled` or `serve --watch`
-# asks for one.
-notify = "8"
 
 [target.'cfg(target_os = "freebsd")'.dependencies]
 kqueue = "1.2"
@@ -198,10 +192,10 @@ self-replace = "1"
 
 [target.'cfg(windows)'.dependencies]
 zip = { version = "9", default-features = false, features = ["deflate"] }
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_System_IO"] }
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_System_IO"] }
 
 [build-dependencies]
-logo-art = "0.2"
+logo-art = "0.3"
 
 # Probe for the OS trust store before asking ureq to validate against it.
 # `rustls-platform-verifier` loads Linux/BSD roots through this same crate and
@@ -213,6 +207,8 @@ logo-art = "0.2"
 rustls-native-certs = "0.8"
 
 [dev-dependencies]
+# The ASan example must use the Groovy grammar shipped by tokensave-mcp.
+dekobon-tree-sitter-groovy = "0.2"
 tempfile = "3"
 # Paused-clock tests of the filesystem watcher's debounce loop (#937).
 tokio = { version = "1", features = ["test-util"] }
