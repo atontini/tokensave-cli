@@ -1,0 +1,114 @@
+
+name: TUI CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tui-ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  changes:
+    name: Detect relevant changes
+    runs-on: ubuntu-latest
+
+    outputs:
+      relevant: ${{ steps.filter.outputs.relevant }}
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            relevant:
+              - 'src/**'
+              - 'tests/**'
+              - 'tokensave-tui/**'
+              - '**/*.rs'
+              - '**/Cargo.toml'
+              - '**/Cargo.lock'
+              - '.cargo/**'
+              - 'rust-toolchain*'
+              - '.github/workflows/**'
+
+  tui:
+    name: TUI (${{ matrix.os }})
+    needs: changes
+    if: >-
+      needs.changes.outputs.relevant == 'true' ||
+      github.event_name == 'workflow_dispatch'
+
+    runs-on: ${{ matrix.os }}
+
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - windows-latest
+          - macos-15-intel
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: tokensave-tui
+
+      - name: Check formatting
+        run: cargo fmt --manifest-path tokensave-tui/Cargo.toml -- --check
+
+      - name: Check compilation
+        run: cargo check --manifest-path tokensave-tui/Cargo.toml --all-targets --locked
+
+      - name: Run Clippy
+        run: cargo clippy --manifest-path tokensave-tui/Cargo.toml --all-targets --locked -- -D warnings
+
+      - name: Run tests
+        run: cargo test --manifest-path tokensave-tui/Cargo.toml --all-targets --locked
+
+      - name: Check CLI with TUI enabled
+        run: cargo check --locked --features tui
+
+  ci-ok:
+    name: TUI CI OK
+    if: always()
+    needs: [changes, tui]
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Validate results
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          TUI_RESULT: ${{ needs.tui.result }}
+          RELEVANT: ${{ needs.changes.outputs.relevant }}
+          EVENT_NAME: ${{ github.event_name }}
+        shell: bash
+        run: |
+          if [[ "$CHANGES_RESULT" != "success" ]]; then
+            exit 1
+          fi
+
+          if [[ "$RELEVANT" == "true" || "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            [[ "$TUI_RESULT" == "success" ]] || exit 1
+          else
+            [[ "$TUI_RESULT" == "skipped" || "$TUI_RESULT" == "success" ]] || exit 1
+          fi
