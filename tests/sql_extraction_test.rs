@@ -53,16 +53,36 @@ fn test_sql_contains_edges() {
     let result = extractor.extract("sample.sql", &source);
     assert!(result.errors.is_empty(), "errors: {:?}", result.errors);
 
-    let contains: Vec<_> = result
+    let file = result
+        .nodes
+        .iter()
+        .find(|node| node.kind == NodeKind::File)
+        .expect("SQL extraction emits a file node");
+    let mut targets = Vec::new();
+    for edge in result
         .edges
         .iter()
-        .filter(|e| e.kind == EdgeKind::Contains)
-        .collect();
+        .filter(|edge| edge.kind == EdgeKind::Contains)
+    {
+        assert_eq!(edge.source, file.id, "SQL declarations belong to the file");
+        let target = result
+            .nodes
+            .iter()
+            .find(|node| node.id == edge.target)
+            .expect("each Contains edge points to an extracted node");
+        targets.push((target.name.as_str(), target.kind.clone()));
+    }
+    targets.sort_unstable_by_key(|&(name, _)| name);
+
     assert_eq!(
-        contains.len(),
-        3,
-        "expected 3 Contains edges, got {}",
-        contains.len()
+        targets,
+        [
+            ("active_users", NodeKind::Class),
+            ("archive_old_orders", NodeKind::Function),
+            ("calculate_tax", NodeKind::Function),
+            ("orders", NodeKind::Class),
+            ("users", NodeKind::Class),
+        ]
     );
 }
 
