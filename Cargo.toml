@@ -330,3 +330,10 @@ incremental = false
 lto = true
 codegen-units = 1
 strip = "symbols"
+
+# CLI and terminal frontend share a Cargo workspace.
+[workspace]
+members = ["tokensave-tui"]
+default-members = ["."]
+exclude = ["vendor/libsql"]
+resolver = "2"

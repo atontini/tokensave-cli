@@ -1,0 +1,74 @@
+# TokenSave TUI
+
+An interactive, keyboard-driven terminal user interface for [TokenSave](https://tokensave.dev), built in Rust with [Ratatui](https://ratatui.rs/).
+
+TokenSave TUI aims to provide a unified interface for monitoring, exploring and managing the TokenSave ecosystem directly from the terminal.
+
+## Overview
+
+The TUI complements the existing TokenSave CLI with an interactive experience designed for developers working with AI coding agents, semantic code analysis and local knowledge graphs.
+
+## Planned features
+
+- **Dashboard** — Centralized overview of projects, index health, token savings and system activity.
+- **Live monitoring** — Real-time MCP tool calls and agent activity.
+- **Token analytics** — Token consumption, savings, costs and efficiency metrics.
+- **Project management** — Browse and manage indexed repositories.
+- **Code exploration** — Interactive semantic search and knowledge graph navigation.
+- **Diagnostics** — Monitor running processes, memory usage and system health.
+- **Configuration** — Manage TokenSave settings and agent integrations.
+- **Unified navigation** — Tab-based navigation, keyboard shortcuts and consistent visual components.
+
+## Design principles
+
+- **MCP-first** — Reuse shared TokenSave capabilities through the MCP layer.
+- **Non-invasive** — Preserve existing CLI commands and automation workflows.
+- **Local-first** — Keep processing and project data local wherever possible.
+- **Performance-oriented** — Provide a responsive interface with minimal resource overhead.
+- **Cross-platform** — Target Linux, macOS and Windows.
+- **Consistent design** — Share a unified color palette, typography hierarchy and visual language across the TokenSave ecosystem.
+
+## Usage
+
+The TokenSave CLI loads this crate when built with its default `tui` feature.
+Run the interactive dashboard from the CLI.
+
+```sh
+tokensave monitor
+```
+
+Press `?` for keyboard shortcuts and `q` or `Ctrl+C` to exit. The CLI owns the
+activity feed, local accounting, and `tokensave monitor --json` output.
+
+With TokenSave installed on `PATH`, the `tokensave-tui` executable accepts the
+full TokenSave CLI command line. It forwards commands, arguments, and global
+flags to `tokensave` and preserves its output and exit status.
+
+```sh
+tokensave-tui --help
+tokensave-tui status --json
+tokensave-tui monitor --json --project example --limit 5
+```
+
+## Ecosystem
+
+| Repository | Responsibility |
+|---|---|
+| [tokensave-cli](https://github.com/tokensave-dev/tokensave-cli) | Command-line interface |
+| [tokensave-core](https://github.com/tokensave-dev/tokensave-core) | Semantic code intelligence and graph engine |
+| [tokensave-mcp](https://github.com/tokensave-dev/tokensave-mcp) | MCP tools and shared capabilities |
+| **tokensave-tui** | Interactive terminal interface |
+
+## Development status
+
+This project is under active design and development. Features, interfaces and architecture may evolve as the TUI is integrated into the TokenSave ecosystem.
+
+## Contributing
+
+Contributions, feedback and feature requests are welcome.
+
+## Links
+
+- [Website](https://tokensave.dev)
+- [Documentation](https://docs.tokensave.dev)
+- [GitHub organization](https://github.com/tokensave-dev)

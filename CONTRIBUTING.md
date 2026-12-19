@@ -350,7 +350,7 @@ commands, retained evidence and limits. It complements the extraction-path
 harness proposed in [PR #1005](https://github.com/tokensave-dev/tokensave-cli/pull/1005)
 and adds no CI workflow.
 
-CI (`.github/workflows/ci.yml`) runs each job only when a file that job depends on changed. A change limited to documentation, `scripts/` or `assets/` starts no Rust build. Format runs for `.rs` changes, MSRV for library and Cargo changes, and the test matrix and feature tiers for anything a build or test reads, including `tests/fixtures/`. If your change makes a build or test read a file that the filters in the `changes` job do not cover, add it to the matching filters. The `CI OK` job reports the combined result. A manual run (`workflow_dispatch`) executes every job.
+CI (`.github/workflows/ci.yml`) gates jobs by their inputs. CLI and TUI source changes run their own checks; shared workspace inputs (the root Cargo files, toolchain, CI workflow and Cargo configuration) run both. CLI tests run on Linux, Windows and macOS; TUI check, strict Clippy and tests also run on all three platforms. CLI feature-tier checks remain separate and run on Linux. A change limited to documentation, `scripts/` or `assets/` starts no Rust build. If your change makes a build or test read a file the filters in `changes` do not cover, add it to the matching filters. Pull-request path filters inspect the complete PR diff against its base, not only the latest commit, so a later docs-only commit can rerun jobs while an earlier code change remains in the PR. The `CI OK` job reports the combined result. A manual run (`workflow_dispatch`) executes every job.
 
 ### Dependency advisories
 
