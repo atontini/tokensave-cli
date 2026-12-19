@@ -25,9 +25,8 @@ env:
   RUST_TEST_THREADS: "2"
 
 jobs:
-  # Each job below runs only when a file it depends on changed (#895), so a
-  # docs-only change starts no Rust build. Jobs skipped through `if:` report
-  # as skipped, which `CI OK` treats as passing.
+  # Each job runs only when one of its inputs changed (#895), so docs-only
+  # changes start no Rust build. CLI and TUI validation are independent.
   changes:
     name: Detect changes
     runs-on: ubuntu-latest
@@ -37,9 +36,11 @@ jobs:
     outputs:
       audit: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.audit == 'true' }}
       fmt: ${{ steps.noncode.outputs.skip_checks != 'true' && (github.event_name == 'workflow_dispatch' || steps.filter.outputs.fmt == 'true') }}
-      check: ${{ steps.noncode.outputs.skip_checks != 'true' && (github.event_name == 'workflow_dispatch' || steps.filter.outputs.check == 'true') }}
-      clippy: ${{ steps.noncode.outputs.skip_checks != 'true' && (github.event_name == 'workflow_dispatch' || steps.filter.outputs.clippy == 'true') }}
-      test: ${{ steps.noncode.outputs.skip_checks != 'true' && (github.event_name == 'workflow_dispatch' || steps.filter.outputs.test == 'true') }}
+      cli_check: ${{ steps.noncode.outputs.skip_checks != 'true' && (github.event_name == 'workflow_dispatch' || steps.filter.outputs.cli_check == 'true') }}
+      cli_clippy: ${{ steps.noncode.outputs.skip_checks != 'true' && (github.event_name == 'workflow_dispatch' || steps.filter.outputs.cli_clippy == 'true') }}
+      cli_test: ${{ steps.noncode.outputs.skip_checks != 'true' && (github.event_name == 'workflow_dispatch' || steps.filter.outputs.cli_test == 'true') }}
+      cli_features: ${{ steps.noncode.outputs.skip_checks != 'true' && (github.event_name == 'workflow_dispatch' || steps.filter.outputs.cli_features == 'true') }}
+      tui: ${{ steps.noncode.outputs.skip_checks != 'true' && (github.event_name == 'workflow_dispatch' || steps.filter.outputs.tui == 'true') }}
       pi: ${{ steps.noncode.outputs.skip_checks != 'true' && (github.event_name == 'workflow_dispatch' || steps.filter.outputs.pi == 'true') }}
       agent_bench: ${{ steps.noncode.outputs.skip_checks != 'true' && (github.event_name == 'workflow_dispatch' || steps.filter.outputs.agent_bench == 'true') }}
       caveman_bench: ${{ steps.noncode.outputs.skip_checks != 'true' && (github.event_name == 'workflow_dispatch' || steps.filter.outputs.caveman_bench == 'true') }}
@@ -65,20 +66,19 @@ jobs:
               - '.github/scripts/non-code-only.sh'
             toolchain: &toolchain
               - 'rust-toolchain.toml'
-            cargo: &cargo
+            workspace: &workspace
               - 'Cargo.toml'
               - 'Cargo.lock'
-              - 'tokensave-tui/Cargo.toml'
               - '.cargo/**'
+            cli_build: &cli_build
               - 'build.rs'
               # Modules build.rs includes with #[path].
               - 'build/**'
               - 'vendor/**'
-            # Library and binaries, including files pulled in with include_*!
+            # CLI library and binaries, including files pulled in with include_*!
             # (src/resources/**, pi_extension.ts, the default bench queries).
-            lib: &lib
+            cli_source: &cli_source
               - 'src/**'
-              - 'tokensave-tui/src/**'
 
             audit:
               - *ci
@@ -91,41 +91,47 @@ jobs:
             fmt:
               - *ci
               - *toolchain
-              - *cargo
               - '**/*.rs'
-            # MSRV `cargo check` builds no test, bench or example targets and
-            # pins its own toolchain.
-            check:
+            # Keep CLI validation independent from the terminal frontend.
+            cli_check:
               - *ci
-              - *cargo
-              - *lib
-            # `--all-targets` adds tests, benches and examples. Fixture-only
-            # changes are left to the test jobs.
-            clippy:
+              - *workspace
+              - *cli_build
+              - *cli_source
+            cli_clippy:
               - *ci
               - *toolchain
-              - *cargo
-              - *lib
+              - *workspace
+              - *cli_build
+              - *cli_source
               - 'tests/**/*.rs'
-              - 'tokensave-tui/tests/**'
-              - 'tokensave-tui/examples/**'
-              - 'tokensave-tui/benches/**'
               - 'examples/**'
-            # Full test matrix and feature tiers. Tests read fixtures through
-            # include_str! and CARGO_MANIFEST_DIR, and env_var_namespace_test
-            # scans every Rust source in the repository.
-            test:
+              - 'benches/**'
+            # CLI tests also read fixtures through include_str! and
+            # CARGO_MANIFEST_DIR.
+            cli_test:
               - *ci
               - *toolchain
-              - *cargo
-              - *lib
+              - *workspace
+              - *cli_build
+              - *cli_source
               - 'tests/**'
               - 'examples/**'
-              - '**/*.rs'
+              - 'benches/**'
               - 'scripts/upgrade-windows.ps1'
-              - 'tokensave-tui/tests/**'
-              - 'tokensave-tui/examples/**'
-              - 'tokensave-tui/benches/**'
+            cli_features:
+              - *ci
+              - *toolchain
+              - *workspace
+              - *cli_build
+              - *cli_source
+            # TUI validation runs only for TUI changes or shared workspace
+            # inputs. Root Cargo files affect both packages.
+            tui:
+              - *ci
+              - *toolchain
+              - *workspace
+              - 'tokensave-tui/**'
             pi:
               - *ci
               - 'src/agents/integrations/pi_extension.ts'
@@ -142,7 +148,7 @@ jobs:
   test:
     name: Test ${{ matrix.name }}
     needs: changes
-    if: needs.changes.outputs.test == 'true'
+    if: needs.changes.outputs.cli_test == 'true'
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -187,16 +193,7 @@ jobs:
         # `test-transport` only exposes test hooks and gates the MCP
         # transport suites (mcp_server_test, report_savings_test, ...); it
         # adds no dependencies, so this is a superset of the plain run.
-        run: cargo test --workspace --locked --features test-transport
-
-      - name: Check TUI targets
-        run: cargo check -p tokensave-tui --all-targets --locked
-
-      - name: Strict TUI Clippy
-        run: cargo clippy -p tokensave-tui --all-targets --locked -- -D warnings
-
-      - name: Test TUI targets
-        run: cargo test -p tokensave-tui --all-targets --locked
+        run: cargo test -p tokensave --locked --features test-transport
 
       - name: Test Windows Cargo upgrades
         if: runner.os == 'Windows'
@@ -207,7 +204,7 @@ jobs:
   test-macos:
     name: Test macOS
     needs: changes
-    if: needs.changes.outputs.test == 'true'
+    if: needs.changes.outputs.cli_test == 'true'
     # Use the Intel pool after repeated timeouts in the hosted arm64 queue.
     # An unassigned macOS job must not mask Windows or Linux failures.
     runs-on: macos-15-intel
@@ -216,7 +213,7 @@ jobs:
   clippy:
     name: Clippy
     needs: changes
-    if: needs.changes.outputs.clippy == 'true'
+    if: needs.changes.outputs.cli_clippy == 'true'
     runs-on: ubuntu-latest
     continue-on-error: true
     steps:
@@ -226,12 +223,12 @@ jobs:
           toolchain: 1.100.1
           components: clippy
       - uses: Swatinem/rust-cache@v2
-      - run: cargo clippy --workspace --all-targets --locked
+      - run: cargo clippy -p tokensave --all-targets --locked
 
   msrv:
     name: MSRV
     needs: changes
-    if: needs.changes.outputs.check == 'true'
+    if: needs.changes.outputs.cli_check == 'true'
     runs-on: ubuntu-latest
     env:
       RUSTUP_TOOLCHAIN: "1.95.0"
@@ -239,7 +236,7 @@ jobs:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@1.95.0
       - uses: Swatinem/rust-cache@v2
-      - run: cargo check --workspace --locked
+      - run: cargo check -p tokensave --locked
 
   fmt:
     name: Format
@@ -259,7 +256,7 @@ jobs:
   features:
     name: Feature tiers
     needs: changes
-    if: needs.changes.outputs.test == 'true'
+    if: needs.changes.outputs.cli_features == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -278,6 +275,37 @@ jobs:
         run: cargo check -p tokensave --all-targets --locked --no-default-features --features medium
       - name: Check full without tui
         run: cargo check -p tokensave --all-targets --locked --no-default-features --features full
+
+  tui:
+    name: TUI ${{ matrix.name }}
+    needs: changes
+    if: needs.changes.outputs.tui == 'true'
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux
+            runner: ubuntu-latest
+          - name: Windows
+            runner: windows-latest
+          - name: macOS
+            runner: macos-15-intel
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: v1-rust-tui
+      - name: Check TUI targets
+        run: cargo check -p tokensave-tui --all-targets --locked
+      - name: Strict TUI Clippy
+        run: cargo clippy -p tokensave-tui --all-targets --locked -- -D warnings
+      - name: Test TUI targets
+        run: cargo test -p tokensave-tui --all-targets --locked
 
   pi-extension:
     name: Pi extension and Kilo plugin
@@ -334,7 +362,7 @@ jobs:
   ci-ok:
     name: CI OK
     if: always()
-    needs: [changes, test, test-macos, clippy, msrv, fmt, features, pi-extension, agent-bench, caveman-bench, security-audit]
+    needs: [changes, test, test-macos, clippy, msrv, fmt, features, tui, pi-extension, agent-bench, caveman-bench, security-audit]
     runs-on: ubuntu-latest
     steps:
       - name: Fail if a gated job failed
