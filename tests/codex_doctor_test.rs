@@ -502,7 +502,7 @@ async fn codex_pwsh_events_scope_wildcard_arrays_and_explain_native_searches() {
         (
             r#"Select-String -Path src\*.rs, src\**\*.rs -Pattern "authenticode|signed|signing""#,
             "powershell.exe",
-            "parse_error",
+            "extra_argument",
         ),
         (
             r#"Select-String -Path 'src\*.rs', 'src\**\*.rs' -Pattern "authenticode|signed|signing""#,
