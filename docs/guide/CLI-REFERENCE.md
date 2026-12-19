@@ -93,7 +93,7 @@ tokensave okf remove <name> [--project P]          # Remove an imported bundle
 tokensave scip-compare --index <file.scip> [--rebase-root] [--project P]  # Experimental, read-only
 ```
 
-`tokensave gain` from a subdirectory reports savings for its initialized project. Use `--all` for savings across projects. `tokensave cost --export` accepts `csv` or `json` and exits with an error for other values. `tokensave monitor` opens the interactive dashboard when a TTY and the default `tui` Cargo feature are available. `tokensave monitor --json` returns one snapshot in any build. See [the monitor guide](TOKEN-TRACKING.md#live-monitor) for keyboard controls and JSON fields.
+`tokensave gain` from a subdirectory reports savings for its initialized project. Use `--all` for savings across projects. `tokensave cost --export` accepts `csv` or `json` and exits with an error for other values. `tokensave monitor` opens the Ratatui dashboard with the default `tui` Cargo feature and the ANSI monitor in builds without that feature. Both require a TTY. `tokensave monitor --json` returns one snapshot in any build. See [the monitor guide](TOKEN-TRACKING.md#live-monitor) for keyboard controls and JSON fields.
 
 `tokensave wipe --all` uses the displayed global database to look up tracked
 projects. After you confirm with `go!`, it wipes those project indexes and

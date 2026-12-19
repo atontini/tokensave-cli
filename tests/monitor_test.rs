@@ -672,7 +672,7 @@ fn monitor_state_aggregates_ring_entries_and_ranks_recency() {
 }
 
 #[test]
-fn monitor_cli_handles_non_tty_or_disabled_tui_gracefully() {
+fn monitor_cli_requires_a_tty_in_both_builds() {
     use std::process::{Command, Stdio};
 
     let home = TempDir::new().unwrap();
@@ -689,7 +689,7 @@ fn monitor_cli_handles_non_tty_or_disabled_tui_gracefully() {
 
     assert!(
         !output.status.success(),
-        "non-interactive or headless monitor invocation must exit non-zero"
+        "interactive monitor invocation without a TTY must exit non-zero"
     );
     assert!(
         output.stdout.is_empty(),
@@ -698,15 +698,9 @@ fn monitor_cli_handles_non_tty_or_disabled_tui_gracefully() {
     );
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("Monitor error:"), "stderr: {stderr}");
-    #[cfg(feature = "tui")]
     assert!(
         stderr.contains("interactive terminal (TTY)"),
         "expected non-TTY refusal on tui build, got: {stderr}"
-    );
-    #[cfg(not(feature = "tui"))]
-    assert!(
-        stderr.contains("built without the `tui` feature"),
-        "expected feature-disabled message on headless build, got: {stderr}"
     );
 }
 
@@ -810,165 +804,4 @@ fn monitor_json_retains_zero_savings_event_metadata() {
     assert_eq!(snapshot["estimated_tokens_saved"], 0);
     assert_eq!(snapshot["project_count"], 0);
     assert_eq!(snapshot["tool_count"], 0);
-}
-
-#[cfg(feature = "tui")]
-mod ratatui_widget_tests {
-    use super::*;
-    use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
-    use ratatui::backend::TestBackend;
-    use ratatui::Terminal;
-    use tokensave::monitor::{
-        classify_event, Dashboard, MonitorAction, MonitorEntry, MonitorState,
-    };
-
-    fn entry(project: &str, tool: &str, delta: u64) -> MonitorEntry {
-        MonitorEntry {
-            prefix: "tokensave".to_owned(),
-            project: project.to_owned(),
-            tool_name: tool.to_owned(),
-            delta,
-            before: delta * 3,
-            timestamp: 1_700_000_000,
-        }
-    }
-
-    fn draw(
-        terminal: &mut Terminal<TestBackend>,
-        dashboard: &mut Dashboard,
-        state: &MonitorState,
-        cache: &CostCache,
-    ) -> String {
-        terminal
-            .draw(|frame| dashboard.render(frame, state, cache))
-            .unwrap();
-        let buf = terminal.backend().buffer();
-        (0..buf.area().height)
-            .map(|y| {
-                (0..buf.area().width)
-                    .map(|x| buf[(x, y)].symbol())
-                    .collect::<String>()
-            })
-            .collect::<Vec<_>>()
-            .join("\n")
-    }
-
-    fn key(dashboard: &mut Dashboard, state: &mut MonitorState, code: KeyCode) {
-        let action = classify_event(&Event::Key(KeyEvent::new(code, KeyModifiers::NONE)));
-        assert!(dashboard.apply_action(action, state));
-    }
-
-    #[test]
-    fn dashboard_resizes_with_shared_totals_and_honest_cost_labels() {
-        let mut state = MonitorState::new();
-        state.ingest_live(&[
-            entry("alpha", "tokensave_context", 600),
-            entry("bravo", "tokensave_context", 300),
-            entry("bravo", "tokensave_search", 100),
-        ]);
-        let cache = CostCache {
-            today_cost: 4.63,
-            week_cost: 301.0,
-            reported_pi_costs: [Some(1.0), Some(1.0)],
-            today_augment_cost: 0.63,
-            week_augment_cost: 1.0,
-            augment_state: CoverageState::Partial,
-            coverage: ["augment", "claude", "codex", "copilot", "droid", "pi"]
-                .map(|agent| tokensave::accounting::parser::SourceCoverage {
-                    agent,
-                    state: CoverageState::Partial,
-                    sessions: 1,
-                })
-                .into(),
-            tokens_saved: 1_000,
-            savings_present: true,
-            estimated_costs: [Some(3.0), Some(299.0)],
-            refreshed_at: Some(1_700_000_000),
-            ..base_cache()
-        };
-        let mut dashboard = Dashboard::default();
-        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
-        for (width, height) in [(80, 24), (120, 40), (200, 50)] {
-            terminal.backend_mut().resize(width, height);
-            let screen = draw(&mut terminal, &mut dashboard, &state, &cache);
-            for expected in [
-                "TokenSave Monitor",
-                "Updated 22:13 UTC",
-                "Est. USD today UTC",
-                "$3.00",
-                "$299.00",
-                "1.0k tokens",
-                "N/A",
-                "augment partial",
-                "$0.63",
-                "Projects",
-                "Tools",
-                "alpha",
-                "tokensave_context",
-                "900",
-            ] {
-                assert!(
-                    screen.contains(expected),
-                    "missing {expected} in {width}×{height}\n{screen}"
-                );
-            }
-        }
-        terminal.backend_mut().resize(44, 24);
-        let screen = draw(&mut terminal, &mut dashboard, &state, &cache);
-        assert!(screen.contains("Pi reported USD $1.00 / $1.00"), "{screen}");
-        assert!(
-            screen.contains("Augment subagent USD $0.63 / $1.00"),
-            "{screen}"
-        );
-        for (width, height) in [(34, 10), (24, 3), (16, 1), (0, 0)] {
-            terminal.backend_mut().resize(width, height);
-            draw(&mut terminal, &mut dashboard, &state, &cache);
-        }
-    }
-
-    #[test]
-    fn dashboard_keeps_selection_through_sort_refresh_and_drilldown() {
-        let mut state = MonitorState::new();
-        state.ingest_live(&[
-            entry("alpha", "tokensave_context", 600),
-            entry("bravo", "tokensave_search", 300),
-        ]);
-        let mut dashboard = Dashboard::default();
-        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
-        let cache = base_cache();
-        draw(&mut terminal, &mut dashboard, &state, &cache);
-
-        let release = Event::Key(KeyEvent::new_with_kind(
-            KeyCode::Down,
-            KeyModifiers::NONE,
-            KeyEventKind::Release,
-        ));
-        assert_eq!(classify_event(&release), MonitorAction::Noop);
-        key(&mut dashboard, &mut state, KeyCode::Down);
-        key(&mut dashboard, &mut state, KeyCode::Char('s'));
-        state.ingest_live(&[entry("aardvark", "tokensave_read", 900)]);
-        draw(&mut terminal, &mut dashboard, &state, &cache);
-        key(&mut dashboard, &mut state, KeyCode::Enter);
-
-        let details = draw(&mut terminal, &mut dashboard, &state, &cache);
-        assert!(details.contains("Tools · bravo"));
-        assert!(details.contains("tokensave_search"));
-        assert!(!details.contains("tokensave_context"));
-        key(&mut dashboard, &mut state, KeyCode::Tab);
-        key(&mut dashboard, &mut state, KeyCode::Home);
-        key(&mut dashboard, &mut state, KeyCode::Enter);
-        let details = draw(&mut terminal, &mut dashboard, &state, &cache);
-        assert!(details.contains("Tools · aardvark"));
-        key(&mut dashboard, &mut state, KeyCode::Esc);
-        assert!(
-            draw(&mut terminal, &mut dashboard, &state, &cache).contains("Tools · All projects")
-        );
-        key(&mut dashboard, &mut state, KeyCode::Char('?'));
-        assert!(draw(&mut terminal, &mut dashboard, &state, &cache).contains("Keyboard shortcuts"));
-        key(&mut dashboard, &mut state, KeyCode::Esc);
-        assert!(dashboard.apply_action(MonitorAction::Reset, &mut state));
-        assert!(
-            draw(&mut terminal, &mut dashboard, &state, &cache).contains("No observed activity")
-        );
-    }
 }

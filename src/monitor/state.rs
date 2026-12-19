@@ -29,11 +29,6 @@ pub enum MonitorAction {
     ScrollBottom,
     /// Terminal resized; re-layout and redraw without mutating data.
     Redraw,
-    FocusNext,
-    OpenProject,
-    Back,
-    Sort,
-    Help,
     /// Event carries no state change.
     Noop,
 }
@@ -174,13 +169,7 @@ impl MonitorState {
     pub fn apply_action(&mut self, action: MonitorAction) -> bool {
         let before_offset = self.scroll_offset;
         match action {
-            MonitorAction::Quit
-            | MonitorAction::Noop
-            | MonitorAction::FocusNext
-            | MonitorAction::OpenProject
-            | MonitorAction::Back
-            | MonitorAction::Sort
-            | MonitorAction::Help => return false,
+            MonitorAction::Quit | MonitorAction::Noop => return false,
             MonitorAction::Redraw => return true,
             MonitorAction::Reset => {
                 let had_state = !self.projects.is_empty()

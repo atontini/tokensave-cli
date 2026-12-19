@@ -3612,7 +3612,6 @@ dependencies = [
  "memmap2",
  "mio",
  "notify",
- "ratatui",
  "rayon",
  "regex",
  "rustls-native-certs",
@@ -3627,6 +3626,7 @@ dependencies = [
  "tokensave-core",
  "tokensave-large-treesitters",
  "tokensave-mcp",
+ "tokensave-tui",
  "tokio",
  "tokio-util",
  "toml",
@@ -3790,6 +3790,16 @@ dependencies = [
  "tree-sitter-ruby",
  "tree-sitter-scala",
  "tree-sitter-swift",
+]
+
+[[package]]
+name = "tokensave-tui"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9fce02e4d536eefc35098b9c4c1ebe734f7335b0912ad39ed21c0cae23ee8758"
+dependencies = [
+ "crossterm",
+ "ratatui",
 ]
 
 [[package]]
