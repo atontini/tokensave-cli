@@ -722,15 +722,17 @@ fn kill_candidates(table: &[ProcessEntry], self_pid: u32) -> Vec<RunningProcess>
 /// These are mostly MCP servers spawned by editors/agents. They hold the old
 /// binary's DB handles open, so upgrading under them can leave a server
 /// running code that no longer matches the on-disk index format.
-fn find_running_processes() -> Vec<RunningProcess> {
+fn find_running_processes() -> Result<Vec<RunningProcess>> {
     use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
 
     let self_pid = std::process::id();
-    let mut sys = System::new();
+    let mut sys = System::new().map_err(|error| TokenSaveError::Update {
+        message: format!("cannot inspect running TokenSave processes: {error}"),
+    })?;
     sys.refresh_processes_specifics(
         ProcessesToUpdate::All,
         true,
-        ProcessRefreshKind::new().with_cmd(sysinfo::UpdateKind::Always),
+        ProcessRefreshKind::nothing().with_cmd(sysinfo::UpdateKind::Always),
     );
 
     let table: Vec<ProcessEntry> = sys
@@ -757,7 +759,7 @@ fn find_running_processes() -> Vec<RunningProcess> {
         })
         .collect();
 
-    kill_candidates(&table, self_pid)
+    Ok(kill_candidates(&table, self_pid))
 }
 
 /// Terminate `procs`; returns the number successfully signalled.
@@ -765,11 +767,13 @@ fn kill_processes(procs: &[RunningProcess]) -> usize {
     use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 
     let pids: Vec<Pid> = procs.iter().map(|p| Pid::from_u32(p.pid)).collect();
-    let mut sys = System::new();
+    let Ok(mut sys) = System::new() else {
+        return 0;
+    };
     sys.refresh_processes_specifics(
         ProcessesToUpdate::Some(&pids),
         true,
-        ProcessRefreshKind::new(),
+        ProcessRefreshKind::nothing(),
     );
 
     let mut killed = 0;
@@ -818,7 +822,7 @@ fn post_kill_outcome(requested: usize, killed: usize) -> Result<()> {
 fn handle_running_processes(kill: bool) -> Result<()> {
     use std::io::{IsTerminal, Write};
 
-    let procs = find_running_processes();
+    let procs = find_running_processes()?;
     if procs.is_empty() {
         return Ok(());
     }
@@ -1762,7 +1766,10 @@ ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  tokensave-v1.2
     #[test]
     fn find_running_processes_excludes_self() {
         let self_pid = std::process::id();
-        assert!(find_running_processes().iter().all(|p| p.pid != self_pid));
+        assert!(find_running_processes()
+            .expect("inspect running processes")
+            .iter()
+            .all(|p| p.pid != self_pid));
     }
 
     fn entry(pid: u32, parent: Option<u32>, name: &str, description: &str) -> ProcessEntry {
@@ -1897,11 +1904,11 @@ ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  tokensave-v1.2
         let self_pid = std::process::id();
         let real_ppid = std::os::unix::process::parent_id();
 
-        let mut sys = System::new();
+        let mut sys = System::new().expect("initialize process snapshot");
         sys.refresh_processes_specifics(
             ProcessesToUpdate::All,
             true,
-            ProcessRefreshKind::new().with_cmd(sysinfo::UpdateKind::Always),
+            ProcessRefreshKind::nothing().with_cmd(sysinfo::UpdateKind::Always),
         );
 
         let self_proc = sys

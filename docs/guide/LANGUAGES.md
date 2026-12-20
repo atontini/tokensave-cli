@@ -114,6 +114,8 @@ cargo install tokensave --no-default-features --features lang-nix,lang-bash
 
 Extractors target the same shared graph schema (`Node`, `Edge`, `UnresolvedRef`, and complexity metrics in `src/types.rs` (tokensave-core)), but **extraction depth varies by language**. Mature extractors cover rich language-specific constructs such as member visibility, inheritance/interfaces, decorators/annotations, docstrings, nested scopes, receiver types, and detailed complexity metrics; newer or lighter extractors may start with top-level declarations, imports, calls, and baseline complexity counts and grow incrementally over time.
 
+SQL indexes tables and views as class nodes and `CREATE FUNCTION` and `CREATE PROCEDURE` declarations as function nodes. The SQL file has a `Contains` edge to each declaration.
+
 Non-callable markup and configuration languages also use language-appropriate graph models rather than forcing function/call-graph semantics:
 
 - **HTML and CSS** have no callable symbols. HTML records elements carrying an `id`, custom elements, and the stylesheets and scripts a page pulls in; CSS records class and id selectors, custom properties, `@keyframes` names, and `@import`s. Neither resolves a `class="..."` attribute to a stylesheet rule: class names are ordinary words, and matching them by bare name across a whole project invents edges rather than finding them.

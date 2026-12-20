@@ -183,8 +183,11 @@ A type's declarations are its first declaration plus every declaration that reop
 | `tokensave_imports` | Module-level import dependencies, cycles, and cut simulation |
 | `tokensave_recursion` | Detect recursive/mutually-recursive call cycles |
 | `tokensave_unused_imports` | Import statements never referenced |
+| `tokensave_verify` | Run read-only checks of the project database, graph structure, and source freshness |
 | `tokensave_doc_coverage` | Public code symbols missing documentation (excludes non-code docs/config extensions such as `.md`, `.txt`, `.json`, `.yaml`, `.toml`, `.canvas`); `total_undocumented` reports the true total alongside `returned_count` and `truncated` |
 | `tokensave_simplify_scan` | Quality analysis of changed files (duplications, dead code, complexity) |
+
+Call `tokensave_more` with `{"area":"analysis"}` to discover `tokensave_verify` in the core toolset. Pass `project_root` as the absolute root of the served or registered project. Omit it to use the default project or the project selected by the MCP client's roots. The response includes the project root, an exit code, and a report with diagnostics and suggested actions.
 
 ### Code-Health Analytics
 
