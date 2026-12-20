@@ -173,6 +173,8 @@ global profiling summaries where available. Model and historical tool detail
 use the same `--limit` cap and include counts before truncation. History is
 machine-wide. The project name filter continues to scope the live activity
 tables. Missing measurements are `null`.
+The ledger uses zero USD for unpriced turns. A bucket with only those zero
+values has no distinguishable cost measurement and reports `null`.
 
 Historical tokens sum the counts recorded by the importers, including cached
 reads and writes. The ledger assigns cumulative observations to their recorded
