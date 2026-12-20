@@ -19,6 +19,7 @@ on:
       - '.github/workflows/release-smoke.yml'
       - '.github/workflows/release-validate.yml'
       - 'Cargo.toml'
+      - 'tokensave-tui/Cargo.toml'
       - 'rust-toolchain.toml'
       - 'scripts/release-smoke/**'
 

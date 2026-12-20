@@ -2,12 +2,14 @@
 """Install the packed .crate into a disposable prefix and exercise its CLI."""
 
 import argparse
+import json
 import os
 from pathlib import Path
 import subprocess
 import tarfile
 import tempfile
 import time
+import tomllib
 
 from smoke import smoke
 
@@ -16,6 +18,42 @@ def cargo(*args, cwd=None):
     cmd = ["cargo", *map(str, args)]
     print(cmd, flush=True)
     subprocess.run(cmd, cwd=cwd, timeout=3600, check=True)
+
+
+def unpack(archive, destination):
+    with tarfile.open(archive) as package:
+        package.extractall(destination, filter="data")
+    return destination / archive.stem
+
+
+def install_from_source(source, work, target, install):
+    with (source / "Cargo.toml").open("rb") as manifest_file:
+        manifest = tomllib.load(manifest_file)
+    tui = manifest.get("dependencies", {}).get("tokensave-tui")
+    local_tui = isinstance(tui, dict) and "path" in tui
+
+    package = ["package", "--locked", "--no-verify", "--target-dir", target]
+    if local_tui:
+        # Cargo can resolve both packages against its temporary registry, even
+        # when this version of the TUI has yet to reach crates.io.
+        package.extend(["--package", "tokensave", "--package", "tokensave-tui"])
+    cargo(*package, cwd=source)
+
+    archives = target / "package"
+    extracted = work / "crate"
+    (archive,) = archives.glob("tokensave-[0-9]*.crate")
+    cli = unpack(archive, extracted)
+    if local_tui:
+        (tui_archive,) = archives.glob("tokensave-tui-[0-9]*.crate")
+        packaged_tui = unpack(tui_archive, extracted)
+        path_config = json.dumps(str(packaged_tui), ensure_ascii=False)
+        patch = ["--config", f"patch.crates-io.tokensave-tui.path={path_config}"]
+        tui_version = tui_archive.stem.removeprefix("tokensave-tui-")
+        # Switch the TUI source in the extracted lockfile before the locked
+        # install. The version and source tree come from the packaged crate.
+        cargo("update", "--package", "tokensave-tui", "--precise", tui_version, *patch, cwd=cli)
+        install = [*install, *patch]
+    cargo(*install, "--path", cli)
 
 
 def run(source, version, lite):
@@ -38,12 +76,7 @@ def run(source, version, lite):
                     time.sleep(10)
             cargo(*install, "--version", f"={version}", "tokensave")
         else:
-            cargo("package", "--locked", "--no-verify", "--target-dir", target, cwd=source)
-            (archive,) = (target / "package").glob("tokensave-*.crate")
-            extracted = work / "crate"
-            with tarfile.open(archive) as package:
-                package.extractall(extracted, filter="data")
-            cargo(*install, "--path", extracted / archive.stem)
+            install_from_source(source, work, target, install)
         smoke(root / "bin" / ("tokensave.exe" if os.name == "nt" else "tokensave"))
 
 
