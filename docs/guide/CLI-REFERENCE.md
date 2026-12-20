@@ -106,7 +106,9 @@ and a build with the default `tui` feature enabled.
 Status shows the project directory, checkout and index branches, index totals,
 last sync, and distributions by language and node kind. Use `Tab` to switch
 distributions, the arrow keys to scroll, and `R` to reload. It opens the existing
-index read-only. The commit count uses Git commit timestamps since the last index
+index read-only. SQLite may create WAL coordination files beside the database.
+If the index directory is read-only and those files are absent, Status can fail
+to open the index. The commit count uses Git commit timestamps since the last index
 update and does not check uncommitted changes. A fallback index or active sync
 is shown explicitly.
 

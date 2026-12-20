@@ -27,7 +27,15 @@ async fn status_json_matches_existing_index_statistics() {
     let graph = TokenSave::init(project.path()).await.unwrap();
     graph.index_all().await.unwrap();
     let expected = serde_json::to_value(graph.get_stats().await.unwrap()).unwrap();
+    let database = graph.db_path();
     drop(graph);
+    let database_before = std::fs::read(&database).unwrap();
+    #[cfg(unix)]
+    {
+        let mut permissions = std::fs::metadata(&database).unwrap().permissions();
+        permissions.set_readonly(true);
+        std::fs::set_permissions(&database, permissions).unwrap();
+    }
 
     let output = run(&src, home.path(), &["tui", "status", "--json"]);
     assert!(
@@ -55,6 +63,10 @@ async fn status_json_matches_existing_index_statistics() {
     );
     assert_eq!(snapshot["index_sync_in_progress"], false);
     assert_eq!(snapshot["commits_since_index_update"], Value::Null);
+    assert!(
+        std::fs::read(database).unwrap() == database_before,
+        "reading Status should leave the existing database unchanged"
+    );
 }
 
 #[test]
