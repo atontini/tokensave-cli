@@ -78,7 +78,6 @@ pub(super) const MIN_LOG_LINES: usize = 1;
 /// Default logical viewport height before the first frame is drawn.
 pub(super) const INITIAL_VIEWPORT_LINES: usize = 20;
 /// Notice printed when another `tokensave monitor` instance holds `monitor.lock`.
-#[cfg(not(feature = "tui"))]
 pub(super) const ALREADY_RUNNING_MSG: &str = "Monitor already running.";
 /// Error returned when `tokensave monitor` is invoked without an interactive TTY.
 #[cfg(not(feature = "tui"))]

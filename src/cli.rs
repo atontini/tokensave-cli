@@ -30,6 +30,15 @@ pub struct Cli {
     pub command: Option<Commands>,
 }
 
+#[derive(Clone, Copy, Default, Subcommand)]
+pub enum TuiView {
+    /// Open the overview dashboard (the default)
+    #[default]
+    Overview,
+    /// Open the live activity monitor
+    Monitor,
+}
+
 #[derive(Subcommand)]
 pub enum Commands {
     /// Inspect explicit source membership in a compilation database
@@ -650,7 +659,12 @@ pub enum Commands {
         #[arg(long)]
         json: bool,
     },
-    /// Live observability dashboard or a finite JSON snapshot
+    /// Open the interactive TokenSave application
+    Tui {
+        #[command(subcommand)]
+        view: Option<TuiView>,
+    },
+    /// Open the interactive Monitor or return a finite JSON snapshot
     Monitor {
         /// Print a snapshot as JSON without opening the dashboard.
         #[arg(long)]

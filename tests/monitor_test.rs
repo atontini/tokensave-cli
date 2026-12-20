@@ -672,36 +672,77 @@ fn monitor_state_aggregates_ring_entries_and_ranks_recency() {
 }
 
 #[test]
-fn monitor_cli_requires_a_tty_in_both_builds() {
+fn monitor_refuses_pipes_and_preserves_the_frontend_contract() {
     use std::process::{Command, Stdio};
 
     let home = TempDir::new().unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_tokensave"))
-        .arg("monitor")
-        .env("HOME", home.path())
-        .env("USERPROFILE", home.path())
-        .env("TOKENSAVE_SKIP_AGENT_MAINTENANCE", "1")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .output()
-        .expect("spawn tokensave monitor");
+    let run = |args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_tokensave"))
+            .args(args)
+            .env("HOME", home.path())
+            .env("USERPROFILE", home.path())
+            .env("TOKENSAVE_SKIP_AGENT_MAINTENANCE", "1")
+            .stdin(Stdio::null())
+            .output()
+            .expect("spawn tokensave monitor");
 
-    assert!(
-        !output.status.success(),
-        "interactive monitor invocation without a TTY must exit non-zero"
-    );
-    assert!(
-        output.stdout.is_empty(),
-        "non-TTY stdout must receive no raw terminal escape bytes: {:?}",
-        String::from_utf8_lossy(&output.stdout)
-    );
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("Monitor error:"), "stderr: {stderr}");
-    assert!(
-        stderr.contains("interactive terminal (TTY)"),
-        "expected non-TTY refusal on tui build, got: {stderr}"
-    );
+        assert_eq!(output.status.code(), Some(1), "{args:?}");
+        assert!(output.stdout.is_empty(), "{args:?} emitted terminal output");
+        String::from_utf8(output.stderr).expect("monitor error should be UTF-8")
+    };
+
+    let alias = run(&["monitor"]);
+    let tui = run(&["tui", "monitor"]);
+    let alias_error = alias
+        .strip_prefix("Monitor error: ")
+        .expect("monitor error prefix");
+    let tui_error = tui.strip_prefix("TUI error: ").expect("TUI error prefix");
+    assert!(alias_error.contains("`tokensave monitor --json`"));
+    assert!(alias_error.contains("interactive terminal (TTY)"));
+    #[cfg(feature = "tui")]
+    assert_eq!(alias_error, tui_error);
+    #[cfg(not(feature = "tui"))]
+    assert!(tui_error.contains("built without the `tui` feature"));
+    assert!(!home.path().join(".tokensave").exists());
+}
+
+#[test]
+fn tui_routes_reject_pipes_without_opening_the_activity_feed() {
+    use std::process::{Command, Stdio};
+
+    let home = TempDir::new().unwrap();
+    for args in [
+        &["tui"][..],
+        &["tui", "overview"],
+        &["tui", "monitor"],
+        &["tui", "unknown-view"],
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_tokensave"))
+            .args(args)
+            .env("HOME", home.path())
+            .env("USERPROFILE", home.path())
+            .env("TOKENSAVE_SKIP_AGENT_MAINTENANCE", "1")
+            .stdin(Stdio::null())
+            .output()
+            .expect("spawn tokensave tui");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.stdout.is_empty(), "{args:?} emitted terminal output");
+        if args.last() == Some(&"unknown-view") {
+            assert_eq!(output.status.code(), Some(2), "{stderr}");
+            assert!(stderr.contains("unknown-view"), "{stderr}");
+        } else {
+            assert_eq!(output.status.code(), Some(1), "{stderr}");
+            assert!(stderr.contains("tokensave monitor --json"), "{stderr}");
+            #[cfg(feature = "tui")]
+            assert!(stderr.contains("interactive terminal (TTY)"), "{stderr}");
+            #[cfg(not(feature = "tui"))]
+            assert!(
+                stderr.contains("built without the `tui` feature"),
+                "{stderr}"
+            );
+        }
+    }
+    assert!(!home.path().join(".tokensave").join("monitor.mmap").exists());
 }
 
 #[test]

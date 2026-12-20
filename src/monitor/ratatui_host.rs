@@ -1,18 +1,38 @@
 //! Bridge the CLI's live activity and accounting to the Ratatui frontend.
 
-use std::io;
+use std::io::{self, IsTerminal};
 
 use tokensave_tui::{
-    AccountingReport, AccountingWindow, Activity, ActivityRow, CoverageState, SourceCoverage,
+    AccountingReport, AccountingWindow, Activity, ActivityRow, CoverageState, SourceCoverage, View,
 };
 
+use super::constants::ALREADY_RUNNING_MSG;
 use super::live::LiveMonitor;
 use super::report::{AccountingWindow as LocalWindow, ActivityRow as LocalRow};
 use super::MonitorAction;
 use crate::accounting::parser::CoverageState as LocalCoverage;
 
-pub(super) fn run() -> io::Result<()> {
-    tokensave_tui::run(LiveMonitor::open, crate::cancel::is_requested)
+/// Open the shared shell using the CLI's live monitor feed.
+pub fn run_app(view: View) -> io::Result<()> {
+    // Report a busy feed on direct entry before entering the alternate screen.
+    let mut initial_activity =
+        if view == View::Monitor && io::stdin().is_terminal() && io::stdout().is_terminal() {
+            let Some(feed) = LiveMonitor::open()? else {
+                eprintln!("{ALREADY_RUNNING_MSG}");
+                return Ok(());
+            };
+            Some(feed)
+        } else {
+            None
+        };
+    tokensave_tui::run_app(
+        view,
+        || match initial_activity.take() {
+            Some(feed) => Ok(Some(feed)),
+            None => LiveMonitor::open(),
+        },
+        crate::cancel::is_requested,
+    )
 }
 
 impl Activity for LiveMonitor {
