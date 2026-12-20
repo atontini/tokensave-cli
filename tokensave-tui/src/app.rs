@@ -222,7 +222,7 @@ impl Navigation {
                         Line::raw("Up / Down / PgUp / PgDn  Move selection"),
                         Line::raw("Home / End  First or last row"),
                         Line::raw("Enter  Open selected project"),
-                        Line::raw("S  Sort  |  Ctrl+R  Clear session totals"),
+                        Line::raw("S  Sort  |  /  Filter  |  Ctrl+R  Clear session totals"),
                     ]);
                 }
                 frame.render_widget(Paragraph::new(help).wrap(Wrap { trim: true }), body);
@@ -303,6 +303,12 @@ pub fn run_app<A: Activity>(
         let event = event::read()?;
         match event {
             Event::Resize(..) => dirty = true,
+            Event::Key(key)
+                if navigation.view() == Some(View::Monitor)
+                    && let Some(changed) = monitor.handle_filter_key(key) =>
+            {
+                dirty |= changed;
+            }
             Event::Key(key) => match navigation.handle(key) {
                 Input::Quit => break,
                 Input::Handled => dirty = true,
