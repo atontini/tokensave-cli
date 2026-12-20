@@ -637,13 +637,19 @@ async fn run(cli: Cli) -> tokensave::errors::Result<()> {
         return Ok(());
     }
 
-    let tui = match &command {
-        Commands::Tui { view } => Some((view.unwrap_or_default(), "TUI")),
-        Commands::Monitor { json: false, .. } => Some((cli::TuiView::Monitor, "Monitor")),
+    let interactive = match &command {
+        Commands::Tui { view } => {
+            tokensave::cancel::install_signal_handlers();
+            Some(("TUI", run_tui(view.unwrap_or_default())))
+        }
+        Commands::Monitor { json: false, .. } => {
+            tokensave::cancel::install_signal_handlers();
+            Some(("Monitor", tokensave::monitor::run()))
+        }
         _ => None,
     };
-    if let Some((view, label)) = tui {
-        if let Err(error) = run_tui(view) {
+    if let Some((label, result)) = interactive {
+        if let Err(error) = result {
             eprintln!("{label} error: {error}");
             process::exit(1);
         }
@@ -2412,7 +2418,6 @@ fn run_tui(view: cli::TuiView) -> io::Result<()> {
         cli::TuiView::Overview => tokensave_tui::View::Overview,
         cli::TuiView::Monitor => tokensave_tui::View::Monitor,
     };
-    tokensave::cancel::install_signal_handlers();
     tokensave::monitor::run_app(view)
 }
 

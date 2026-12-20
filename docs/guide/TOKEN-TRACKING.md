@@ -128,12 +128,17 @@ tokensave monitor --json
 tokensave monitor --json --project my-repo --limit 10
 ```
 
-`tokensave monitor` opens the same Monitor view as `tokensave tui monitor`. The
-dashboard shows estimated token savings by project and tool. Use
+With the default `tui` feature, `tokensave monitor` opens the same Monitor view
+as `tokensave tui monitor`. The dashboard shows estimated token savings by
+project and tool. Use
 `Tab` to switch tables, `↑`/`↓`, `PgUp`/`PgDn`, and `Home`/`End` to move,
 `S` to toggle name and token sorting, and `Enter` to show the selected project's
 tools. `Esc` returns to all tools. Press `?` for help, `Ctrl+R` to clear the
 live activity totals for this dashboard session, or `Q` or `Ctrl+C` to quit.
+
+Builds without the `tui` feature use the ANSI monitor for `tokensave monitor`.
+It shows grouped project and tool totals and the cost panel. Use the arrow or
+page keys to scroll, `Ctrl+R` to reset the totals, and `q` or `Ctrl+C` to quit.
 
 The activity feed starts with retained observations from
 `~/.tokensave/monitor.mmap` and accumulates observations while the dashboard is
@@ -146,7 +151,8 @@ in their original units. Efficiency is unavailable because the savings and
 usage sources cover different windows. Local accounting refreshes in the
 background every 30 seconds.
 
-The dashboard requires an interactive terminal and the default `tui` feature.
+Both interactive monitors require a terminal. The explicit `tokensave tui`
+commands require the default `tui` feature.
 The `--json` mode works in headless builds and pipelines. It collects local
 accounting once and writes a single JSON object to stdout. The optional
 `--project` matches the activity feed's exact project display name and scopes
