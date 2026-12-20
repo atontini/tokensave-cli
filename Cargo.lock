@@ -3674,7 +3674,6 @@ dependencies = [
  "logo-art",
  "memmap2",
  "mio",
- "ratatui",
  "rayon",
  "regex",
  "rustls-native-certs",

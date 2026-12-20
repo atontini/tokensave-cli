@@ -88,7 +88,7 @@ tokensave supports more than 50 languages via feature flags (see the README for 
 | `lite` (default subset) | Rust, Go, Java, Scala, TypeScript/JS, Python, C, C++, Kotlin, C#, Swift, Svelte, Astro, Vue |
 | `medium` | +Dart, Pascal, PHP, Ruby (including ERB and Slim templates), Bash, Protobuf, PowerShell, Nix, VB.NET |
 | `full` (default) | +ActionScript, Lua, Zig, Obj-C, Perl, Batch, Fortran, COBOL, the BASIC family, Dockerfile, shader languages (GLSL/WGSL/HLSL/Metal), CUDA/HIP, Markdown, R, SQL, Julia, Haskell, OCaml, Clojure, Erlang, Elixir, F#, F*, Quint, TOML, Lean |
-| `tui` (default) | Interactive Ratatui + Crossterm dashboard for `tokensave monitor` (independent of language tiers; omitted by `--no-default-features` for minimal headless builds) |
+| `tui` (default) | Interactive Ratatui + Crossterm dashboard for `tokensave monitor` (independent of language tiers; omitting it selects the Crossterm ANSI monitor) |
 
 Build with fewer languages for faster compile times during development:
 

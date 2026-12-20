@@ -7,7 +7,6 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use fs2::FileExt;
 
-#[cfg(any(feature = "tui", test))]
 use super::constants::LOCK_FILENAME;
 use super::constants::{
     ENTRY_SIZE, EOFF_BEFORE, EOFF_DELTA, EOFF_PREFIX, EOFF_PROJECT, EOFF_TIMESTAMP, EOFF_TOOL,
@@ -19,7 +18,6 @@ use super::constants::{
 ///
 /// Keeps the lockfile in place across runs so every process locks the same
 /// inode/handle even when a new monitor starts as the previous one exits.
-#[cfg(any(feature = "tui", test))]
 pub(super) fn acquire_monitor_lock(dir: &Path) -> io::Result<Option<File>> {
     let file = OpenOptions::new()
         .read(true)
@@ -120,7 +118,6 @@ pub(super) fn ensure_mmap_size(file: &File) -> io::Result<()> {
 
 /// Ensure `monitor.mmap` exists under `dir` and is at least `FILE_SIZE` bytes
 /// without truncating any entries written concurrently by MCP servers.
-#[cfg(feature = "tui")]
 pub(super) fn ensure_mmap_at(dir: &Path) -> io::Result<()> {
     ensure_mmap_size(&open_mmap_file(&dir.join(MMAP_FILENAME))?)
 }
