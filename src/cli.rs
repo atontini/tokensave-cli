@@ -664,7 +664,7 @@ pub enum Commands {
         #[command(subcommand)]
         view: Option<TuiView>,
     },
-    /// Open the Monitor TUI or return a finite JSON snapshot
+    /// Open the interactive Monitor or return a finite JSON snapshot
     Monitor {
         /// Print a snapshot as JSON without opening the dashboard.
         #[arg(long)]

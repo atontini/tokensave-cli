@@ -1,0 +1,152 @@
+//! Bridge the CLI's live activity and accounting to the Ratatui frontend.
+
+use std::io::{self, IsTerminal};
+
+use tokensave_tui::{
+    AccountingReport, AccountingWindow, Activity, ActivityRow, CoverageState, HistoryRange,
+    HistoryReport, SourceCoverage, View,
+};
+use tokio::sync::{mpsc, watch};
+
+use super::constants::ALREADY_RUNNING_MSG;
+use super::live::LiveMonitor;
+use super::report::{AccountingWindow as LocalWindow, ActivityRow as LocalRow};
+use super::MonitorAction;
+use crate::accounting::parser::CoverageState as LocalCoverage;
+
+/// Open the shared shell using the CLI's live monitor feed.
+pub fn run_app(view: View) -> io::Result<()> {
+    // Report a busy feed on direct entry before entering the alternate screen.
+    let mut initial_activity =
+        if view == View::Monitor && io::stdin().is_terminal() && io::stdout().is_terminal() {
+            let Some(feed) = RatatuiActivity::open()? else {
+                eprintln!("{ALREADY_RUNNING_MSG}");
+                return Ok(());
+            };
+            Some(feed)
+        } else {
+            None
+        };
+    tokensave_tui::run_app(
+        view,
+        || match initial_activity.take() {
+            Some(feed) => Ok(Some(feed)),
+            None => RatatuiActivity::open(),
+        },
+        crate::cancel::is_requested,
+    )
+}
+
+struct RatatuiActivity {
+    live: LiveMonitor,
+    history_requests: watch::Sender<Option<HistoryRange>>,
+    history_results: mpsc::Receiver<(HistoryRange, Option<HistoryReport>)>,
+    history_task: tokio::task::JoinHandle<()>,
+}
+
+impl RatatuiActivity {
+    fn open() -> io::Result<Option<Self>> {
+        let Some(live) = LiveMonitor::open()? else {
+            return Ok(None);
+        };
+        let (history_requests, requests) = watch::channel(None);
+        let (results, history_results) = mpsc::channel(1);
+        let history_task = tokio::spawn(super::history::live::serve(requests, results));
+        Ok(Some(Self {
+            live,
+            history_requests,
+            history_results,
+            history_task,
+        }))
+    }
+}
+
+impl Drop for RatatuiActivity {
+    fn drop(&mut self) {
+        self.history_task.abort();
+    }
+}
+
+impl Activity for RatatuiActivity {
+    fn refresh(&mut self) -> io::Result<bool> {
+        self.live.refresh()
+    }
+
+    fn incomplete(&self) -> bool {
+        self.live.state.incomplete
+    }
+
+    fn project_rows(&self) -> Vec<ActivityRow<'_>> {
+        self.live
+            .state
+            .project_rows()
+            .into_iter()
+            .map(activity_row)
+            .collect()
+    }
+
+    fn tool_rows(&self, project: Option<&str>) -> Vec<ActivityRow<'_>> {
+        self.live
+            .state
+            .tool_rows(project)
+            .into_iter()
+            .map(activity_row)
+            .collect()
+    }
+
+    fn reset(&mut self) {
+        self.live.state.apply_action(MonitorAction::Reset);
+    }
+
+    fn accounting_update(&mut self) -> Option<Option<AccountingReport>> {
+        let cache = self.live.poll_accounting()?;
+        Some(cache.report().map(|report| {
+            AccountingReport {
+                updated_at: report.today_utc.end_unix_seconds,
+                today_utc: accounting_window(report.today_utc),
+                rolling_7_days: accounting_window(report.rolling_7_days),
+                lifetime_estimated_tokens_saved: report.lifetime_estimated_tokens_saved,
+                droid_raw_tokens_7_days: report.droid_raw_tokens_7_days,
+                top_model_today: report.top_model_today.map(str::to_owned),
+                top_model_today_accounted_usd: report.top_model_today_accounted_usd,
+                provider_coverage: report
+                    .provider_coverage
+                    .iter()
+                    .map(|source| SourceCoverage {
+                        agent: source.agent.to_owned(),
+                        state: match source.state {
+                            LocalCoverage::Complete => CoverageState::Complete,
+                            LocalCoverage::Partial => CoverageState::Partial,
+                            LocalCoverage::Absent => CoverageState::Absent,
+                        },
+                    })
+                    .collect(),
+            }
+        }))
+    }
+
+    fn request_history(&mut self, range: HistoryRange) -> bool {
+        self.history_requests.send(Some(range)).is_ok()
+    }
+
+    fn history_update(&mut self) -> Option<(HistoryRange, Option<HistoryReport>)> {
+        self.history_results.try_recv().ok()
+    }
+}
+
+fn activity_row(row: LocalRow<'_>) -> ActivityRow<'_> {
+    ActivityRow {
+        name: row.name,
+        estimated_tokens_saved: row.estimated_tokens_saved,
+    }
+}
+
+fn accounting_window(window: LocalWindow) -> AccountingWindow {
+    AccountingWindow {
+        estimated_cost_usd: window.estimated_cost_usd,
+        reported_pi_cost_usd: window.reported_pi_cost_usd,
+        reported_augment_subagent_cost_usd: window.reported_augment_subagent_cost_usd,
+        droid_credits: window.droid_credits,
+        copilot_nano_aiu: window.copilot_nano_aiu,
+    }
+}
