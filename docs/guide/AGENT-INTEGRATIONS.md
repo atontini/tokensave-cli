@@ -214,12 +214,20 @@ and other custom fields. It replaces the executable path if the previous
 command no longer resolves. Malformed server objects produce a configuration
 error and leave the file intact.
 
+### Managed discovery rules
+
+When TokenSave MCP can query the project, the rules direct Claude to start code
+research with `mcp__tokensave__tokensave_context` before Glob, Grep, or Read and
+include a TokenSave brief if the user requests an Explore agent. This guidance
+also applies to projects that [store their index outside the checkout](INDEXING.md#keeping-state-outside-the-repository).
+
 ### SessionStart hook
 
 The CLI installer adds a Claude Code hook that restores TokenSave retrieval
 guidance on startup, after `/clear`, on resume, and after compaction. The
-guidance includes `tokensave tool` commands for sessions where the MCP tools
-are unavailable and preserves native search and read fallbacks. Claude loads
+guidance names `mcp__tokensave__tokensave_read` for line ranges and includes
+`tokensave tool` commands for sessions where the MCP tools are unavailable.
+It preserves native search and read fallbacks. Claude loads
 the managed rules per turn. The rules rely on the server for basic MCP guidance
 and check graph status when freshness is in doubt. To add the hook or refresh
 the rules in an existing installation, run `tokensave install --agent claude`
@@ -286,7 +294,7 @@ Once configured, Claude Code automatically uses tokensave instead of reading raw
 
 | Layer | What it does | Why it matters |
 |-------|-------------|----------------|
-| **MCP server** | Exposes 80+ `tokensave_*` tools to Claude | Claude can query the graph directly |
+| **MCP server** | Exposes tools with the `mcp__tokensave__` prefix | Claude can query the graph directly |
 | **Managed rules** | Give Claude retrieval and Explore-agent guidance | Direct code exploration to the index |
 | **SessionStart hook** | Restores retrieval guidance at session boundaries | Keeps TokenSave and native fallback choices available after `/clear` |
 | **PreToolUse hook** | Native Rust hook blocks Explore agents | Catches cases where the model ignores the CLAUDE.md rules |

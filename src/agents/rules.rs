@@ -198,14 +198,18 @@ start code navigation with these tools before native Read or Grep, which stay ri
 for regex searches, documentation and files the index does not cover.\n";
 
 /// The Claude-specific overlay at the top of Claude's rules file.
+///
+/// It gives the tool names in full because Claude Code rejects a call to the bare
+/// `tokensave_search` (tokensave-dev/tokensave-benchmarks#3).
 const CLAUDE_OVERLAY_MARKDOWN: &str =
     "## MANDATORY: No Explore Agents When Tokensave Is Available\n\n\
-When `mcp__tokensave__*` tools are available and the project has a `.tokensave/` index, \
-use them for code research. Spawn code exploration agents only at the user's request.\n\n\
-### When you spawn an Explore agent in a tokensave-enabled project\n\n\
-Include this in the agent prompt:\n\n\
-> This project has a TokenSave index. Use `tokensave_context` for exploration\n\
-> and `tokensave_search` for names or exact text (`literal: true`).\n\
+When TokenSave MCP can query the project, start code research with \
+`mcp__tokensave__tokensave_context` before Glob, Grep or Read. \
+Spawn code exploration agents only at the user's request.\n\n\
+### Explore brief when TokenSave MCP can query the project\n\n\
+Add to its prompt:\n\n\
+> Use `mcp__tokensave__tokensave_context` to explore and\n\
+> `mcp__tokensave__tokensave_search` for names or exact text (`literal: true`).\n\
 > Read the ranges a result points to.\n\n\
 ### When the hook denies a search\n\n\
 For logs, docs or config, specify a file-type glob. For text matches, keep the pattern, \
@@ -222,12 +226,13 @@ scope and filters. Use `tokensave grep` or retry with `TOKENSAVE_DISABLE_GREP_HO
 /// benchmark of tokensave-dev/tokensave-cli#1367 measured the full rules file
 /// at about 2.4k tokens per turn.
 const CLAUDE_BODY_MARKDOWN: &str = "## Prefer tokensave MCP tools\n\n\
+Prefix these names with `mcp__tokensave__`.\n\n\
 - Use `tokensave_read` with line ranges or map mode for files in the selected repo, \
 including unindexed files outside `.git`. Use Claude's Read before editing and an authorized reader for external files.\n\
 - Call `tokensave_status` when freshness is in doubt. Sync or add a branch only when asked \
 or when modifying the repo. Otherwise disclose staleness.\n\
-- For other branches of the served project, list the `git` area with `tokensave_more` \
-and use `tokensave_branch_search`, `tokensave_branch_diff` or `tokensave_branch_list`.\n";
+- For other branches, list the `git` area with `tokensave_more` \
+and use `tokensave_branch_search` or `tokensave_branch_diff`.\n";
 
 /// The Pi-specific overlay on top of the canonical body.
 ///
@@ -1131,7 +1136,7 @@ mod tests {
         let (brief, _) = brief
             .split_once("\n\n### When the hook denies a search")
             .unwrap();
-        assert!(brief.starts_with("> This project has a TokenSave index"));
+        assert!(brief.starts_with("> Use `mcp__tokensave__tokensave_context` to explore"));
         assert!(brief.ends_with("the ranges a result points to."));
         assert!(brief.lines().count() > 1, "brief must retain line breaks");
         for line in brief.lines() {
@@ -1147,7 +1152,11 @@ mod tests {
     fn rules_say_how_to_list_every_non_core_tool_they_name() {
         use crate::mcp::tools::{tool_area, CORE_TOOLS, MORE_TOOL};
         for agent in ["claude", "kiro", "omp", "auggie", "codex"] {
-            let body = expected_rules_markdown(agent).unwrap();
+            // A prefixed name such as `mcp__tokensave__tokensave_search` counts
+            // as the tool it names.
+            let body = expected_rules_markdown(agent)
+                .unwrap()
+                .replace("mcp__tokensave__", "");
             let named: std::collections::BTreeSet<&str> = body
                 .match_indices("tokensave_")
                 .map(|(at, _)| {
@@ -1157,8 +1166,6 @@ mod tests {
                         .unwrap_or(rest.len());
                     &rest[..end]
                 })
-                // `mcp__tokensave__*` names the server, not a tool.
-                .filter(|name| *name != "tokensave__")
                 .filter(|name| !CORE_TOOLS.contains(name) && *name != MORE_TOOL)
                 .collect();
             assert!(!named.is_empty(), "{agent}: expected some non-core tool");
@@ -1178,6 +1185,28 @@ mod tests {
         let body = claude_rules_markdown();
         assert!(body.contains("## MANDATORY: No Explore Agents When Tokensave Is Available"));
         assert!(body.contains("## Prefer tokensave MCP tools"));
+    }
+
+    /// Claude Code exposes `mcp__tokensave__tokensave_search`, and a call to the
+    /// bare `tokensave_search` fails.
+    #[test]
+    fn claude_rules_start_with_tokensave_and_explain_tool_names() {
+        let body = claude_rules_markdown();
+        let (intro, rest) = body.split_once("\n\n### ").unwrap();
+        assert!(intro.contains("When TokenSave MCP can query the project,"));
+        assert!(intro.contains("start code research with `mcp__tokensave__tokensave_context`"));
+        let (brief, rest) = rest.split_once("\n\n### ").unwrap();
+        assert!(brief.starts_with("Explore brief when TokenSave MCP can query the project\n\n"));
+        assert!(!CLAUDE_OVERLAY_MARKDOWN.contains("`.tokensave/`"));
+        for text in [intro, brief] {
+            let unprefixed = text.replace("mcp__tokensave__tokensave_", "");
+            assert!(
+                !unprefixed.contains("`tokensave_"),
+                "bare tool name: {text}"
+            );
+        }
+        let (note, _) = rest.split_once("`tokensave_read`").unwrap();
+        assert!(note.ends_with("Prefix these names with `mcp__tokensave__`.\n\n- Use "));
     }
 
     /// Bytes of Claude's rules file body. Claude Code sends it on every model
