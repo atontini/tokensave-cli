@@ -199,9 +199,8 @@ for regex searches, documentation and files the index does not cover.\n";
 
 /// The Claude-specific overlay at the top of Claude's rules file.
 ///
-/// It names the first tool in full and before everything else. In live trials,
-/// agents that began with Glob or Read rarely switched to `TokenSave`, and calls
-/// to the bare `tokensave_search` failed (tokensave-dev/tokensave-benchmarks#3).
+/// It gives the tool names in full because Claude Code rejects a call to the bare
+/// `tokensave_search` (tokensave-dev/tokensave-benchmarks#3).
 const CLAUDE_OVERLAY_MARKDOWN: &str =
     "## MANDATORY: No Explore Agents When Tokensave Is Available\n\n\
 When `mcp__tokensave__*` tools are available and the project has `.tokensave/`, \
