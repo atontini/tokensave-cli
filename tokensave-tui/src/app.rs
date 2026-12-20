@@ -26,6 +26,31 @@ const SECTIONS: [&str; 6] = [
 ];
 const VIEWS: [View; 3] = [View::Overview, View::Status, View::Monitor];
 const FOOTER: &str = "1-6 Sections  [ ] Views  Ctrl+P Commands  ? Help  Q Quit";
+const HELP_FOOTER: &str = "Up/Down Scroll  Esc Close";
+const HELP_SHORTCUTS: &[&str] = &[
+    "1-6  Switch sections",
+    "[ / ]  Switch views",
+    "Ctrl+P  Open commands",
+    "Q  Quit outside overlays",
+    "Ctrl+C  Quit",
+];
+const MONITOR_SHORTCUTS: &[&str] = &[
+    "Tab / Shift+Tab  Switch tables",
+    "Up/Down/PgUp/PgDn  Move selection",
+    "Home / End  First or last row",
+    "Enter  Open selected project",
+    "Esc  Return to all projects",
+    "S  Sort",
+    "/  Filter the focused table",
+    "Ctrl+R  Clear session totals",
+];
+
+const STATUS_SHORTCUTS: &[&str] = &[
+    "Tab / Shift+Tab  Switch distributions",
+    "Up / Down  Scroll distribution",
+    "Home / End  First or last row",
+    "R  Reload index status",
+];
 
 /// Interactive views currently available in the shared shell.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -58,7 +83,7 @@ enum Overlay {
     #[default]
     None,
     Commands(usize),
-    Help,
+    Help(usize),
 }
 
 struct Navigation {
@@ -119,6 +144,15 @@ impl Navigation {
         }
     }
 
+    fn help_shortcuts(&self) -> impl Iterator<Item = &'static str> {
+        let contextual = match self.view() {
+            Some(View::Monitor) => MONITOR_SHORTCUTS,
+            Some(View::Status) => STATUS_SHORTCUTS,
+            _ => &[],
+        };
+        HELP_SHORTCUTS.iter().chain(contextual).copied()
+    }
+
     fn handle(&mut self, key: KeyEvent) -> Input {
         if key.kind == KeyEventKind::Release {
             return Input::Handled;
@@ -142,8 +176,8 @@ impl Navigation {
             }
             KeyCode::Char('?') if plain => {
                 self.overlay = match self.overlay {
-                    Overlay::Help => Overlay::None,
-                    _ => Overlay::Help,
+                    Overlay::Help(_) => Overlay::None,
+                    _ => Overlay::Help(0),
                 };
                 return Input::Handled;
             }
@@ -162,11 +196,15 @@ impl Navigation {
                 KeyCode::Esc => self.overlay = Overlay::None,
                 _ => {}
             },
-            Overlay::Help => {
-                if key.code == KeyCode::Esc {
-                    self.overlay = Overlay::None;
+            Overlay::Help(first) => match key.code {
+                KeyCode::Up => *first = first.saturating_sub(1),
+                KeyCode::Down => {
+                    let next = *first + 1;
+                    self.overlay = Overlay::Help(next.min(self.help_shortcuts().count() - 1));
                 }
-            }
+                KeyCode::Esc => self.overlay = Overlay::None,
+                _ => {}
+            },
             Overlay::None => match key.code {
                 KeyCode::Char('q' | 'Q') if plain => return Input::Quit,
                 KeyCode::Char(number @ '1'..='6') if plain => {
@@ -240,7 +278,9 @@ impl Navigation {
             ]),
             header,
         );
-        let shortcuts = if area.width >= 54 {
+        let shortcuts = if matches!(self.overlay, Overlay::Help(_)) {
+            HELP_FOOTER
+        } else if area.width >= 54 {
             FOOTER
         } else {
             "^P Commands  ? Help  Q Quit"
@@ -261,33 +301,13 @@ impl Navigation {
                 lines.push(Line::raw("Up/Down Select  Enter Open  Esc Close"));
                 frame.render_widget(Paragraph::new(lines), body);
             }
-            Overlay::Help => {
-                let mut help = vec![
-                    Line::styled("Keyboard shortcuts", theme.accent()),
-                    Line::raw("1-6  Switch sections"),
-                    Line::raw("[ / ]  Switch views"),
-                    Line::raw("Ctrl+P  Open commands"),
-                    Line::raw("Esc  Close help or commands"),
-                    Line::raw("Q / Ctrl+C  Quit"),
-                ];
-                if self.view() == Some(View::Monitor) {
-                    help.extend([
-                        Line::raw("Tab / Shift+Tab  Switch tables"),
-                        Line::raw("Up / Down / PgUp / PgDn  Move selection"),
-                        Line::raw("Home / End  First or last row"),
-                        Line::raw("Enter  Open selected project"),
-                        Line::raw("Esc  Return to all projects"),
-                        Line::raw("S  Sort  |  /  Filter  |  Ctrl+R  Clear session totals"),
-                    ]);
-                }
-                if self.view() == Some(View::Status) {
-                    help.extend([
-                        Line::raw("Tab / Shift+Tab  Switch distributions"),
-                        Line::raw("Up / Down  Scroll distribution"),
-                        Line::raw("Home / End  First or last row"),
-                        Line::raw("R  Reload index status"),
-                    ]);
-                }
+            Overlay::Help(first) => {
+                let heading =
+                    (body.height > 1).then(|| Line::styled("Keyboard shortcuts", theme.accent()));
+                let help: Vec<_> = heading
+                    .into_iter()
+                    .chain(self.help_shortcuts().skip(first).map(Line::raw))
+                    .collect();
                 frame.render_widget(Paragraph::new(help).wrap(Wrap { trim: true }), body);
             }
             Overlay::None => match self.view() {
@@ -309,7 +329,8 @@ impl Navigation {
 }
 
 /// Open the unified shell. The host activity feed is started on first entry to
-/// Monitor and held for the rest of the session. A busy feed returns `None`.
+/// Monitor and refreshed for the rest of the session, including on other views.
+/// A busy feed returns `None`.
 /// The status loader is polled only while Status is active and a snapshot
 /// is pending. It returns `None` until the snapshot or error is available.
 pub fn run_app<A: Activity>(
@@ -343,17 +364,17 @@ pub fn run_app<A: Activity>(
         if navigation.view() == Some(View::Status) {
             dirty |= status.poll(&mut load_status);
         }
-        if navigation.view() == Some(View::Monitor) {
-            if activity.is_none() && monitor_error.is_none() {
-                match init_activity() {
-                    Ok(Some(feed)) => activity = Some(feed),
-                    Ok(None) => monitor_error = Some("Monitor already running.".to_owned()),
-                    Err(error) => monitor_error = Some(error.to_string()),
-                }
+        let on_monitor = navigation.view() == Some(View::Monitor);
+        if on_monitor && activity.is_none() && monitor_error.is_none() {
+            match init_activity() {
+                Ok(Some(feed)) => activity = Some(feed),
+                Ok(None) => monitor_error = Some("Monitor already running.".to_owned()),
+                Err(error) => monitor_error = Some(error.to_string()),
             }
-            if let Some(feed) = &mut activity {
-                dirty |= monitor.refresh(feed);
-            }
+        }
+        if let Some(feed) = &mut activity {
+            let changed = monitor.refresh(feed);
+            dirty |= changed && on_monitor && matches!(navigation.overlay, Overlay::None);
         }
 
         if dirty {
@@ -417,7 +438,7 @@ mod tests {
     use ratatui::backend::TestBackend;
     use ratatui::style::{Color, Modifier};
 
-    use super::{Input, Navigation, Theme, View};
+    use super::{HELP_SHORTCUTS, Input, Navigation, Theme, View};
 
     #[test]
     fn direct_monitor_entry_and_palette_navigation_keep_keys_in_context() {
@@ -497,6 +518,49 @@ mod tests {
                     .all(|cell| cell.fg == Color::Reset && cell.bg == Color::Reset)
             );
         }
+    }
+
+    #[test]
+    fn compact_monitor_help_scrolls_and_reopens_at_the_top() {
+        let mut nav = Navigation::new(View::Monitor);
+        let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+        let mut terminal = Terminal::new(TestBackend::new(36, 12)).unwrap();
+        let mut render_help = |nav: &Navigation| {
+            terminal
+                .draw(|frame| assert!(nav.render(frame, Theme::Monochrome).is_none()))
+                .unwrap();
+            terminal
+                .backend()
+                .buffer()
+                .content()
+                .iter()
+                .map(|cell| cell.symbol())
+                .collect::<String>()
+        };
+
+        nav.handle(key(KeyCode::Char('?')));
+        let initial = render_help(&nav);
+        assert!(initial.contains("Up/Down Scroll"));
+        assert!(initial.contains("Switch sections"));
+        assert!(!initial.contains("Clear session totals"));
+
+        let scroll_steps = HELP_SHORTCUTS.len() + 1;
+        for _ in 0..scroll_steps {
+            assert!(matches!(nav.handle(key(KeyCode::Down)), Input::Handled));
+        }
+        let scrolled = render_help(&nav);
+        assert!(!scrolled.contains("Switch sections"));
+        assert!(scrolled.contains("Filter the focused table"));
+        assert!(scrolled.contains("Clear session totals"));
+        for _ in 0..scroll_steps {
+            nav.handle(key(KeyCode::Up));
+        }
+        assert_eq!(render_help(&nav), initial);
+
+        nav.handle(key(KeyCode::Down));
+        nav.handle(key(KeyCode::Esc));
+        nav.handle(key(KeyCode::Char('?')));
+        assert_eq!(render_help(&nav), initial);
     }
 
     #[test]

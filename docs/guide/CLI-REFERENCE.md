@@ -66,7 +66,7 @@ tokensave serve [--idle-timeout-secs N] [--watch]   # Start MCP server (N: exit 
 tokensave servers [--json]         # List running servers and the index each one holds
 tokensave tui [overview|monitor|status]  # Open the Ratatui app or choose a view
 tokensave tui status [PATH] [--json]     # Inspect an existing index
-tokensave monitor                  # Alias for tokensave tui monitor
+tokensave monitor                  # Live dashboard for activity across projects
 tokensave monitor --json [--project NAME] [--limit N]  # One machine-readable snapshot
 tokensave memory [--clean]         # Per-instance RSS report for all tokensave processes
 tokensave upgrade [--source auto|github|crates] [--dry-run] [--standalone] # Upgrade in place or show installer guidance; release candidates need upgrade_prerelease or an interactive yes
@@ -95,7 +95,7 @@ tokensave okf remove <name> [--project P]          # Remove an imported bundle
 tokensave scip-compare --index <file.scip> [--rebase-root] [--project P]  # Experimental, read-only
 ```
 
-`tokensave gain` from a subdirectory reports savings for its initialized project. Use `--all` for savings across projects. `tokensave cost --export` accepts `csv` or `json` and exits with an error for other values. `tokensave monitor` is a compatibility alias for `tokensave tui monitor`. `tokensave monitor --json` returns one snapshot in any build. See [the monitor guide](TOKEN-TRACKING.md#live-monitor) for keyboard controls and JSON fields.
+`tokensave gain` from a subdirectory reports savings for its initialized project. Use `--all` for savings across projects. `tokensave cost --export` accepts `csv` or `json` and exits with an error for other values. With the default `tui` feature, `tokensave monitor` opens the same dashboard as `tokensave tui monitor`. Builds without that feature use the ANSI dashboard for `tokensave monitor`. `tokensave monitor --json` returns one snapshot in any build. See [the monitor guide](TOKEN-TRACKING.md#live-monitor) for keyboard controls and JSON fields.
 
 `tokensave tui` opens Overview. Run `tokensave tui monitor` to open Usage → Monitor
 or `tokensave tui status [PATH]` to open Overview → Status directly. Press `1` for
