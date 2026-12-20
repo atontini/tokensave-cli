@@ -3,7 +3,7 @@ name = "tokensave-tui"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.88"
-description = "Ratatui frontend for the TokenSave monitor"
+description = "Ratatui frontend for the TokenSave CLI"
 license = "MIT"
 repository = "https://github.com/tokensave-dev/tokensave-cli"
 

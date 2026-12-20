@@ -3,7 +3,7 @@
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum MonitorAction {
+pub(crate) enum MonitorAction {
     Quit,
     Reset,
     ScrollUp,
@@ -25,7 +25,7 @@ pub(super) enum MonitorAction {
 ///
 /// Key-release events are ignored so Windows consoles and terminals using the
 /// Kitty keyboard protocol do not trigger each shortcut twice.
-pub(super) fn classify_event(event: &Event) -> MonitorAction {
+pub(crate) fn classify_event(event: &Event) -> MonitorAction {
     match event {
         Event::Key(key) => classify_key_event(*key),
         Event::Resize(_, _) => MonitorAction::Redraw,

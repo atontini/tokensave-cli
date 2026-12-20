@@ -187,6 +187,28 @@ absolute path as `graph_root` and say that its index is not kept fresh by this
 session's hooks. Return to this repository for the CLI side of the change.
 tokensave-mcp's `AGENTS.md` carries the reverse rule.
 
+## Ratatui work belongs in tokensave-tui
+
+- Follow the [TUI roadmap](https://github.com/tokensave-dev/tokensave-cli/issues/1444)
+  and the acceptance criteria for the specific view. Put Ratatui rendering,
+  terminal lifecycle, navigation, input and reusable widgets in the independent
+  `tokensave-tui` library crate in this workspace.
+- Keep the `tokensave` executable responsible for command dispatch and host
+  adapters. Keep workspace dependencies one-way from the CLI to the TUI.
+  Evaluate shared capabilities in MCP first and reuse typed core/MCP reports
+  and CLI host services. Keep terminal dependencies out of core and MCP.
+- Preserve the default-enabled optional `tui` feature, existing command
+  defaults and machine-readable outputs. Explicit TUI requests need a usable
+  terminal. Maintain finite structured report modes in headless builds.
+- Use the shared shell and semantic theme. Provide responsive layouts,
+  discoverable keys, visible focus and monochrome/ASCII equivalents for
+  essential information. Keep view state during navigation and identify
+  unavailable views explicitly.
+- Label estimates, time ranges, coverage and missing data in reports. Use
+  synthetic fixtures and sanitized captures. Test key routing, narrow and
+  wide rendering, terminal restoration and CLI behavior with and without
+  `tui` as applicable to the change.
+
 ## Keeping agent guidance current
 
 Treat `AGENTS.md` on the original repository's `main` branch
