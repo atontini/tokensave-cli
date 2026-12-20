@@ -5,7 +5,7 @@ use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use std::io::{self, IsTerminal, Stdout};
 
-use std::time::{Duration, Instant};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use super::dashboard::Dashboard;
 use super::input::{MonitorAction, classify_event};
@@ -78,7 +78,6 @@ fn run_event_loop(
 pub(crate) struct MonitorView {
     dashboard: Dashboard,
     report: Option<AccountingReport>,
-    accounting_received_at: Option<Instant>,
 }
 
 impl MonitorView {
@@ -91,15 +90,18 @@ impl MonitorView {
         if let Some(updated) = activity.accounting_update() {
             if let Some(report) = updated {
                 self.report = Some(report);
-                self.accounting_received_at = Some(Instant::now());
             }
             self.dashboard.accounting_loaded = true;
             dirty = true;
         }
 
-        let cost_stale = self
-            .accounting_received_at
-            .is_some_and(|at| at.elapsed() > ACCOUNTING_REFRESH_INTERVAL);
+        let cost_stale = self.report.as_ref().is_some_and(|report| {
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .saturating_sub(Duration::from_secs(report.updated_at))
+                > ACCOUNTING_REFRESH_INTERVAL
+        });
         dirty |= self.dashboard.accounting_stale != cost_stale;
         self.dashboard.accounting_stale = cost_stale;
         dirty
@@ -121,5 +123,59 @@ impl MonitorView {
         activity: &mut impl Activity,
     ) -> bool {
         self.dashboard.apply_action(action, activity)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ActivityRow;
+
+    struct AccountingFeed(Option<AccountingReport>);
+
+    impl Activity for AccountingFeed {
+        fn refresh(&mut self) -> io::Result<bool> {
+            Ok(false)
+        }
+
+        fn incomplete(&self) -> bool {
+            false
+        }
+
+        fn project_rows(&self) -> Vec<ActivityRow<'_>> {
+            Vec::new()
+        }
+
+        fn tool_rows(&self, _: Option<&str>) -> Vec<ActivityRow<'_>> {
+            Vec::new()
+        }
+
+        fn reset(&mut self) {}
+
+        fn accounting_update(&mut self) -> Option<Option<AccountingReport>> {
+            self.0.take().map(Some)
+        }
+    }
+
+    #[test]
+    fn old_accounting_is_stale_on_arrival_and_fresh_report_clears_it() {
+        let mut view = MonitorView::default();
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let mut feed = AccountingFeed(Some(AccountingReport {
+            updated_at: now - 60,
+            ..AccountingReport::default()
+        }));
+        assert!(view.refresh(&mut feed));
+        assert!(view.dashboard.accounting_stale);
+
+        feed.0 = Some(AccountingReport {
+            updated_at: now,
+            ..AccountingReport::default()
+        });
+        assert!(view.refresh(&mut feed));
+        assert!(!view.dashboard.accounting_stale);
     }
 }
