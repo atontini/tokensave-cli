@@ -1,0 +1,57 @@
+//! Semantic styles shared by the terminal views.
+
+use ratatui::style::{Color, Modifier, Style};
+
+#[derive(Clone, Copy)]
+pub(crate) enum Theme {
+    TrueColor,
+    Ansi256,
+    Ansi16,
+    Monochrome,
+}
+
+impl Theme {
+    pub(crate) fn detect() -> Self {
+        let term = std::env::var("TERM").unwrap_or_default();
+        let color_term = std::env::var("COLORTERM").unwrap_or_default();
+        if std::env::var_os("NO_COLOR").is_some() || term == "dumb" {
+            Self::Monochrome
+        } else if matches!(color_term.as_str(), "truecolor" | "24bit") {
+            Self::TrueColor
+        } else if term.contains("256color") {
+            Self::Ansi256
+        } else {
+            Self::Ansi16
+        }
+    }
+
+    pub(crate) fn canvas(self) -> Style {
+        match self {
+            Self::TrueColor => Style::default()
+                .fg(Color::Rgb(230, 237, 243))
+                .bg(Color::Rgb(16, 20, 24)),
+            Self::Ansi256 => Style::default()
+                .fg(Color::Indexed(255))
+                .bg(Color::Indexed(233)),
+            // Use the terminal's default foreground and background as a pair.
+            Self::Ansi16 | Self::Monochrome => Style::default(),
+        }
+    }
+
+    pub(crate) fn accent(self) -> Style {
+        let style = match self {
+            Self::TrueColor => Style::default().fg(Color::Rgb(103, 213, 232)),
+            Self::Ansi256 => Style::default().fg(Color::Indexed(80)),
+            Self::Ansi16 | Self::Monochrome => Style::default(),
+        };
+        style.add_modifier(Modifier::BOLD)
+    }
+
+    pub(crate) fn selected(self) -> Style {
+        match self {
+            Self::TrueColor => self.accent().bg(Color::Rgb(41, 52, 60)),
+            Self::Ansi256 => self.accent().bg(Color::Indexed(237)),
+            Self::Ansi16 | Self::Monochrome => self.accent().add_modifier(Modifier::REVERSED),
+        }
+    }
+}

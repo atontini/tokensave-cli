@@ -1,9 +1,13 @@
-//! Ratatui frontend for the TokenSave monitor. The host owns the activity feed
+//! Ratatui frontend for TokenSave. The host owns the activity feed
 //! and accounting, and supplies their current values through [Activity].
 
+mod app;
 mod display;
 mod monitor;
+mod terminal;
+mod theme;
 
+pub use app::{View, run_app};
 pub use monitor::run;
 
 /// Live activity and accounting supplied by the monitor host.

@@ -105,10 +105,10 @@ impl Dashboard {
     pub(super) fn render(
         &mut self,
         frame: &mut Frame<'_>,
+        area: Rect,
         state: &impl Activity,
         report: Option<&AccountingReport>,
     ) {
-        let area = frame.area();
         if area.is_empty() {
             return;
         }
@@ -506,7 +506,7 @@ mod tests {
         cache: &Option<AccountingReport>,
     ) -> String {
         terminal
-            .draw(|frame| dashboard.render(frame, state, cache.as_ref()))
+            .draw(|frame| dashboard.render(frame, frame.area(), state, cache.as_ref()))
             .unwrap();
         let buf = terminal.backend().buffer();
         (0..buf.area().height)
