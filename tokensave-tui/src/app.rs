@@ -43,6 +43,8 @@ const MONITOR_SHORTCUTS: &[&str] = &[
     "S  Sort",
     "/  Filter the focused table",
     "Ctrl+R  Clear session totals",
+    "H  Open history",
+    "T  Change the history range",
 ];
 
 const STATUS_SHORTCUTS: &[&str] = &[
@@ -383,7 +385,7 @@ pub fn run_app<A: Activity>(
                     if navigation.view() == Some(View::Status) {
                         status.render(frame, content, theme);
                     } else if let Some(feed) = &activity {
-                        monitor.render(frame, content, feed);
+                        monitor.render(frame, content, feed, theme);
                     } else if let Some(error) = &monitor_error {
                         frame.render_widget(
                             Paragraph::new(format!("{error}\nEnter  Retry"))

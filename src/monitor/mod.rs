@@ -9,6 +9,7 @@
 
 mod constants;
 mod cost;
+mod history;
 #[cfg(not(feature = "tui"))]
 mod legacy;
 mod live;

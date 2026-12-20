@@ -3,8 +3,10 @@
 use std::io::{self, IsTerminal};
 
 use tokensave_tui::{
-    AccountingReport, AccountingWindow, Activity, ActivityRow, CoverageState, SourceCoverage, View,
+    AccountingReport, AccountingWindow, Activity, ActivityRow, CoverageState, HistoryRange,
+    HistoryReport, SourceCoverage, View,
 };
+use tokio::sync::{mpsc, watch};
 
 use super::constants::ALREADY_RUNNING_MSG;
 use super::live::LiveMonitor;
@@ -22,7 +24,7 @@ pub fn run_app_for_project(view: View, project: Option<String>) -> io::Result<()
     // Report a busy feed on direct entry before entering the alternate screen.
     let mut initial_activity =
         if view == View::Monitor && io::stdin().is_terminal() && io::stdout().is_terminal() {
-            let Some(feed) = LiveMonitor::open()? else {
+            let Some(feed) = RatatuiActivity::open()? else {
                 eprintln!("{ALREADY_RUNNING_MSG}");
                 return Ok(());
             };
@@ -36,7 +38,7 @@ pub fn run_app_for_project(view: View, project: Option<String>) -> io::Result<()
         view,
         || match initial_activity.take() {
             Some(feed) => Ok(Some(feed)),
-            None => LiveMonitor::open(),
+            None => RatatuiActivity::open(),
         },
         || {
             if status_load.is_empty() {
@@ -52,17 +54,48 @@ pub fn run_app_for_project(view: View, project: Option<String>) -> io::Result<()
     )
 }
 
-impl Activity for LiveMonitor {
+struct RatatuiActivity {
+    live: LiveMonitor,
+    history_requests: watch::Sender<Option<HistoryRange>>,
+    history_results: mpsc::Receiver<(HistoryRange, Option<HistoryReport>)>,
+    history_task: tokio::task::JoinHandle<()>,
+}
+
+impl RatatuiActivity {
+    fn open() -> io::Result<Option<Self>> {
+        let Some(live) = LiveMonitor::open()? else {
+            return Ok(None);
+        };
+        let (history_requests, requests) = watch::channel(None);
+        let (results, history_results) = mpsc::channel(1);
+        let history_task = tokio::spawn(super::history::live::serve(requests, results));
+        Ok(Some(Self {
+            live,
+            history_requests,
+            history_results,
+            history_task,
+        }))
+    }
+}
+
+impl Drop for RatatuiActivity {
+    fn drop(&mut self) {
+        self.history_task.abort();
+    }
+}
+
+impl Activity for RatatuiActivity {
     fn refresh(&mut self) -> io::Result<bool> {
-        Self::refresh(self)
+        self.live.refresh()
     }
 
     fn incomplete(&self) -> bool {
-        self.state.incomplete
+        self.live.state.incomplete
     }
 
     fn project_rows(&self) -> Vec<ActivityRow<'_>> {
-        self.state
+        self.live
+            .state
             .project_rows()
             .into_iter()
             .map(activity_row)
@@ -70,7 +103,8 @@ impl Activity for LiveMonitor {
     }
 
     fn tool_rows(&self, project: Option<&str>) -> Vec<ActivityRow<'_>> {
-        self.state
+        self.live
+            .state
             .tool_rows(project)
             .into_iter()
             .map(activity_row)
@@ -78,11 +112,11 @@ impl Activity for LiveMonitor {
     }
 
     fn reset(&mut self) {
-        self.state.apply_action(MonitorAction::Reset);
+        self.live.state.apply_action(MonitorAction::Reset);
     }
 
     fn accounting_update(&mut self) -> Option<Option<AccountingReport>> {
-        let cache = self.poll_accounting()?;
+        let cache = self.live.poll_accounting()?;
         Some(cache.report().map(|report| {
             AccountingReport {
                 updated_at: report.today_utc.end_unix_seconds,
@@ -106,6 +140,14 @@ impl Activity for LiveMonitor {
                     .collect(),
             }
         }))
+    }
+
+    fn request_history(&mut self, range: HistoryRange) -> bool {
+        self.history_requests.send(Some(range)).is_ok()
+    }
+
+    fn history_update(&mut self) -> Option<(HistoryRange, Option<HistoryReport>)> {
+        self.history_results.try_recv().ok()
     }
 }
 

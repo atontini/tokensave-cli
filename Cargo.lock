@@ -3799,9 +3799,9 @@ dependencies = [
 
 [[package]]
 name = "tokensave-mcp"
-version = "0.2.7"
+version = "0.2.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d033c3d1c129baabed0853192ceae3f7630dada8f59ffab5c634f9cd4a8a4e82"
+checksum = "f45dde06401c9bb3bdd711c9641eec23414ca273a1a7dedbbfc55cd6154c507b"
 dependencies = [
  "dekobon-tree-sitter-groovy",
  "dunce",
@@ -3853,6 +3853,7 @@ version = "0.1.1"
 dependencies = [
  "crossterm",
  "ratatui",
+ "time",
 ]
 
 [[package]]

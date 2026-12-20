@@ -18,6 +18,8 @@ pub(crate) enum MonitorAction {
     Back,
     Sort,
     Filter,
+    History,
+    Range,
     Help,
     Noop,
 }
@@ -48,6 +50,8 @@ fn classify_key_event(key: KeyEvent) -> MonitorAction {
         KeyCode::Enter => MonitorAction::OpenProject,
         KeyCode::Esc => MonitorAction::Back,
         KeyCode::Char('s' | 'S') if !ctrl => MonitorAction::Sort,
+        KeyCode::Char('h' | 'H') if !ctrl => MonitorAction::History,
+        KeyCode::Char('t' | 'T') if !ctrl => MonitorAction::Range,
         KeyCode::Char('/') if !ctrl && !key.modifiers.contains(KeyModifiers::ALT) => {
             MonitorAction::Filter
         }

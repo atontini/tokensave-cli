@@ -670,10 +670,15 @@ async fn run(cli: Cli) -> tokensave::errors::Result<()> {
         json: true,
         project,
         limit,
+        range,
     } = &command
     {
-        if let Err(e) =
-            tokensave::monitor::write_snapshot(project.as_deref(), limit.unwrap_or(20)).await
+        if let Err(e) = tokensave::monitor::write_snapshot(
+            project.as_deref(),
+            limit.unwrap_or(20),
+            range.as_deref(),
+        )
+        .await
         {
             eprintln!("Monitor error: {e}");
             process::exit(1);

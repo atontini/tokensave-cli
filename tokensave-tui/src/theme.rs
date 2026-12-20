@@ -1,6 +1,18 @@
 //! Semantic styles shared by the terminal views.
 
 use ratatui::style::{Color, Modifier, Style};
+use ratatui::symbols::border;
+
+pub(crate) const ASCII_BORDER: border::Set<'static> = border::Set {
+    top_left: "+",
+    top_right: "+",
+    bottom_left: "+",
+    bottom_right: "+",
+    vertical_left: "|",
+    vertical_right: "|",
+    horizontal_top: "-",
+    horizontal_bottom: "-",
+};
 
 #[derive(Clone, Copy)]
 pub(crate) enum Theme {
@@ -45,6 +57,14 @@ impl Theme {
             Self::Ansi16 | Self::Monochrome => Style::default(),
         };
         style.add_modifier(Modifier::BOLD)
+    }
+
+    pub(crate) fn chart(self) -> Style {
+        match self {
+            Self::TrueColor => Style::default().fg(Color::Rgb(67, 158, 174)),
+            Self::Ansi256 => Style::default().fg(Color::Indexed(73)),
+            Self::Ansi16 | Self::Monochrome => Style::default(),
+        }
     }
 
     pub(crate) fn selected(self) -> Style {

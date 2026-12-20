@@ -683,6 +683,9 @@ pub enum Commands {
         /// Limit the number of rows in each JSON breakdown.
         #[arg(long, requires = "json", value_parser = clap::value_parser!(u16).range(1..=256))]
         limit: Option<u16>,
+        /// Include UTC historical accounting in the JSON snapshot.
+        #[arg(long, requires = "json", value_parser = ["today", "7d", "30d", "lifetime"])]
+        range: Option<String>,
     },
     /// Report memory usage of all tokensave instances on this machine (#253 diagnostics)
     Memory {

@@ -7,6 +7,7 @@ use serde::Serialize;
 
 use super::constants::{DAYS_PER_WEEK, SECONDS_PER_DAY};
 use super::cost::{collect_cost, CostCache};
+use super::history::{load_history, HistorySnapshot};
 use super::{MmapReader, MonitorEntry, MonitorState};
 use crate::accounting::parser::{CoverageState, SourceCoverage};
 
@@ -147,6 +148,8 @@ struct MonitorSnapshot<'a> {
     tool_count: usize,
     tools: Vec<ActivityRow<'a>>,
     accounting: Option<AccountingReport<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    history: Option<HistorySnapshot>,
 }
 
 fn snapshot<'a>(
@@ -190,11 +193,16 @@ fn snapshot<'a>(
         tool_count,
         tools,
         accounting: cost.report(),
+        history: None,
     }
 }
 
 /// Write one bounded snapshot of local monitor telemetry without taking the UI lock.
-pub async fn write_snapshot(project: Option<&str>, limit: u16) -> io::Result<()> {
+pub async fn write_snapshot(
+    project: Option<&str>,
+    limit: u16,
+    range: Option<&str>,
+) -> io::Result<()> {
     let mut state = MonitorState::new();
     let entries = match MmapReader::open() {
         Ok(reader) => {
@@ -208,16 +216,30 @@ pub async fn write_snapshot(project: Option<&str>, limit: u16) -> io::Result<()>
         Err(error) => return Err(error),
     };
     let cost = collect_cost().await;
+    let mut report = snapshot(
+        &state,
+        entries.as_deref(),
+        &cost,
+        project,
+        usize::from(limit),
+    );
+    if let Some(range) = range {
+        use crate::global_db::UsageRange;
+        let range = match range {
+            "today" => UsageRange::Today,
+            "7d" => UsageRange::Week,
+            "30d" => UsageRange::Month,
+            "lifetime" => UsageRange::Lifetime,
+            _ => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "unknown Monitor history range",
+                ))
+            }
+        };
+        report.history = Some(load_history(range, usize::from(limit)).await?);
+    }
     let mut stdout = io::stdout().lock();
-    serde_json::to_writer(
-        &mut stdout,
-        &snapshot(
-            &state,
-            entries.as_deref(),
-            &cost,
-            project,
-            usize::from(limit),
-        ),
-    )?;
+    serde_json::to_writer(&mut stdout, &report)?;
     stdout.write_all(b"\n")
 }

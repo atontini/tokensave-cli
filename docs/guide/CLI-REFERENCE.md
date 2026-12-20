@@ -67,7 +67,7 @@ tokensave servers [--json]         # List running servers and the index each one
 tokensave tui [overview|monitor|status]  # Open the Ratatui app or choose a view
 tokensave tui status [PATH] [--json]     # Inspect an existing index
 tokensave monitor                  # Live dashboard for activity across projects
-tokensave monitor --json [--project NAME] [--limit N]  # One machine-readable snapshot
+tokensave monitor --json [--project NAME] [--limit N] [--range today|7d|30d|lifetime]
 tokensave memory [--clean]         # Per-instance RSS report for all tokensave processes
 tokensave upgrade [--source auto|github|crates] [--dry-run] [--standalone] # Upgrade in place or show installer guidance; release candidates need upgrade_prerelease or an interactive yes
 tokensave channel [stable|beta]    # Show or switch update channel

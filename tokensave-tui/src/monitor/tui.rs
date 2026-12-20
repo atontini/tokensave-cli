@@ -10,7 +10,8 @@ use std::time::{Duration, Instant};
 use super::dashboard::Dashboard;
 use super::input::{MonitorAction, classify_event};
 use crate::terminal::TerminalSession;
-use crate::{AccountingReport, Activity};
+use crate::theme::Theme;
+use crate::{AccountingReport, Activity, HistoryRange};
 
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
 const ACCOUNTING_REFRESH_INTERVAL: Duration = Duration::from_secs(30);
@@ -47,12 +48,13 @@ fn run_event_loop(
     is_cancelled: impl Fn() -> bool,
 ) -> io::Result<()> {
     let mut view = MonitorView::default();
+    let theme = Theme::detect();
     let mut dirty = true;
 
     while !is_cancelled() {
         dirty |= view.refresh(activity);
         if dirty {
-            terminal.draw(|frame| view.render(frame, frame.area(), activity))?;
+            terminal.draw(|frame| view.render(frame, frame.area(), activity, theme))?;
             dirty = false;
         }
 
@@ -88,6 +90,7 @@ pub(crate) struct MonitorView {
     dashboard: Dashboard,
     report: Option<AccountingReport>,
     accounting_received_at: Option<Instant>,
+    history_requested: Option<(HistoryRange, Instant)>,
 }
 
 impl MonitorView {
@@ -115,6 +118,29 @@ impl MonitorView {
             .is_some_and(|at| at.elapsed() > ACCOUNTING_REFRESH_INTERVAL);
         dirty |= self.dashboard.accounting_stale != cost_stale;
         self.dashboard.accounting_stale = cost_stale;
+        let history = &mut self.dashboard.history;
+        if let Some((range, report)) = activity.history_update()
+            && range == history.range
+        {
+            if let Some(report) = report {
+                history.report = Some(report);
+                history.stale = false;
+                history.unavailable = false;
+            } else {
+                history.stale = history.report.is_some();
+                history.unavailable = true;
+            }
+            dirty = true;
+        }
+        if history.open
+            && self.history_requested.is_none_or(|(range, time)| {
+                range != history.range || time.elapsed() >= ACCOUNTING_REFRESH_INTERVAL
+            })
+        {
+            history.unavailable = !activity.request_history(history.range);
+            self.history_requested = Some((history.range, Instant::now()));
+            dirty = true;
+        }
         dirty
     }
 
@@ -123,9 +149,10 @@ impl MonitorView {
         frame: &mut ratatui::Frame<'_>,
         area: ratatui::layout::Rect,
         activity: &impl Activity,
+        theme: Theme,
     ) {
         self.dashboard
-            .render(frame, area, activity, self.report.as_ref());
+            .render(frame, area, activity, self.report.as_ref(), theme);
     }
 
     pub(crate) fn apply_action(
