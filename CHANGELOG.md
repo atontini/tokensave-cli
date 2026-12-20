@@ -9,7 +9,7 @@ and this project uses [maintenance-based versioning](TOKENSAVE-VERSIONING.md), n
 
 ### Fixed
 
-- The rules that `tokensave install --agent claude` writes now use tool names that Claude Code can call. They give the first tools in full and the `mcp__tokensave__` prefix for the rest. Calls to the short names failed in live trials. The rules also say to start code research with TokenSave instead of Glob, Grep or Read. They stay within their 1,381-byte limit (Refs tokensave-dev/tokensave-benchmarks#3).
+- Claude Code's managed rules and SessionStart hook now use callable TokenSave MCP names. When TokenSave MCP can query the project, the rules direct Claude to start code research with TokenSave and include TokenSave guidance in requested Explore agents. The rules stay within their 1,381-byte limit. To refresh an existing installation, run `tokensave install --agent claude` (add `--local` for a project install) and start a new Claude Code session. (Refs tokensave-dev/tokensave-benchmarks#3)
 
 ## [8.0.0-rc.7] - 2026-12-18
 

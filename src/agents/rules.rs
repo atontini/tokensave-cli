@@ -203,10 +203,10 @@ for regex searches, documentation and files the index does not cover.\n";
 /// `tokensave_search` (tokensave-dev/tokensave-benchmarks#3).
 const CLAUDE_OVERLAY_MARKDOWN: &str =
     "## MANDATORY: No Explore Agents When Tokensave Is Available\n\n\
-When `mcp__tokensave__*` tools are available and the project has `.tokensave/`, \
-start code research with `mcp__tokensave__tokensave_context`, not Glob, Grep or Read. \
+When TokenSave MCP can query the project, start code research with \
+`mcp__tokensave__tokensave_context` before Glob, Grep or Read. \
 Spawn code exploration agents only at the user's request.\n\n\
-### When you spawn an Explore agent\n\n\
+### Explore brief when TokenSave MCP can query the project\n\n\
 Add to its prompt:\n\n\
 > Use `mcp__tokensave__tokensave_context` to explore and\n\
 > `mcp__tokensave__tokensave_search` for names or exact text (`literal: true`).\n\
@@ -1193,8 +1193,11 @@ mod tests {
     fn claude_rules_start_with_tokensave_and_explain_tool_names() {
         let body = claude_rules_markdown();
         let (intro, rest) = body.split_once("\n\n### ").unwrap();
+        assert!(intro.contains("When TokenSave MCP can query the project,"));
         assert!(intro.contains("start code research with `mcp__tokensave__tokensave_context`"));
         let (brief, rest) = rest.split_once("\n\n### ").unwrap();
+        assert!(brief.starts_with("Explore brief when TokenSave MCP can query the project\n\n"));
+        assert!(!CLAUDE_OVERLAY_MARKDOWN.contains("`.tokensave/`"));
         for text in [intro, brief] {
             let unprefixed = text.replace("mcp__tokensave__tokensave_", "");
             assert!(

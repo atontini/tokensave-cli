@@ -29,7 +29,7 @@ pub fn session_start_context() -> serde_json::Value {
     json!({
         "hookSpecificOutput": {
             "hookEventName": claude_settings::SESSION_START,
-            "additionalContext": "For indexed projects, use TokenSave MCP, including `tokensave_read` for line ranges. If MCP is unavailable, use `tokensave tool context`, `tokensave tool search` or `tokensave tool read` from the project. Use native Grep for regex and native tools when the CLI or index cannot answer the request."
+            "additionalContext": "Use TokenSave MCP on indexed projects. Call `mcp__tokensave__tokensave_read` for line ranges. If MCP is unavailable, run `tokensave tool context`, `tokensave tool search` or `tokensave tool read` from the project. Use native Grep for regex and native tools when the CLI or index cannot help."
         }
     })
 }

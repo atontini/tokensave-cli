@@ -1808,7 +1808,8 @@ fn test_claude_installed_session_hook_restores_retrieval_guidance() {
             advice.len()
         );
         assert!(advice.contains("tokensave tool search"));
-        assert!(advice.contains("tokensave_read"));
+        assert!(advice.contains("`mcp__tokensave__tokensave_read`"));
+        assert!(!advice.contains("`tokensave_read`"));
         assert!(advice.contains("native Grep for regex"));
         assert_eq!(
             &output.stdout,
