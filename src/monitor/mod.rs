@@ -1,4 +1,4 @@
-//! Global memory-mapped ring buffer and Ratatui live dashboard for `tokensave monitor`.
+//! Live activity and accounting for the shared TUI and `tokensave monitor --json`.
 //!
 //! The mmap lives at `~/.tokensave/monitor.mmap` so a single TUI can show
 //! activity from every project on the machine. Multiple MCP server instances
@@ -9,8 +9,7 @@
 //! - `ring`: `MonitorEntry`, `MmapReader`, and concurrent mmap writers;
 //! - `cost`: `CostCache` accounting ingestion and cost-panel line formatting;
 //! - `state`: backend-independent `MonitorState`, recency ranking, and scrolling;
-//! - `input` (`tui` feature): Crossterm keyboard/resize event classification;
-//! - `tui` (`tui` feature): Ratatui frame rendering and RAII terminal restoration.
+//! - `activity` (`tui` feature): adapts the live feed to the shared Ratatui app.
 
 #[cfg(feature = "tui")]
 mod activity;
@@ -23,8 +22,6 @@ mod input;
 mod report;
 mod ring;
 mod state;
-#[cfg(feature = "tui")]
-mod tui;
 
 use std::io;
 
@@ -41,7 +38,7 @@ pub use state::{LogRow, LogRowKind, MonitorAction, MonitorState, RecencyRank};
 /// cancellation signal when compiled with the `tui` feature.
 #[cfg(feature = "tui")]
 pub fn run() -> io::Result<()> {
-    tui::run_interactive()
+    run_app(tokensave_tui::View::Monitor)
 }
 
 /// Return a descriptive `Unsupported` error when `tokensave` was built without
@@ -57,9 +54,26 @@ pub fn run() -> io::Result<()> {
 /// Run the shared Ratatui application using the CLI's live monitor feed.
 #[cfg(feature = "tui")]
 pub fn run_app(view: tokensave_tui::View) -> io::Result<()> {
+    use std::io::IsTerminal;
+
+    // Direct entry reports a busy monitor before taking over the terminal.
+    let mut initial_activity = None;
+    if view == tokensave_tui::View::Monitor
+        && io::stdin().is_terminal()
+        && io::stdout().is_terminal()
+    {
+        let Some(feed) = activity::LiveActivity::open()? else {
+            eprintln!("Monitor already running.");
+            return Ok(());
+        };
+        initial_activity = Some(feed);
+    }
     tokensave_tui::run_app(
         view,
-        activity::LiveActivity::open,
+        || match initial_activity.take() {
+            Some(feed) => Ok(Some(feed)),
+            None => activity::LiveActivity::open(),
+        },
         crate::cancel::is_requested,
     )
 }

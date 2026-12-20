@@ -30,9 +30,10 @@ pub struct Cli {
     pub command: Option<Commands>,
 }
 
-#[derive(Subcommand)]
+#[derive(Clone, Copy, Default, Subcommand)]
 pub enum TuiView {
     /// Open the overview dashboard (the default)
+    #[default]
     Overview,
     /// Open the live activity monitor
     Monitor,
@@ -663,7 +664,7 @@ pub enum Commands {
         #[command(subcommand)]
         view: Option<TuiView>,
     },
-    /// Live observability dashboard or a finite JSON snapshot
+    /// Open the Monitor TUI or return a finite JSON snapshot
     Monitor {
         /// Print a snapshot as JSON without opening the dashboard.
         #[arg(long)]

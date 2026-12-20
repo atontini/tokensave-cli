@@ -123,12 +123,13 @@ Bash turns ingested by an earlier version were stored without this classificatio
 ## Live monitor
 
 ```bash
-tokensave monitor
+tokensave tui monitor
 tokensave monitor --json
 tokensave monitor --json --project my-repo --limit 10
 ```
 
-The Ratatui dashboard shows estimated token savings by project and tool. Use
+`tokensave monitor` opens the same Monitor view as `tokensave tui monitor`. The
+dashboard shows estimated token savings by project and tool. Use
 `Tab` to switch tables, `↑`/`↓`, `PgUp`/`PgDn`, and `Home`/`End` to move,
 `S` to toggle name and token sorting, and `Enter` to show the selected project's
 tools. `Esc` returns to all tools. Press `?` for help, `Ctrl+R` to clear the

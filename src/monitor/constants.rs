@@ -47,9 +47,6 @@ pub(super) const LOCK_FILENAME: &str = "monitor.lock";
 
 // ── Refresh intervals and accounting windows ────────────────────────
 
-/// Event-loop poll interval (10 Hz responsiveness without busy-waiting).
-#[cfg(feature = "tui")]
-pub(super) const POLL_INTERVAL: Duration = Duration::from_millis(100);
 /// Minimum interval between `global.db` accounting refreshes.
 pub(super) const COST_REFRESH_INTERVAL: Duration = Duration::from_secs(30);
 /// Offset subtracted on construction so a new `CostCache` refreshes immediately.
@@ -78,13 +75,6 @@ pub(super) const TEMP_DIR_PREFIX: &str = ".tmp";
 pub(super) const MIN_LOG_LINES: usize = 1;
 /// Default logical viewport height before the first frame is drawn.
 pub(super) const INITIAL_VIEWPORT_LINES: usize = 20;
-/// Notice printed when another `tokensave monitor` instance holds `monitor.lock`.
-#[cfg(feature = "tui")]
-pub(super) const ALREADY_RUNNING_MSG: &str = "Monitor already running.";
-/// Error returned when `tokensave monitor` is invoked without an interactive TTY.
-#[cfg(feature = "tui")]
-pub(super) const NON_TTY_ERROR_MSG: &str =
-    "tokensave monitor requires an interactive terminal (TTY); use `tokensave monitor --json` in non-interactive environments";
 /// Error returned when `tokensave` was compiled without the `tui` Cargo feature.
 #[cfg(not(feature = "tui"))]
 pub(super) const TUI_DISABLED_ERROR_MSG: &str =

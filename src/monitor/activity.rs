@@ -13,7 +13,7 @@ pub(super) struct LiveActivity {
     _instance_lock: fs::File,
     reader: MmapReader,
     last_index: u64,
-    pub(super) state: MonitorState,
+    state: MonitorState,
     accounting: tokio::sync::mpsc::Receiver<CostCache>,
     accounting_task: tokio::task::JoinHandle<()>,
 }
@@ -55,7 +55,7 @@ impl LiveActivity {
         }))
     }
 
-    pub(super) fn refresh(&mut self) -> io::Result<bool> {
+    fn refresh(&mut self) -> io::Result<bool> {
         self.reader.refresh()?;
         let previous = self.last_index;
         let entries = self.reader.collect_new_entries(&mut self.last_index);
@@ -65,7 +65,7 @@ impl LiveActivity {
         Ok(self.state.ingest_live(&entries) || self.state.incomplete != incomplete)
     }
 
-    pub(super) fn take_accounting(&mut self) -> Option<CostCache> {
+    fn take_accounting(&mut self) -> Option<CostCache> {
         self.accounting.try_recv().ok()
     }
 }

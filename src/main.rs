@@ -637,26 +637,17 @@ async fn run(cli: Cli) -> tokensave::errors::Result<()> {
         return Ok(());
     }
 
-    if let Commands::Tui { view } = &command {
-        #[cfg(feature = "tui")]
-        {
-            let view = match view {
-                Some(cli::TuiView::Monitor) => tokensave_tui::View::Monitor,
-                Some(cli::TuiView::Overview) | None => tokensave_tui::View::Overview,
-            };
-            tokensave::cancel::install_signal_handlers();
-            if let Err(error) = tokensave::monitor::run_app(view) {
-                eprintln!("TUI error: {error}");
-                process::exit(1);
-            }
-            return Ok(());
-        }
-        #[cfg(not(feature = "tui"))]
-        {
-            let _ = view;
-            eprintln!("TUI error: tokensave was built without the `tui` feature; install a TUI-enabled build or use `tokensave monitor --json`");
+    let tui = match &command {
+        Commands::Tui { view } => Some((view.unwrap_or_default(), "TUI")),
+        Commands::Monitor { json: false, .. } => Some((cli::TuiView::Monitor, "Monitor")),
+        _ => None,
+    };
+    if let Some((view, label)) = tui {
+        if let Err(error) = run_tui(view) {
+            eprintln!("{label} error: {error}");
             process::exit(1);
         }
+        return Ok(());
     }
 
     if let Commands::Monitor {
@@ -2341,15 +2332,10 @@ async fn run(cli: Cli) -> tokensave::errors::Result<()> {
         } => {
             commands::handle_gain(all, history, by_tool, &range, json).await?;
         }
-        Commands::Tui { .. } => {
-            unreachable!("TUI commands are dispatched before startup maintenance")
-        }
-        Commands::Monitor { .. } => {
-            tokensave::cancel::install_signal_handlers();
-            if let Err(e) = tokensave::monitor::run() {
-                eprintln!("Monitor error: {e}");
-                process::exit(1);
-            }
+        Commands::Tui { .. } | Commands::Monitor { .. } => {
+            unreachable!(
+                "interactive and snapshot commands are dispatched before startup maintenance"
+            )
         }
         Commands::Memory { clean } => {
             // Diagnostic tool: always exits 0, even when the report or
@@ -2418,6 +2404,24 @@ fn agent_maintenance_disabled_from_env(raw: Option<&str>) -> bool {
         value.trim().to_ascii_lowercase().as_str(),
         "" | "0" | "false" | "no" | "off"
     )
+}
+
+#[cfg(feature = "tui")]
+fn run_tui(view: cli::TuiView) -> io::Result<()> {
+    let view = match view {
+        cli::TuiView::Overview => tokensave_tui::View::Overview,
+        cli::TuiView::Monitor => tokensave_tui::View::Monitor,
+    };
+    tokensave::cancel::install_signal_handlers();
+    tokensave::monitor::run_app(view)
+}
+
+#[cfg(not(feature = "tui"))]
+fn run_tui(_view: cli::TuiView) -> io::Result<()> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "tokensave was built without the `tui` feature; install a TUI-enabled build or use `tokensave monitor --json`",
+    ))
 }
 
 fn should_skip_agent_install_maintenance(command: &Commands) -> bool {

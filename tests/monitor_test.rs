@@ -672,42 +672,38 @@ fn monitor_state_aggregates_ring_entries_and_ranks_recency() {
 }
 
 #[test]
-fn monitor_cli_handles_non_tty_or_disabled_tui_gracefully() {
+fn monitor_alias_and_tui_monitor_share_noninteractive_behavior() {
     use std::process::{Command, Stdio};
 
     let home = TempDir::new().unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_tokensave"))
-        .arg("monitor")
-        .env("HOME", home.path())
-        .env("USERPROFILE", home.path())
-        .env("TOKENSAVE_SKIP_AGENT_MAINTENANCE", "1")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .output()
-        .expect("spawn tokensave monitor");
+    let run = |args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_tokensave"))
+            .args(args)
+            .env("HOME", home.path())
+            .env("USERPROFILE", home.path())
+            .env("TOKENSAVE_SKIP_AGENT_MAINTENANCE", "1")
+            .stdin(Stdio::null())
+            .output()
+            .expect("spawn tokensave monitor");
 
-    assert!(
-        !output.status.success(),
-        "non-interactive or headless monitor invocation must exit non-zero"
-    );
-    assert!(
-        output.stdout.is_empty(),
-        "non-TTY stdout must receive no raw terminal escape bytes: {:?}",
-        String::from_utf8_lossy(&output.stdout)
-    );
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("Monitor error:"), "stderr: {stderr}");
+        assert_eq!(output.status.code(), Some(1), "{args:?}");
+        assert!(output.stdout.is_empty(), "{args:?} emitted terminal output");
+        String::from_utf8(output.stderr).expect("monitor error should be UTF-8")
+    };
+
+    let alias = run(&["monitor"]);
+    let tui = run(&["tui", "monitor"]);
+    let alias_error = alias
+        .strip_prefix("Monitor error: ")
+        .expect("monitor error prefix");
+    let tui_error = tui.strip_prefix("TUI error: ").expect("TUI error prefix");
+    assert_eq!(alias_error, tui_error);
+    assert!(alias_error.contains("`tokensave monitor --json`"));
     #[cfg(feature = "tui")]
-    assert!(
-        stderr.contains("interactive terminal (TTY)"),
-        "expected non-TTY refusal on tui build, got: {stderr}"
-    );
+    assert!(alias_error.contains("interactive terminal (TTY)"));
     #[cfg(not(feature = "tui"))]
-    assert!(
-        stderr.contains("built without the `tui` feature"),
-        "expected feature-disabled message on headless build, got: {stderr}"
-    );
+    assert!(alias_error.contains("built without the `tui` feature"));
+    assert!(!home.path().join(".tokensave").exists());
 }
 
 #[test]
