@@ -557,10 +557,25 @@ jobs:
         with:
           toolchain: ${{ needs.setup.outputs.rust_toolchain }}
 
-      - name: Publish
+      - name: Publish the TUI dependency if needed
+        env:
+          RUSTUP_TOOLCHAIN: ${{ needs.setup.outputs.rust_toolchain }}
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: |
+          tui_version=$(python3 -c 'import tomllib; print(tomllib.load(open("tokensave-tui/Cargo.toml", "rb"))["package"]["version"])')
+          tui_index=$(curl --fail --silent --show-error --retry 3 https://index.crates.io/to/ke/tokensave-tui)
+          published=$(jq -r --arg version "$tui_version" 'select(.vers == $version) | .yanked' <<<"$tui_index")
+          case "$published" in
+            false) echo "tokensave-tui $tui_version is already published" ;;
+            true) echo "::error::tokensave-tui $tui_version is yanked"; exit 1 ;;
+            "") cargo publish --locked --package tokensave-tui ;;
+            *) echo "::error::unexpected crates.io response for tokensave-tui $tui_version"; exit 1 ;;
+          esac
+
+      - name: Publish the CLI
         # tokensave-mcp, pinned exactly in Cargo.toml, must already be on
         # crates.io: it is released from its own repository.
-        run: cargo publish --locked
+        run: cargo publish --locked --package tokensave
         env:
           RUSTUP_TOOLCHAIN: ${{ needs.setup.outputs.rust_toolchain }}
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}

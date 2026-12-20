@@ -16,6 +16,11 @@ use crate::accounting::parser::CoverageState as LocalCoverage;
 
 /// Open the shared shell using the CLI's live monitor feed.
 pub fn run_app(view: View) -> io::Result<()> {
+    run_app_for_project(view, None)
+}
+
+/// Open the shared shell with an optional directory for the Status view.
+pub fn run_app_for_project(view: View, project: Option<String>) -> io::Result<()> {
     // Report a busy feed on direct entry before entering the alternate screen.
     let mut initial_activity =
         if view == View::Monitor && io::stdin().is_terminal() && io::stdout().is_terminal() {
@@ -27,11 +32,23 @@ pub fn run_app(view: View) -> io::Result<()> {
         } else {
             None
         };
+    // Dropping the set at terminal exit aborts the single pending Status load.
+    let mut status_load = tokio::task::JoinSet::new();
     tokensave_tui::run_app(
         view,
         || match initial_activity.take() {
             Some(feed) => Ok(Some(feed)),
             None => RatatuiActivity::open(),
+        },
+        || {
+            if status_load.is_empty() {
+                status_load.spawn(crate::status_report::collect(project.clone()));
+            }
+            status_load.try_join_next().map(|result| match result {
+                Ok(Ok(report)) => Ok(report.into()),
+                Ok(Err(error)) => Err(error.to_string()),
+                Err(error) => Err(format!("Project status task failed: {error}")),
+            })
         },
         crate::cancel::is_requested,
     )

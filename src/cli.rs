@@ -30,13 +30,21 @@ pub struct Cli {
     pub command: Option<Commands>,
 }
 
-#[derive(Clone, Copy, Default, Subcommand)]
+#[derive(Clone, Default, Subcommand)]
 pub enum TuiView {
     /// Open the overview dashboard (the default)
     #[default]
     Overview,
     /// Open the live activity monitor
     Monitor,
+    /// Inspect project index status
+    Status {
+        /// Project directory (defaults to the current project)
+        path: Option<String>,
+        /// Print a read-only JSON snapshot without opening the dashboard
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Subcommand)]

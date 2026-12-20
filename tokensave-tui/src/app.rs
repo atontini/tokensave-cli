@@ -11,6 +11,7 @@ use ratatui::widgets::{Block, Paragraph, Wrap};
 
 use crate::Activity;
 use crate::monitor::{self, MonitorView};
+use crate::status::{StatusReport, StatusView};
 use crate::terminal::TerminalSession;
 use crate::theme::Theme;
 
@@ -23,11 +24,12 @@ const SECTIONS: [&str; 6] = [
     "System",
     "Settings",
 ];
-const VIEWS: [View; 2] = [View::Overview, View::Monitor];
+const VIEWS: [View; 3] = [View::Overview, View::Status, View::Monitor];
 const FOOTER: &str = "1-6 Sections  [ ] Views  Ctrl+P Commands  ? Help  Q Quit";
 const HELP_FOOTER: &str = "Up/Down Scroll  Esc Close";
 const HELP_SHORTCUTS: &[&str] = &[
     "1-6  Switch sections",
+    "[ / ]  Switch views",
     "Ctrl+P  Open commands",
     "Q  Quit outside overlays",
     "Ctrl+C  Quit",
@@ -45,18 +47,26 @@ const MONITOR_SHORTCUTS: &[&str] = &[
     "T  Change the history range",
 ];
 
+const STATUS_SHORTCUTS: &[&str] = &[
+    "Tab / Shift+Tab  Switch distributions",
+    "Up / Down  Scroll distribution",
+    "Home / End  First or last row",
+    "R  Reload index status",
+];
+
 /// Interactive views currently available in the shared shell.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum View {
     #[default]
     Overview,
+    Status,
     Monitor,
 }
 
 impl View {
     fn section(self) -> usize {
         match self {
-            Self::Overview => 0,
+            Self::Overview | Self::Status => 0,
             Self::Monitor => 2,
         }
     }
@@ -64,6 +74,7 @@ impl View {
     fn label(self) -> &'static str {
         match self {
             Self::Overview => "Dashboard",
+            Self::Status => "Status",
             Self::Monitor => "Monitor",
         }
     }
@@ -79,6 +90,7 @@ enum Overlay {
 
 struct Navigation {
     section: usize,
+    section_views: [Option<View>; SECTIONS.len()],
     overlay: Overlay,
 }
 
@@ -90,24 +102,55 @@ enum Input {
 
 impl Navigation {
     fn new(view: View) -> Self {
-        Self {
+        let mut navigation = Self {
             section: view.section(),
+            section_views: std::array::from_fn(|section| {
+                VIEWS.into_iter().find(|view| view.section() == section)
+            }),
             overlay: Overlay::None,
-        }
+        };
+        navigation.open(view);
+        navigation
     }
 
     fn view(&self) -> Option<View> {
-        VIEWS
-            .iter()
-            .copied()
-            .find(|view| view.section() == self.section)
+        self.section_views[self.section]
+    }
+
+    fn open(&mut self, view: View) {
+        self.section = view.section();
+        self.section_views[self.section] = Some(view);
+    }
+
+    fn cycle(&mut self, backwards: bool) {
+        let Some(current) = self.view() else { return };
+        let mut views = VIEWS
+            .into_iter()
+            .filter(|view| view.section() == self.section);
+        let next = if backwards {
+            views
+                .clone()
+                .rev()
+                .skip_while(|view| *view != current)
+                .nth(1)
+                .or_else(|| views.next_back())
+        } else {
+            views
+                .clone()
+                .skip_while(|view| *view != current)
+                .nth(1)
+                .or_else(|| views.next())
+        };
+        if let Some(view) = next {
+            self.open(view);
+        }
     }
 
     fn help_shortcuts(&self) -> impl Iterator<Item = &'static str> {
-        let contextual = if self.view() == Some(View::Monitor) {
-            MONITOR_SHORTCUTS
-        } else {
-            &[]
+        let contextual = match self.view() {
+            Some(View::Monitor) => MONITOR_SHORTCUTS,
+            Some(View::Status) => STATUS_SHORTCUTS,
+            _ => &[],
         };
         HELP_SHORTCUTS.iter().chain(contextual).copied()
     }
@@ -127,7 +170,7 @@ impl Navigation {
                     _ => Overlay::Commands(
                         VIEWS
                             .iter()
-                            .position(|view| view.section() == self.section)
+                            .position(|view| Some(*view) == self.view())
                             .unwrap_or_default(),
                     ),
                 };
@@ -148,7 +191,8 @@ impl Navigation {
                 KeyCode::Up => *selected = selected.saturating_sub(1),
                 KeyCode::Down => *selected = (*selected + 1).min(VIEWS.len() - 1),
                 KeyCode::Enter => {
-                    self.section = VIEWS[*selected].section();
+                    let view = VIEWS[*selected];
+                    self.open(view);
                     self.overlay = Overlay::None;
                 }
                 KeyCode::Esc => self.overlay = Overlay::None,
@@ -168,10 +212,10 @@ impl Navigation {
                 KeyCode::Char(number @ '1'..='6') if plain => {
                     self.section = (number as u8 - b'1').into();
                 }
-                // Each available section currently has a single view.
-                KeyCode::Char('[' | ']') if plain => {}
+                KeyCode::Char('[') if plain => self.cycle(true),
+                KeyCode::Char(']') if plain => self.cycle(false),
                 KeyCode::Enter if self.view() == Some(View::Overview) => {
-                    self.section = View::Monitor.section();
+                    self.open(View::Monitor);
                 }
                 _ => return Input::PassThrough,
             },
@@ -211,11 +255,28 @@ impl Navigation {
             )
         };
         let subtab = self.view().map_or("Unavailable", View::label);
+        let mut subtabs = Vec::new();
+        for view in VIEWS
+            .into_iter()
+            .filter(|view| view.section() == self.section)
+        {
+            if !subtabs.is_empty() {
+                subtabs.push(Span::raw(" | "));
+            }
+            subtabs.push(if self.view() == Some(view) {
+                Span::styled(format!("[{}]", view.label()), theme.selected())
+            } else {
+                Span::raw(view.label())
+            });
+        }
+        if subtabs.is_empty() {
+            subtabs.push(Span::raw(subtab));
+        }
         frame.render_widget(
             Paragraph::new(vec![
                 Line::styled(format!("TokenSave / {section} / {subtab}"), theme.accent()),
                 tabs,
-                Line::styled(format!("[{subtab}]"), theme.selected()),
+                Line::from(subtabs),
             ]),
             header,
         );
@@ -252,7 +313,7 @@ impl Navigation {
                 frame.render_widget(Paragraph::new(help).wrap(Wrap { trim: true }), body);
             }
             Overlay::None => match self.view() {
-                Some(View::Monitor) => return Some(body),
+                Some(View::Monitor | View::Status) => return Some(body),
                 Some(View::Overview) => frame.render_widget(
                     Paragraph::new(vec![
                         Line::styled("Dashboard", theme.accent()),
@@ -272,15 +333,24 @@ impl Navigation {
 /// Open the unified shell. The host activity feed is started on first entry to
 /// Monitor and refreshed for the rest of the session, including on other views.
 /// A busy feed returns `None`.
+/// The status loader is polled only while Status is active and a snapshot
+/// is pending. It returns `None` until the snapshot or error is available.
 pub fn run_app<A: Activity>(
     initial_view: View,
     mut init_activity: impl FnMut() -> io::Result<Option<A>>,
+    mut load_status: impl FnMut() -> Option<Result<StatusReport, String>>,
     is_cancelled: impl Fn() -> bool,
 ) -> io::Result<()> {
     if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
+        let snapshot = match initial_view {
+            View::Status => "tokensave tui status --json",
+            _ => "tokensave monitor --json",
+        };
         return Err(io::Error::new(
             io::ErrorKind::Unsupported,
-            "tokensave tui requires an interactive terminal (TTY); use `tokensave monitor --json` for a non-interactive snapshot",
+            format!(
+                "tokensave tui requires an interactive terminal (TTY); use `{snapshot}` for a non-interactive snapshot"
+            ),
         ));
     }
     let mut session = TerminalSession::enter()?;
@@ -289,9 +359,13 @@ pub fn run_app<A: Activity>(
     let mut monitor = MonitorView::default();
     let mut activity = None;
     let mut monitor_error = None;
+    let mut status = StatusView::default();
     let mut dirty = true;
 
     while !is_cancelled() {
+        if navigation.view() == Some(View::Status) {
+            dirty |= status.poll(&mut load_status);
+        }
         let on_monitor = navigation.view() == Some(View::Monitor);
         if on_monitor && activity.is_none() && monitor_error.is_none() {
             match init_activity() {
@@ -308,7 +382,9 @@ pub fn run_app<A: Activity>(
         if dirty {
             session.terminal.draw(|frame| {
                 if let Some(content) = navigation.render(frame, theme) {
-                    if let Some(feed) = &activity {
+                    if navigation.view() == Some(View::Status) {
+                        status.render(frame, content, theme);
+                    } else if let Some(feed) = &activity {
                         monitor.render(frame, content, feed, theme);
                     } else if let Some(error) = &monitor_error {
                         frame.render_widget(
@@ -345,6 +421,9 @@ pub fn run_app<A: Activity>(
                         dirty = true;
                     }
                 }
+                Input::PassThrough if navigation.view() == Some(View::Status) => {
+                    dirty |= status.handle(key);
+                }
                 Input::PassThrough => {}
             },
             _ => {}
@@ -361,7 +440,7 @@ mod tests {
     use ratatui::backend::TestBackend;
     use ratatui::style::{Color, Modifier};
 
-    use super::{Input, Navigation, Theme, View};
+    use super::{HELP_SHORTCUTS, Input, Navigation, Theme, View};
 
     #[test]
     fn direct_monitor_entry_and_palette_navigation_keep_keys_in_context() {
@@ -371,6 +450,7 @@ mod tests {
         assert!(matches!(nav.handle(key(KeyCode::Tab)), Input::PassThrough));
 
         nav.handle(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL));
+        nav.handle(key(KeyCode::Up));
         nav.handle(key(KeyCode::Up));
         assert!(matches!(
             nav.handle(key(KeyCode::Char('q'))),
@@ -391,6 +471,21 @@ mod tests {
         nav.handle(key(KeyCode::Char('3')));
         assert_eq!(nav.view(), Some(View::Monitor));
         assert!(matches!(nav.handle(key(KeyCode::Char('q'))), Input::Quit));
+    }
+
+    #[test]
+    fn status_is_a_direct_route_and_is_remembered_in_overview() {
+        let mut nav = Navigation::new(View::Status);
+        let press =
+            |nav: &mut Navigation, code| nav.handle(KeyEvent::new(code, KeyModifiers::NONE));
+        assert_eq!(nav.view(), Some(View::Status));
+        press(&mut nav, KeyCode::Char('['));
+        assert_eq!(nav.view(), Some(View::Overview));
+        press(&mut nav, KeyCode::Char(']'));
+        press(&mut nav, KeyCode::Char('3'));
+        assert_eq!(nav.view(), Some(View::Monitor));
+        press(&mut nav, KeyCode::Char('1'));
+        assert_eq!(nav.view(), Some(View::Status));
     }
 
     #[test]
@@ -451,14 +546,15 @@ mod tests {
         assert!(initial.contains("Switch sections"));
         assert!(!initial.contains("Clear session totals"));
 
-        for _ in 0..5 {
+        let scroll_steps = HELP_SHORTCUTS.len() + 1;
+        for _ in 0..scroll_steps {
             assert!(matches!(nav.handle(key(KeyCode::Down)), Input::Handled));
         }
         let scrolled = render_help(&nav);
         assert!(!scrolled.contains("Switch sections"));
         assert!(scrolled.contains("Filter the focused table"));
         assert!(scrolled.contains("Clear session totals"));
-        for _ in 0..5 {
+        for _ in 0..scroll_steps {
             nav.handle(key(KeyCode::Up));
         }
         assert_eq!(render_help(&nav), initial);

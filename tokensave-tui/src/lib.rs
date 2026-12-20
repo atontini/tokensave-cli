@@ -4,6 +4,7 @@
 mod app;
 mod display;
 mod monitor;
+mod status;
 mod terminal;
 mod theme;
 
@@ -13,6 +14,7 @@ pub use monitor::history::{
     HistoricalUsage, HistoryRange, HistoryReport,
 };
 pub use monitor::run;
+pub use status::StatusReport;
 
 /// Live activity and accounting supplied by the monitor host.
 pub trait Activity {
