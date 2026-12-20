@@ -1,0 +1,90 @@
+//! Bridge the CLI's live activity and accounting to the Ratatui frontend.
+
+use std::io;
+
+use tokensave_tui::{
+    AccountingReport, AccountingWindow, Activity, ActivityRow, CoverageState, SourceCoverage,
+};
+
+use super::live::LiveMonitor;
+use super::report::{AccountingWindow as LocalWindow, ActivityRow as LocalRow};
+use super::MonitorAction;
+use crate::accounting::parser::CoverageState as LocalCoverage;
+
+pub(super) fn run() -> io::Result<()> {
+    tokensave_tui::run(LiveMonitor::open, crate::cancel::is_requested)
+}
+
+impl Activity for LiveMonitor {
+    fn refresh(&mut self) -> io::Result<bool> {
+        Self::refresh(self)
+    }
+
+    fn incomplete(&self) -> bool {
+        self.state.incomplete
+    }
+
+    fn project_rows(&self) -> Vec<ActivityRow<'_>> {
+        self.state
+            .project_rows()
+            .into_iter()
+            .map(activity_row)
+            .collect()
+    }
+
+    fn tool_rows(&self, project: Option<&str>) -> Vec<ActivityRow<'_>> {
+        self.state
+            .tool_rows(project)
+            .into_iter()
+            .map(activity_row)
+            .collect()
+    }
+
+    fn reset(&mut self) {
+        self.state.apply_action(MonitorAction::Reset);
+    }
+
+    fn accounting_update(&mut self) -> Option<Option<AccountingReport>> {
+        let cache = self.poll_accounting()?;
+        Some(cache.report().map(|report| {
+            AccountingReport {
+                updated_at: report.today_utc.end_unix_seconds,
+                today_utc: accounting_window(report.today_utc),
+                rolling_7_days: accounting_window(report.rolling_7_days),
+                lifetime_estimated_tokens_saved: report.lifetime_estimated_tokens_saved,
+                droid_raw_tokens_7_days: report.droid_raw_tokens_7_days,
+                top_model_today: report.top_model_today.map(str::to_owned),
+                top_model_today_accounted_usd: report.top_model_today_accounted_usd,
+                provider_coverage: report
+                    .provider_coverage
+                    .iter()
+                    .map(|source| SourceCoverage {
+                        agent: source.agent.to_owned(),
+                        state: match source.state {
+                            LocalCoverage::Complete => CoverageState::Complete,
+                            LocalCoverage::Partial => CoverageState::Partial,
+                            LocalCoverage::Absent => CoverageState::Absent,
+                        },
+                    })
+                    .collect(),
+            }
+        }))
+    }
+}
+
+fn activity_row(row: LocalRow<'_>) -> ActivityRow<'_> {
+    ActivityRow {
+        name: row.name,
+        estimated_tokens_saved: row.estimated_tokens_saved,
+    }
+}
+
+fn accounting_window(window: LocalWindow) -> AccountingWindow {
+    AccountingWindow {
+        estimated_cost_usd: window.estimated_cost_usd,
+        reported_pi_cost_usd: window.reported_pi_cost_usd,
+        reported_augment_subagent_cost_usd: window.reported_augment_subagent_cost_usd,
+        droid_credits: window.droid_credits,
+        copilot_nano_aiu: window.copilot_nano_aiu,
+    }
+}

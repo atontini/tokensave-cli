@@ -128,6 +128,10 @@ tokensave monitor --json
 tokensave monitor --json --project my-repo --limit 10
 ```
 
+Builds without the `tui` Cargo feature use the ANSI monitor. It shows grouped
+project and tool totals and the cost panel. Use the arrow or page keys to scroll,
+`Ctrl+R` to reset the live totals, and `q` or `Ctrl+C` to quit.
+
 The Ratatui dashboard shows estimated token savings by project and tool. Use
 `Tab` to switch tables, `↑`/`↓`, `PgUp`/`PgDn`, and `Home`/`End` to move,
 `S` to toggle name and token sorting, and `Enter` to show the selected project's

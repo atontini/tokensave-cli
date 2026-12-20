@@ -31,10 +31,10 @@ The default Cargo build and prebuilt release archives include all supported lang
 ```bash
 cargo install tokensave --no-default-features --features medium,tui
 cargo install tokensave --no-default-features --features lite,tui
-cargo install tokensave --no-default-features    # lite without tui (smallest headless binary)
+cargo install tokensave --no-default-features    # lite with the ANSI monitor (smallest binary)
 ```
 
-Omitting `tui` compiles out Ratatui and Crossterm while keeping the CLI, MCP server, hooks, accounting, and ring-buffer telemetry writer intact.
+Omitting `tui` compiles out Ratatui. The ANSI monitor uses Crossterm and remains available through `tokensave monitor`.
 
 Prebuilt release archives:
 
@@ -240,10 +240,10 @@ A successful global `tokensave install` records verified provenance in `~/.token
 ```bash
 cargo build --locked --release                                        # full + tui (50+ languages, default)
 cargo build --locked --release --no-default-features --features medium,tui # medium tier + tui
-cargo build --locked --release --no-default-features --features lite  # minimal headless lite (no tui)
+cargo build --locked --release --no-default-features --features lite  # minimal lite (no tui)
 
 cargo test --workspace --locked                                       # run all tests (default full + tui)
-cargo check --locked --no-default-features --features lite            # verify minimal headless lite compiles
+cargo check --locked --no-default-features --features lite            # verify minimal lite compiles
 cargo clippy --workspace --all-targets --locked
 ```
 
