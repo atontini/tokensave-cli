@@ -1,6 +1,6 @@
 # Release smoke tests
 
-Run **Packaged release smoke** before publishing a stable release. Create a Git tag that matches the version in `Cargo.toml`, then publish its GitHub release. The **Release** workflow checks out the selected tag and builds the archives. GitHub lists the release while those jobs are still running.
+Run **Packaged release smoke** before publishing a stable release. Create a Git tag that matches the version in `Cargo.toml`, then publish its GitHub release. The **Release** workflow checks out the selected tag and builds the archives. GitHub lists the release while those jobs are still running. The workflow publishes the workspace’s pinned `tokensave-tui` version to crates.io before publishing the CLI crate. Future releases reuse that TUI version until the pin changes.
 
 Approve the x64 and ARM64 requests in SignPath within one hour. Once both Windows archives are signed and uploaded, the workflow publishes `SHA256SUMS`. Scoop updates after the checksum job succeeds for the latest release. For a Windows recovery, dispatch **Release** from the default branch and pass the already-published stable `tag`. The recovery rebuilds and signs both Windows architectures and carries forward the existing Linux and macOS checksums.
 

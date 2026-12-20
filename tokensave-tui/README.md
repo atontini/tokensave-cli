@@ -35,10 +35,14 @@ Run the interactive dashboard from the CLI.
 
 ```sh
 tokensave monitor
+tokensave tui status
 ```
 
 Press `?` for keyboard shortcuts and `q` or `Ctrl+C` to exit. The CLI owns the
 activity feed, local accounting, and `tokensave monitor --json` output.
+Status reads an existing index and shows its branches, last sync, and language
+and node-kind distributions. Use `tokensave tui status --json` for a finite
+snapshot.
 
 With TokenSave installed on `PATH`, the `tokensave-tui` executable accepts the
 full TokenSave CLI command line. It forwards commands, arguments, and global

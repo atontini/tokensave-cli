@@ -64,7 +64,8 @@ tokensave purge [--dry-run] [--yes] [--local | --project PATH | --all-projects] 
 tokensave wipe --all               # Preview tracked projects and the global database before wiping
 tokensave serve [--idle-timeout-secs N] [--watch]   # Start MCP server (N: exit after N idle seconds; --watch: opt-in filesystem watcher)
 tokensave servers [--json]         # List running servers and the index each one holds
-tokensave tui [overview|monitor]   # Open the Ratatui app or go directly to live activity
+tokensave tui [overview|monitor|status]  # Open the Ratatui app or choose a view
+tokensave tui status [PATH] [--json]     # Inspect an existing index
 tokensave monitor                  # Live dashboard for activity across projects
 tokensave monitor --json [--project NAME] [--limit N]  # One machine-readable snapshot
 tokensave memory [--clean]         # Per-instance RSS report for all tokensave processes
@@ -96,10 +97,27 @@ tokensave scip-compare --index <file.scip> [--rebase-root] [--project P]  # Expe
 
 `tokensave gain` from a subdirectory reports savings for its initialized project. Use `--all` for savings across projects. `tokensave cost --export` accepts `csv` or `json` and exits with an error for other values. With the default `tui` feature, `tokensave monitor` opens the same dashboard as `tokensave tui monitor`. Builds without that feature use the ANSI dashboard for `tokensave monitor`. `tokensave monitor --json` returns one snapshot in any build. See [the monitor guide](TOKEN-TRACKING.md#live-monitor) for keyboard controls and JSON fields.
 
-`tokensave tui` opens Overview. Run `tokensave tui monitor` to open Usage → Monitor directly.
-Press `1` for Overview, `3` for Usage, `Ctrl+P` to choose an available view, and
-`?` for keyboard help. The app requires an interactive terminal and a build with
-the default `tui` feature enabled. For scripts, use `tokensave monitor --json`.
+`tokensave tui` opens Overview. Run `tokensave tui monitor` to open Usage → Monitor
+or `tokensave tui status [PATH]` to open Overview → Status directly. Press `1` for
+Overview, `3` for Usage, `[` or `]` to switch views within a section, `Ctrl+P` to
+choose a view, and `?` for keyboard help. Interactive views require a terminal
+and a build with the default `tui` feature enabled.
+
+Status shows the project directory, checkout and index branches, index totals,
+last sync, and distributions by language and node kind. Use `Tab` to switch
+distributions, the arrow keys to scroll, and `R` to reload. It opens the existing
+index read-only. SQLite may create WAL coordination files beside the database.
+If the index directory is read-only and those files are absent, Status can fail
+to open the index. The commit count uses Git commit timestamps since the last index
+update and does not check uncommitted changes. A fallback index or active sync
+is shown explicitly.
+
+For scripts and agents, use `tokensave tui status [PATH] --json`. It returns
+the graph statistics and distributions plus `project_root`, `checkout_branch`,
+`index_branch`, `branch_warning`, `index_sync_in_progress`, and
+`commits_since_index_update`. Branch and commit values may be null when
+unavailable. The snapshot works without a terminal or the `tui` feature, and a
+missing index returns an error on stderr.
 
 `tokensave wipe --all` uses the displayed global database to look up tracked
 projects. After you confirm with `go!`, it wipes those project indexes and

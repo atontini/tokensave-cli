@@ -26,7 +26,7 @@ pub use ring::{write_entry, write_entry_to, MmapReader, MonitorEntry};
 pub use state::{LogRow, LogRowKind, MonitorAction, MonitorState, RecencyRank};
 
 #[cfg(feature = "tui")]
-pub use ratatui_host::run_app;
+pub use ratatui_host::{run_app, run_app_for_project};
 
 /// Run the monitor using the frontend selected at compile time.
 pub fn run() -> io::Result<()> {
