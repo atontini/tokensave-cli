@@ -349,7 +349,7 @@ fn render_metrics(frame: &mut Frame<'_>, area: Rect, report: Option<&AccountingR
                     |tokens| format!("{} tokens", format_token_count(tokens)),
                 ),
         ),
-        (" Efficiency ", "N/A".to_owned()),
+        (" Efficiency ", "Different windows".to_owned()),
     ];
     let columns = if area.width >= 80 { 4 } else { 2 };
     let rows = Layout::vertical(vec![Constraint::Length(3); 4 / columns]).split(area);
@@ -641,7 +641,8 @@ mod tests {
         });
         let mut dashboard = Dashboard::default();
         let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
-        for (width, height) in [(80, 24), (120, 40), (200, 50)] {
+        // The shared shell reserves four rows for navigation and shortcuts.
+        for (width, height) in [(80, 20), (80, 24), (120, 40), (200, 50)] {
             terminal.backend_mut().resize(width, height);
             let screen = draw(&mut terminal, &mut dashboard, &state, &cache);
             for expected in [
@@ -651,7 +652,8 @@ mod tests {
                 "$3.00",
                 "$299.00",
                 "1.0k tokens",
-                "N/A",
+                "Efficiency",
+                "Different windows",
                 "augment partial",
                 "$0.63",
                 "Projects",
