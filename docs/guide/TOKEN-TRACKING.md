@@ -126,6 +126,7 @@ Bash turns ingested by an earlier version were stored without this classificatio
 tokensave tui monitor
 tokensave monitor --json
 tokensave monitor --json --project my-repo --limit 10
+tokensave monitor --json --range 7d
 ```
 
 `tokensave monitor` opens the same Monitor view as `tokensave tui monitor`. The
@@ -149,6 +150,13 @@ in their original units. Efficiency is unavailable because the savings and
 usage sources cover different windows. Local accounting refreshes in the
 background every 30 seconds.
 
+Press `H` for historical charts, `T` to cycle Today, 7 days, 30 days and
+lifetime, and `Tab` to switch between provider, model, tool and performance
+breakdowns. Press `Esc` to return to live activity. Today uses UTC hours.
+The 7- and 30-day views include the current UTC calendar day. Lifetime starts
+at the earliest recorded turn or savings entry and uses wider whole-day buckets
+when needed to stay within 30 points.
+
 The dashboard requires an interactive terminal and the default `tui` feature.
 The `--json` mode works in headless builds and pipelines. It collects local
 accounting once and writes a single JSON object to stdout. The optional
@@ -158,6 +166,32 @@ identical basenames share a row. Accounting totals remain global. The
 `--limit` flag caps each table to 1–256 rows (default 20), sorted by estimated
 tokens with names breaking ties. For name substring searches in an agent
 workflow, filter the returned `projects` or `tools` rows by `name`.
+
+Pass `--range today|7d|30d|lifetime` to include a `history` object with UTC
+bucket boundaries, usage, provider and model rows, recorded tool calls, and
+global profiling summaries where available. Model and historical tool detail
+use the same `--limit` cap and include counts before truncation. History is
+machine-wide. The project name filter continues to scope the live activity
+tables. Missing measurements are `null`.
+
+Historical tokens sum the counts recorded by the importers, including cached
+reads and writes. The ledger assigns cumulative observations to their recorded
+timestamps. A chart point can include a cumulative snapshot rather than usage
+measured during that bucket. Claude, Codex and Antigravity USD is estimated from
+model pricing. Pi and Augment USD comes from their local reports and has the
+coverage shown in the provider panel. Droid credits and Copilot AIU stay in
+their original units in the accounting panel. Claude and Codex cached-input
+share is cached read tokens divided by recorded uncached input, cache reads and
+cache writes. Request-level cache hit rates are unavailable.
+
+Recorded tool calls count entries in the savings ledger. Estimated tokens saved
+sum the positive difference between the recorded before and after counts for
+each entry. This is a retrieval estimate, and the ledger lacks a matched
+baseline for estimating dollars avoided. Performance rows use the retained
+global profiler's graph-traversal, full-index and incremental-sync series.
+Rows report their sample counts and omit p95 below the profiler's minimum
+sample threshold. Repository-local sessions remain in `tokensave profile
+report --local`.
 
 | Snapshot field | Meaning |
 | --- | --- |

@@ -1,4 +1,5 @@
 mod dashboard;
+pub(crate) mod history;
 mod input;
 mod tui;
 

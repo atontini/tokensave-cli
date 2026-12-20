@@ -66,7 +66,7 @@ tokensave serve [--idle-timeout-secs N] [--watch]   # Start MCP server (N: exit 
 tokensave servers [--json]         # List running servers and the index each one holds
 tokensave tui [overview|monitor]   # Open the Ratatui app or go directly to live activity
 tokensave monitor                  # Alias for tokensave tui monitor
-tokensave monitor --json [--project NAME] [--limit N]  # One machine-readable snapshot
+tokensave monitor --json [--project NAME] [--limit N] [--range today|7d|30d|lifetime]
 tokensave memory [--clean]         # Per-instance RSS report for all tokensave processes
 tokensave upgrade [--source auto|github|crates] [--dry-run] [--standalone] # Upgrade in place or show installer guidance; release candidates need upgrade_prerelease or an interactive yes
 tokensave channel [stable|beta]    # Show or switch update channel

@@ -17,6 +17,7 @@ mod constants;
 mod cost;
 #[cfg(feature = "tui")]
 mod dashboard;
+mod history;
 #[cfg(feature = "tui")]
 mod input;
 mod report;

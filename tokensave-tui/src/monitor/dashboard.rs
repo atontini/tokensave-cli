@@ -6,6 +6,7 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::widgets::{Block, Borders, Paragraph, Row, Table, TableState, Wrap};
 
+use super::history::HistoryView;
 use super::input::MonitorAction;
 use crate::display::{format_number, format_token_count};
 use crate::{AccountingReport, Activity, ActivityRow, CoverageState};
@@ -71,6 +72,7 @@ pub struct Dashboard {
     tools_focused: bool,
     help: bool,
     filter_draft: Option<String>,
+    pub(super) history: HistoryView,
     pub(super) activity_stale: bool,
     pub(super) accounting_loaded: bool,
     pub(super) accounting_stale: bool,
@@ -119,13 +121,15 @@ impl Dashboard {
             MonitorAction::Quit | MonitorAction::Noop => return false,
             MonitorAction::Help => self.help = !self.help,
             MonitorAction::Back if self.help => self.help = false,
+            _ if self.help => return true,
+            _ if self.history.open => self.history.handle(action),
+            MonitorAction::History | MonitorAction::Range => self.history.open = true,
             MonitorAction::Reset => {
                 state.reset();
                 self.projects.name = None;
                 self.tools.name = None;
                 self.project = None;
             }
-            _ if self.help => return true,
             MonitorAction::Filter => {
                 let selection = if self.tools_focused {
                     &self.tools
@@ -187,10 +191,14 @@ impl Dashboard {
         }
         if self.help {
             frame.render_widget(
-                Paragraph::new("Tab / Shift+Tab  Switch tables\n↑ ↓ / PgUp / PgDn  Move selection\nHome / End  First or last row\nEnter  Show tools for selected project\nEsc  Show all tools or close help\nS  Sort focused table by name or tokens\n/  Filter focused table\nCtrl+R  Clear live activity totals\nQ / Ctrl+C  Quit")
+                Paragraph::new("Tab / Shift+Tab  Switch tables\n↑ ↓ / PgUp / PgDn  Move selection\nHome / End  First or last row\nEnter  Show tools for selected project\nEsc  Show all tools or close help\nS  Sort focused table by name or tokens\n/  Filter focused table\nH  History   T  History range\nCtrl+R  Clear live activity totals\nQ / Ctrl+C  Quit")
                     .block(Block::bordered().title(" Keyboard shortcuts ")),
                 area,
             );
+            return;
+        }
+        if self.history.open {
+            self.history.render(frame, area);
             return;
         }
 
@@ -320,9 +328,9 @@ impl Dashboard {
         }
 
         let hint = if area.width >= 80 {
-            "Tab Focus · ↑↓ Select · Enter Project · S Sort · / Filter · ? Help · Q Quit"
+            "Tab Focus · Enter Project · S Sort · / Filter · H History · ? Help · Q Quit"
         } else {
-            "Tab Focus · / Filter · ? Help · Q Quit"
+            "/ Filter · H History · ? Help · Q Quit"
         };
         frame.render_widget(Paragraph::new(hint), main[4]);
     }
@@ -775,5 +783,70 @@ mod tests {
         assert!(screen.contains("tokensave_read"));
         assert!(screen.contains("Filtered · Projects"));
         assert!(!screen.contains("No matching rows"));
+    }
+
+    #[test]
+    fn history_renders_separate_metrics_and_switches_range_at_shell_size() {
+        use crate::{HistoricalPerformance, HistoricalUsage, HistoryRange, HistoryReport};
+
+        let mut state = TestActivity::default();
+        let mut dashboard = Dashboard::default();
+        let mut terminal = Terminal::new(TestBackend::new(80, 20)).unwrap();
+        key(&mut dashboard, &mut state, KeyCode::Char('h'));
+        assert!(draw(&mut terminal, &mut dashboard, &state, &None).contains("Loading history"));
+        dashboard.history.report = Some(HistoryReport {
+            as_of_unix_seconds: 7_200,
+            bucket_seconds: 3_600,
+            buckets: vec![
+                HistoricalUsage {
+                    recorded_tokens: Some(5_000),
+                    estimated_cost_usd: Some(2.0),
+                    ..Default::default()
+                },
+                HistoricalUsage {
+                    reported_cost_usd: Some(4.0),
+                    ..Default::default()
+                },
+            ],
+            providers: Vec::new(),
+            models: Vec::new(),
+            model_count: 0,
+            tools: Vec::new(),
+            tool_count: 0,
+            performance: vec![HistoricalPerformance {
+                engine: "libsql".to_owned(),
+                operation: "mcp.graph_traversal".to_owned(),
+                samples: 3,
+                mean_ms: Some(2.0),
+                p95_ms: None,
+            }],
+        });
+        let screen = draw(&mut terminal, &mut dashboard, &state, &None);
+        for expected in [
+            "Today UTC",
+            "Est. USD",
+            "Reported USD",
+            "█.",
+            ".█",
+            "peak $2.00",
+            "peak $4.00",
+            "peak 5.0k",
+            "No records in this range",
+        ] {
+            assert!(screen.contains(expected), "missing {expected}\n{screen}");
+        }
+        for _ in 0..3 {
+            key(&mut dashboard, &mut state, KeyCode::Tab);
+        }
+        let screen = draw(&mut terminal, &mut dashboard, &state, &None);
+        assert!(screen.contains("mcp.graph_traversal"));
+        assert!(screen.contains("mean 2.00 ms"));
+        key(&mut dashboard, &mut state, KeyCode::Char('t'));
+        assert_eq!(dashboard.history.range, HistoryRange::Week);
+        let screen = draw(&mut terminal, &mut dashboard, &state, &None);
+        assert!(screen.contains("7 UTC days"));
+        assert!(screen.contains("Loading history"));
+        key(&mut dashboard, &mut state, KeyCode::Esc);
+        assert!(draw(&mut terminal, &mut dashboard, &state, &None).contains("Projects"));
     }
 }

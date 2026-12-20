@@ -791,12 +791,51 @@ fn monitor_json_runs_without_tty_and_bounds_project_details() {
     assert_eq!(all["tools"][0]["estimated_tokens_saved"], 380);
     assert!(all["accounting"]["efficiency_percent"].is_null());
     assert!(all["accounting"]["today_utc"]["estimated_cost_usd"].is_null());
+    assert!(all.get("history").is_none());
 
     let filtered = run(&["--json", "--project", "alpha"]);
     assert_eq!(filtered["project_count"], 1);
     assert_eq!(filtered["projects"][0]["estimated_tokens_saved"], 100);
     assert_eq!(filtered["tools"][0]["estimated_tokens_saved"], 80);
     assert_eq!(filtered["tools"][1]["name"], "tokensave_search");
+
+    use tokensave::profile::{recorder::Sample, storage::Store, IndexPhase, McpPhase, Recorder};
+    let recorder = Recorder::new();
+    recorder.record(
+        McpPhase::GraphTraversal.into(),
+        Sample {
+            inclusive_us: 2_000,
+            ..Sample::default()
+        },
+    );
+    recorder.record(
+        IndexPhase::Total.into(),
+        Sample {
+            inclusive_us: 10_000,
+            ..Sample::default()
+        },
+    );
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    Store::new(dir.join("profile"), 7, 64 * 1024)
+        .flush(&recorder.drain(), now)
+        .unwrap();
+    let history = run(&["--json", "--range", "7d", "--limit", "1"]);
+    assert_eq!(history["history"]["range"], "7d");
+    assert_eq!(history["history"]["bucket_seconds"], 86_400);
+    assert_eq!(history["history"]["buckets"].as_array().unwrap().len(), 7);
+    assert!(history["history"]["buckets"][0]["estimated_cost_usd"].is_null());
+    let performance = history["history"]["performance"].as_array().unwrap();
+    assert_eq!(performance.len(), 2);
+    assert!(performance
+        .iter()
+        .any(|row| row["operation"] == "mcp.graph_traversal" && row["mean_ms"] == 2.0));
+    assert!(performance
+        .iter()
+        .any(|row| row["operation"] == "index.total" && row["mean_ms"] == 10.0));
+    assert!(performance.iter().all(|row| row["p95_ms"].is_null()));
 }
 
 #[test]

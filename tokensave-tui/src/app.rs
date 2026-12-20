@@ -223,6 +223,7 @@ impl Navigation {
                         Line::raw("Home / End  First or last row"),
                         Line::raw("Enter  Open selected project"),
                         Line::raw("S  Sort  |  /  Filter  |  Ctrl+R  Clear session totals"),
+                        Line::raw("H  History  |  T  History range"),
                     ]);
                 }
                 frame.render_widget(Paragraph::new(help).wrap(Wrap { trim: true }), body);

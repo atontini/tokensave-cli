@@ -8,6 +8,10 @@ mod terminal;
 mod theme;
 
 pub use app::{View, run_app};
+pub use monitor::history::{
+    HistoricalModel, HistoricalPerformance, HistoricalProvider, HistoricalTool, HistoricalUsage,
+    HistoryRange, HistoryReport,
+};
 pub use monitor::run;
 
 /// Live activity and accounting supplied by the monitor host.
@@ -25,6 +29,14 @@ pub trait Activity {
     /// Return a completed accounting refresh, if any. An empty refresh means
     /// that accounting was unavailable.
     fn accounting_update(&mut self) -> Option<Option<AccountingReport>>;
+    /// Ask the host for historical accounting without blocking the terminal.
+    fn request_history(&mut self, _range: HistoryRange) -> bool {
+        false
+    }
+    /// Return a completed history request. An empty report means the request failed.
+    fn history_update(&mut self) -> Option<(HistoryRange, Option<HistoryReport>)> {
+        None
+    }
 }
 
 pub struct ActivityRow<'a> {

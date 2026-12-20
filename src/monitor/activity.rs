@@ -2,6 +2,9 @@
 
 use std::{fs, io};
 
+use tokensave_tui::{HistoryRange, HistoryReport};
+use tokio::sync::{mpsc, watch};
+
 use super::constants::COST_REFRESH_INTERVAL;
 use super::cost::{collect_cost, CostCache};
 use super::report::{AccountingWindow, ActivityRow};
@@ -16,6 +19,9 @@ pub(super) struct LiveActivity {
     state: MonitorState,
     accounting: tokio::sync::mpsc::Receiver<CostCache>,
     accounting_task: tokio::task::JoinHandle<()>,
+    history_requests: watch::Sender<Option<HistoryRange>>,
+    history_results: mpsc::Receiver<(HistoryRange, Option<HistoryReport>)>,
+    history_task: tokio::task::JoinHandle<()>,
 }
 
 impl LiveActivity {
@@ -44,6 +50,9 @@ impl LiveActivity {
                 tokio::time::sleep(COST_REFRESH_INTERVAL).await;
             }
         });
+        let (history_requests, requests) = watch::channel(None);
+        let (results, history_results) = mpsc::channel(1);
+        let history_task = tokio::spawn(super::history::live::serve(requests, results));
 
         Ok(Some(Self {
             _instance_lock: instance_lock,
@@ -52,6 +61,9 @@ impl LiveActivity {
             state,
             accounting,
             accounting_task,
+            history_requests,
+            history_results,
+            history_task,
         }))
     }
 
@@ -73,6 +85,7 @@ impl LiveActivity {
 impl Drop for LiveActivity {
     fn drop(&mut self) {
         self.accounting_task.abort();
+        self.history_task.abort();
     }
 }
 
@@ -130,6 +143,14 @@ impl tokensave_tui::Activity for LiveActivity {
                 top_model_today_accounted_usd: report.top_model_today_accounted_usd,
             }
         }))
+    }
+
+    fn request_history(&mut self, range: HistoryRange) -> bool {
+        self.history_requests.send(Some(range)).is_ok()
+    }
+
+    fn history_update(&mut self) -> Option<(HistoryRange, Option<HistoryReport>)> {
+        self.history_results.try_recv().ok()
     }
 }
 
