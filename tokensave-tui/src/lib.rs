@@ -34,6 +34,7 @@ pub struct ActivityRow<'a> {
 
 #[derive(Default)]
 pub struct AccountingReport {
+    /// Unix timestamp in seconds when the host collected this snapshot.
     pub updated_at: u64,
     pub today_utc: AccountingWindow,
     pub rolling_7_days: AccountingWindow,
