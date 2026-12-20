@@ -39,6 +39,7 @@ const MONITOR_SHORTCUTS: &[&str] = &[
     "Enter  Open selected project",
     "Esc  Return to all projects",
     "S  Sort",
+    "/  Filter the focused table",
     "Ctrl+R  Clear session totals",
 ];
 
@@ -325,6 +326,12 @@ pub fn run_app<A: Activity>(
         let event = event::read()?;
         match event {
             Event::Resize(..) => dirty = true,
+            Event::Key(key)
+                if navigation.view() == Some(View::Monitor)
+                    && let Some(changed) = monitor.handle_filter_key(key) =>
+            {
+                dirty |= changed;
+            }
             Event::Key(key) => match navigation.handle(key) {
                 Input::Quit => break,
                 Input::Handled => dirty = true,
@@ -442,13 +449,14 @@ mod tests {
         assert!(initial.contains("Switch sections"));
         assert!(!initial.contains("Clear session totals"));
 
-        for _ in 0..4 {
+        for _ in 0..5 {
             assert!(matches!(nav.handle(key(KeyCode::Down)), Input::Handled));
         }
         let scrolled = render_help(&nav);
         assert!(!scrolled.contains("Switch sections"));
+        assert!(scrolled.contains("Filter the focused table"));
         assert!(scrolled.contains("Clear session totals"));
-        for _ in 0..4 {
+        for _ in 0..5 {
             nav.handle(key(KeyCode::Up));
         }
         assert_eq!(render_help(&nav), initial);

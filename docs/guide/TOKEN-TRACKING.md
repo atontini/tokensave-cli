@@ -133,8 +133,11 @@ as `tokensave tui monitor`. The dashboard shows estimated token savings by
 project and tool. Use
 `Tab` to switch tables, `↑`/`↓`, `PgUp`/`PgDn`, and `Home`/`End` to move,
 `S` to toggle name and token sorting, and `Enter` to show the selected project's
-tools. `Esc` returns to all tools. Press `?` for help, `Ctrl+R` to clear the
-live activity totals for this dashboard session, or `Q` or `Ctrl+C` to quit.
+tools. `Esc` returns to all tools. Press `/` to filter the focused table by a
+case-insensitive name substring. Press `Enter` to apply the filter, submit an
+empty filter to clear it, or press `Esc` to cancel editing. Project shares use
+the total observed activity. Press `?` for help, `Ctrl+R` to clear the live
+activity totals for this dashboard session, or `Q` or `Ctrl+C` to quit.
 
 Builds without the `tui` feature use the ANSI monitor for `tokensave monitor`.
 It shows grouped project and tool totals and the cost panel. Use the arrow or
@@ -159,7 +162,8 @@ accounting once and writes a single JSON object to stdout. The optional
 both activity tables. The name is a directory basename, so projects with
 identical basenames share a row. Accounting totals remain global. The
 `--limit` flag caps each table to 1–256 rows (default 20), sorted by estimated
-tokens with names breaking ties.
+tokens with names breaking ties. For name substring searches in an agent
+workflow, filter the returned `projects` or `tools` rows by `name`.
 
 | Snapshot field | Meaning |
 | --- | --- |

@@ -1,13 +1,16 @@
 //! Ratatui dashboard rendering and keyboard navigation.
 
+use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
-use ratatui::widgets::{Block, Borders, Paragraph, Row, Table, TableState};
+use ratatui::widgets::{Block, Borders, Paragraph, Row, Table, TableState, Wrap};
 
 use super::input::MonitorAction;
 use crate::display::{format_number, format_token_count};
 use crate::{AccountingReport, Activity, ActivityRow, CoverageState};
+
+const MAX_FILTER_CHARS: usize = 64;
 
 #[derive(Default)]
 struct Selection {
@@ -15,10 +18,15 @@ struct Selection {
     sort_by_name: bool,
     rows_visible: usize,
     table: TableState,
+    filter: String,
 }
 
 impl Selection {
-    fn order(&self, rows: &mut [ActivityRow<'_>]) {
+    fn prepare_rows(&self, rows: &mut Vec<ActivityRow<'_>>) {
+        if !self.filter.is_empty() {
+            let query = self.filter.to_lowercase();
+            rows.retain(|row| row.name.to_lowercase().contains(&query));
+        }
         if self.sort_by_name {
             rows.sort_unstable_by(|a, b| a.name.cmp(b.name));
         }
@@ -35,7 +43,7 @@ impl Selection {
         if action == MonitorAction::Sort {
             self.sort_by_name = !self.sort_by_name;
         }
-        self.order(&mut rows);
+        self.prepare_rows(&mut rows);
         let Some(index) = self.index(&rows) else {
             return;
         };
@@ -62,12 +70,49 @@ pub struct Dashboard {
     project: Option<String>,
     tools_focused: bool,
     help: bool,
+    filter_draft: Option<String>,
     pub(super) activity_stale: bool,
     pub(super) accounting_loaded: bool,
     pub(super) accounting_stale: bool,
 }
 
 impl Dashboard {
+    pub(super) fn handle_filter_key(&mut self, key: KeyEvent) -> Option<bool> {
+        let draft = self.filter_draft.as_mut()?;
+        if key.kind == KeyEventKind::Release {
+            return Some(false);
+        }
+        let control = key.modifiers.contains(KeyModifiers::CONTROL);
+        let plain = !control && !key.modifiers.contains(KeyModifiers::ALT);
+        match key.code {
+            KeyCode::Char('c' | 'C') if control => return None,
+            KeyCode::Esc => self.filter_draft = None,
+            KeyCode::Enter => {
+                let filter = draft.trim().to_owned();
+                let selection = if self.tools_focused {
+                    &mut self.tools
+                } else {
+                    &mut self.projects
+                };
+                if selection.filter != filter {
+                    selection.filter = filter;
+                    *selection.table.offset_mut() = 0;
+                }
+                self.filter_draft = None;
+            }
+            KeyCode::Backspace => {
+                draft.pop();
+            }
+            KeyCode::Char(ch)
+                if plain && !ch.is_control() && draft.chars().count() < MAX_FILTER_CHARS =>
+            {
+                draft.push(ch);
+            }
+            _ => return Some(false),
+        }
+        Some(true)
+    }
+
     /// Apply keyboard input to the dashboard and its live activity.
     pub fn apply_action(&mut self, action: MonitorAction, state: &mut impl Activity) -> bool {
         match action {
@@ -81,6 +126,14 @@ impl Dashboard {
                 self.project = None;
             }
             _ if self.help => return true,
+            MonitorAction::Filter => {
+                let selection = if self.tools_focused {
+                    &self.tools
+                } else {
+                    &self.projects
+                };
+                self.filter_draft = Some(selection.filter.clone());
+            }
             MonitorAction::Back => {
                 self.project = None;
                 self.tools_focused = false;
@@ -88,9 +141,13 @@ impl Dashboard {
             }
             MonitorAction::FocusNext => self.tools_focused = !self.tools_focused,
             MonitorAction::OpenProject if !self.tools_focused => {
-                self.project.clone_from(&self.projects.name);
-                self.tools.name = None;
-                self.tools_focused = self.project.is_some();
+                let mut rows = state.project_rows();
+                self.projects.prepare_rows(&mut rows);
+                if let Some(index) = self.projects.index(&rows) {
+                    self.project = Some(rows[index].name.to_owned());
+                    self.tools.name = None;
+                    self.tools_focused = true;
+                }
             }
             MonitorAction::Redraw | MonitorAction::OpenProject => {}
             _ if self.tools_focused => {
@@ -112,9 +169,25 @@ impl Dashboard {
         if area.is_empty() {
             return;
         }
+        if let Some(draft) = &self.filter_draft {
+            let table = if self.tools_focused {
+                "tools"
+            } else {
+                "projects"
+            };
+            frame.render_widget(
+                Paragraph::new(format!(
+                    "Enter Apply · Esc Cancel\nEmpty clears the filter\n> {draft}"
+                ))
+                .block(Block::bordered().title(format!(" Filter {table} ")))
+                .wrap(Wrap { trim: false }),
+                area,
+            );
+            return;
+        }
         if self.help {
             frame.render_widget(
-                Paragraph::new("Tab / Shift+Tab  Switch tables\n↑ ↓ / PgUp / PgDn  Move selection\nHome / End  First or last row\nEnter  Show tools for selected project\nEsc  Show all tools or close help\nS  Sort focused table by name or tokens\nCtrl+R  Clear live activity totals\nQ / Ctrl+C  Quit")
+                Paragraph::new("Tab / Shift+Tab  Switch tables\n↑ ↓ / PgUp / PgDn  Move selection\nHome / End  First or last row\nEnter  Show tools for selected project\nEsc  Show all tools or close help\nS  Sort focused table by name or tokens\n/  Filter focused table\nCtrl+R  Clear live activity totals\nQ / Ctrl+C  Quit")
                     .block(Block::bordered().title(" Keyboard shortcuts ")),
                 area,
             );
@@ -191,18 +264,18 @@ impl Dashboard {
         }
 
         let mut projects = state.project_rows();
-        self.projects.order(&mut projects);
         let total = projects
             .iter()
             .map(|row| row.estimated_tokens_saved)
             .fold(0, u64::saturating_add);
+        self.projects.prepare_rows(&mut projects);
         let project_title = format!("Projects · {} est. tokens", format_token_count(total));
         let scope = self.project.as_deref().map_or_else(
             || "Tools · All projects".to_owned(),
             |name| format!("Tools · {}", terminal_label(name)),
         );
         let mut tools = state.tool_rows(self.project.as_deref());
-        self.tools.order(&mut tools);
+        self.tools.prepare_rows(&mut tools);
 
         let areas = if area.width >= 110 {
             Layout::horizontal([Constraint::Percentage(45), Constraint::Percentage(55)])
@@ -247,9 +320,9 @@ impl Dashboard {
         }
 
         let hint = if area.width >= 80 {
-            "Tab Focus · ↑↓ Select · Enter Project · Esc All · S Sort · ? Help · Q Quit"
+            "Tab Focus · ↑↓ Select · Enter Project · S Sort · / Filter · ? Help · Q Quit"
         } else {
-            "Tab Focus · ? Help · Q Quit"
+            "Tab Focus · / Filter · ? Help · Q Quit"
         };
         frame.render_widget(Paragraph::new(hint), main[4]);
     }
@@ -276,7 +349,7 @@ fn render_metrics(frame: &mut Frame<'_>, area: Rect, report: Option<&AccountingR
                     |tokens| format!("{} tokens", format_token_count(tokens)),
                 ),
         ),
-        (" Efficiency ", "N/A".to_owned()),
+        (" Efficiency ", "Different windows".to_owned()),
     ];
     let columns = if area.width >= 80 { 4 } else { 2 };
     let rows = Layout::vertical(vec![Constraint::Length(3); 4 / columns]).split(area);
@@ -387,11 +460,21 @@ fn render_table(
     } else {
         "Tokens"
     };
+    let filter = if selection.filter.is_empty() {
+        ""
+    } else {
+        "Filtered · "
+    };
     let block = Block::default()
         .borders(Borders::ALL)
-        .title(format!("{focus}{title} · {sort} "));
+        .title(format!("{focus}{filter}{title} · {sort} "));
     if rows.is_empty() {
-        frame.render_widget(Paragraph::new("No observed activity").block(block), area);
+        let message = if selection.filter.is_empty() {
+            "No observed activity"
+        } else {
+            "No matching rows"
+        };
+        frame.render_widget(Paragraph::new(message).block(block), area);
         return;
     }
 
@@ -558,7 +641,8 @@ mod tests {
         });
         let mut dashboard = Dashboard::default();
         let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
-        for (width, height) in [(80, 24), (120, 40), (200, 50)] {
+        // The shared shell reserves four rows for navigation and shortcuts.
+        for (width, height) in [(80, 20), (80, 24), (120, 40), (200, 50)] {
             terminal.backend_mut().resize(width, height);
             let screen = draw(&mut terminal, &mut dashboard, &state, &cache);
             for expected in [
@@ -568,7 +652,8 @@ mod tests {
                 "$3.00",
                 "$299.00",
                 "1.0k tokens",
-                "N/A",
+                "Efficiency",
+                "Different windows",
                 "augment partial",
                 "$0.63",
                 "Projects",
@@ -640,5 +725,55 @@ mod tests {
         assert!(
             draw(&mut terminal, &mut dashboard, &state, &cache).contains("No observed activity")
         );
+    }
+
+    #[test]
+    fn focused_filters_keep_project_scope_and_handle_empty_results() {
+        let mut state = TestActivity(vec![
+            entry("quiet-3", "tokensave_read", 600),
+            entry("quiet-3", "tokensave_context", 200),
+            entry("bravo", "tokensave_context", 200),
+        ]);
+        let mut dashboard = Dashboard::default();
+        let mut terminal = Terminal::new(TestBackend::new(120, 40)).unwrap();
+        let input = |dashboard: &mut Dashboard, code| {
+            assert_eq!(
+                dashboard.handle_filter_key(KeyEvent::new(code, KeyModifiers::NONE)),
+                Some(true)
+            );
+        };
+        key(&mut dashboard, &mut state, KeyCode::Char('/'));
+        for ch in "Q-3".chars() {
+            input(&mut dashboard, KeyCode::Char(ch));
+        }
+        assert!(draw(&mut terminal, &mut dashboard, &state, &None).contains("Filter projects"));
+        input(&mut dashboard, KeyCode::Esc);
+        assert!(draw(&mut terminal, &mut dashboard, &state, &None).contains("bravo"));
+
+        key(&mut dashboard, &mut state, KeyCode::Char('/'));
+        for ch in "QUIET".chars() {
+            input(&mut dashboard, KeyCode::Char(ch));
+        }
+        input(&mut dashboard, KeyCode::Enter);
+        let screen = draw(&mut terminal, &mut dashboard, &state, &None);
+        assert!(screen.contains("Filtered · Projects"));
+        assert!(screen.contains("quiet-3"));
+        assert!(!screen.contains("bravo"));
+        assert!(screen.contains("80.0%"));
+        key(&mut dashboard, &mut state, KeyCode::Enter);
+        key(&mut dashboard, &mut state, KeyCode::Char('/'));
+        input(&mut dashboard, KeyCode::Char('z'));
+        input(&mut dashboard, KeyCode::Enter);
+        let screen = draw(&mut terminal, &mut dashboard, &state, &None);
+        assert!(screen.contains("Tools · quiet-3"));
+        assert!(screen.contains("No matching rows"));
+
+        key(&mut dashboard, &mut state, KeyCode::Char('/'));
+        input(&mut dashboard, KeyCode::Backspace);
+        input(&mut dashboard, KeyCode::Enter);
+        let screen = draw(&mut terminal, &mut dashboard, &state, &None);
+        assert!(screen.contains("tokensave_read"));
+        assert!(screen.contains("Filtered · Projects"));
+        assert!(!screen.contains("No matching rows"));
     }
 }

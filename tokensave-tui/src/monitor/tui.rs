@@ -1,6 +1,6 @@
 //! Ratatui rendering and Crossterm terminal lifecycle for `tokensave monitor`.
 
-use crossterm::event;
+use crossterm::event::{self, Event, KeyEvent};
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use std::io::{self, IsTerminal, Stdout};
@@ -58,11 +58,20 @@ fn run_event_loop(
 
         if event::poll(POLL_INTERVAL)? {
             loop {
-                let action = classify_event(&event::read()?);
-                if action == MonitorAction::Quit {
-                    return Ok(());
+                let event = event::read()?;
+                let filter_input = match event {
+                    Event::Key(key) => view.handle_filter_key(key),
+                    _ => None,
+                };
+                if let Some(changed) = filter_input {
+                    dirty |= changed;
+                } else {
+                    let action = classify_event(&event);
+                    if action == MonitorAction::Quit {
+                        return Ok(());
+                    }
+                    dirty |= view.apply_action(action, activity);
                 }
-                dirty |= view.apply_action(action, activity);
                 if !event::poll(std::time::Duration::ZERO)? {
                     break;
                 }
@@ -82,6 +91,10 @@ pub(crate) struct MonitorView {
 }
 
 impl MonitorView {
+    pub(crate) fn handle_filter_key(&mut self, key: KeyEvent) -> Option<bool> {
+        self.dashboard.handle_filter_key(key)
+    }
+
     pub(crate) fn refresh(&mut self, activity: &mut impl Activity) -> bool {
         let refresh = activity.refresh();
         let stale = refresh.is_err();
