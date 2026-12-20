@@ -2,10 +2,19 @@
 
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::widgets::{Block, Borders, Paragraph, Wrap};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Block, Paragraph};
+use time::OffsetDateTime;
 
 use super::input::MonitorAction;
 use crate::display::format_token_count;
+use crate::theme::{ASCII_BORDER, Theme};
+
+const SECONDS_PER_HOUR: u64 = 3_600;
+const SECONDS_PER_DAY: u64 = 86_400;
+const DETAIL_MIN_ROWS: u16 = 3;
+const SPARKLINE_LEVELS: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
+const ASCII_LEVELS: [char; 8] = ['_', '-', '~', ':', '=', '+', '*', '#'];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum HistoryRange {
@@ -69,10 +78,18 @@ pub struct HistoricalPerformance {
     pub p95_ms: Option<f64>,
 }
 
+/// A single plotted interval with the ledger's exclusive end.
+pub struct HistoricalBucket {
+    pub start_unix_seconds: u64,
+    pub end_unix_seconds_exclusive: u64,
+    pub usage: HistoricalUsage,
+}
+
 pub struct HistoryReport {
-    pub as_of_unix_seconds: u64,
+    pub start_unix_seconds: u64,
+    pub end_unix_seconds_exclusive: u64,
     pub bucket_seconds: u64,
-    pub buckets: Vec<HistoricalUsage>,
+    pub buckets: Vec<HistoricalBucket>,
     pub providers: Vec<HistoricalProvider>,
     pub models: Vec<HistoricalModel>,
     pub model_count: usize,
@@ -132,78 +149,53 @@ impl HistoryView {
         }
     }
 
-    pub(super) fn render(&mut self, frame: &mut Frame<'_>, area: Rect) {
-        let [header, chart, detail, footer] = Layout::vertical([
-            Constraint::Length(1),
-            Constraint::Length(area.height.saturating_sub(4).min(6)),
+    pub(super) fn render(&mut self, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
+        let chart = self.report.as_ref().map_or_else(
+            || {
+                let status = if self.unavailable {
+                    "History unavailable"
+                } else {
+                    "Loading history"
+                };
+                vec![Line::raw(status)]
+            },
+            |report| chart_lines(report, area.width, self.stale, theme),
+        );
+        let chart_height = u16::try_from(chart.len()).unwrap_or(u16::MAX);
+        let body_height = area.height.saturating_sub(2);
+        // Keep a scrollable breakdown when there is room for the entire chart.
+        let detail_height = if body_height.saturating_sub(chart_height) >= DETAIL_MIN_ROWS {
+            body_height - chart_height
+        } else {
+            0
+        };
+        let [header, chart_area, detail, footer] = Layout::vertical([
+            Constraint::Length(u16::from(area.height > 1)),
             Constraint::Min(0),
+            Constraint::Length(detail_height),
             Constraint::Length(1),
         ])
         .areas(area);
-        let title = format!("Monitor History · {}", self.range.label());
-        frame.render_widget(Paragraph::new(title), header);
-        frame.render_widget(
-            Paragraph::new("T Range · Tab Breakdown · ↑↓ Scroll · Esc Live"),
-            footer,
-        );
+        let title = format!("History | {} | Machine-wide", self.range.label());
+        frame.render_widget(Paragraph::new(title).style(theme.accent()), header);
+        let shortcuts = [
+            "T Range | Esc Live | Tab Breakdown | Up/Down",
+            "T Range | Esc Live | Tab View",
+            "T Range | Esc Live",
+            "T | Esc",
+        ]
+        .into_iter()
+        .find(|label| label.len() <= usize::from(footer.width))
+        .unwrap_or("Esc");
+        frame.render_widget(Paragraph::new(shortcuts).style(theme.accent()), footer);
+        frame.render_widget(Paragraph::new(chart), chart_area);
 
         let Some(report) = &self.report else {
-            let status = if self.unavailable {
-                "History unavailable"
-            } else {
-                "Loading history"
-            };
-            frame.render_widget(Paragraph::new(status), chart);
             return;
         };
-        let hours = (report.as_of_unix_seconds / 3_600) % 24;
-        let minutes = (report.as_of_unix_seconds / 60) % 60;
-        let cadence = match report.bucket_seconds {
-            3_600 => "1h bins".to_owned(),
-            seconds => format!("{}d bins", seconds / 86_400),
-        };
-        let freshness = if self.stale { "Stale since" } else { "Updated" };
-        let mut lines = vec![format!(
-            "{cadence} · older → newer · {freshness} {hours:02}:{minutes:02} UTC"
-        )];
-        for (label, values, format_peak) in [
-            (
-                "Est. USD",
-                report
-                    .buckets
-                    .iter()
-                    .map(|b| b.estimated_cost_usd)
-                    .collect(),
-                usd as fn(f64) -> String,
-            ),
-            (
-                "Reported USD",
-                report.buckets.iter().map(|b| b.reported_cost_usd).collect(),
-                usd,
-            ),
-            (
-                "Tokens",
-                report
-                    .buckets
-                    .iter()
-                    .map(|b| b.recorded_tokens.map(|n| n as f64))
-                    .collect(),
-                |n| format_token_count(n as u64),
-            ),
-        ] {
-            lines.push(chart_line(label, values, format_peak, chart.width));
+        if detail.is_empty() {
+            return;
         }
-        frame.render_widget(
-            Paragraph::new(lines.join("\n"))
-                .block(
-                    Block::default()
-                        .borders(Borders::TOP)
-                        .title(" . missing · 0 zero "),
-                )
-                .wrap(Wrap { trim: false }),
-            chart,
-        );
-
         let (heading, mut lines, total) = match self.breakdown {
             Breakdown::Providers => {
                 let rows: Vec<_> = report
@@ -212,9 +204,9 @@ impl HistoryView {
                     .map(|row| {
                         let cache = row
                             .cache_read_input_percent
-                            .map_or_else(String::new, |p| format!(" · {p:.1}% cached input"));
+                            .map_or_else(String::new, |p| format!(" | {p:.1}% cached input"));
                         format!(
-                            "{} · {}{cache}",
+                            "{} | {}{cache}",
                             sanitize(&row.name),
                             usage_summary(&row.usage)
                         )
@@ -228,7 +220,7 @@ impl HistoryView {
                     .iter()
                     .map(|row| {
                         format!(
-                            "{} / {} · {}",
+                            "{} / {} | {}",
                             sanitize(&row.provider),
                             sanitize(&row.model),
                             usage_summary(&row.usage)
@@ -243,7 +235,7 @@ impl HistoryView {
                     .iter()
                     .map(|row| {
                         format!(
-                            "{} · {} recorded calls · {} est. saved",
+                            "{} | {} recorded calls | {} est. saved",
                             sanitize(&row.name),
                             row.calls,
                             format_token_count(row.estimated_tokens_saved)
@@ -259,12 +251,12 @@ impl HistoryView {
                     .map(|row| {
                         let mean = row
                             .mean_ms
-                            .map_or_else(|| "—".to_owned(), |ms| format!("{ms:.2}"));
+                            .map_or_else(|| "--".to_owned(), |ms| format!("{ms:.2}"));
                         let p95 = row
                             .p95_ms
-                            .map_or_else(|| "—".to_owned(), |ms| format!("{ms:.2}"));
+                            .map_or_else(|| "--".to_owned(), |ms| format!("{ms:.2}"));
                         format!(
-                            "{} · {} · {} samples · mean {mean} ms · p95 {p95} ms",
+                            "{} | {} | {} samples | mean {mean} ms | p95 {p95} ms",
                             sanitize(&row.engine),
                             sanitize(&row.operation),
                             row.samples
@@ -272,7 +264,7 @@ impl HistoryView {
                     })
                     .collect();
                 (
-                    "Performance · global profile",
+                    "Performance | global profile",
                     rows,
                     report.performance.len(),
                 )
@@ -296,14 +288,17 @@ impl HistoryView {
             .take(self.visible_rows)
             .collect::<Vec<_>>();
         let heading = if total > shown {
-            format!(" {heading} · top {shown} of {total} ")
+            format!(" {heading} | top {shown} of {total} ")
         } else {
             format!(" {heading} ")
         };
-        frame.render_widget(
-            Paragraph::new(visible.join("\n")).block(Block::bordered().title(heading)),
-            detail,
-        );
+        let block = Block::bordered().title(Line::styled(heading, theme.accent()));
+        let block = if matches!(theme, Theme::Monochrome) {
+            block.border_set(ASCII_BORDER)
+        } else {
+            block
+        };
+        frame.render_widget(Paragraph::new(visible.join("\n")).block(block), detail);
     }
 }
 
@@ -322,34 +317,295 @@ fn sanitize(label: &str) -> String {
 fn usage_summary(usage: &HistoricalUsage) -> String {
     let tokens = usage
         .recorded_tokens
-        .map_or_else(|| "—".to_owned(), format_token_count);
-    let estimated = usage.estimated_cost_usd.map_or_else(|| "—".to_owned(), usd);
-    let reported = usage.reported_cost_usd.map_or_else(|| "—".to_owned(), usd);
-    format!("{tokens} tokens · {estimated} est. · {reported} reported")
+        .map_or_else(|| "--".to_owned(), format_token_count);
+    let estimated = usage
+        .estimated_cost_usd
+        .map_or_else(|| "--".to_owned(), usd);
+    let reported = usage.reported_cost_usd.map_or_else(|| "--".to_owned(), usd);
+    format!("{tokens} tokens | {estimated} est. | {reported} reported")
 }
 
-fn chart_line(
-    label: &str,
-    values: Vec<Option<f64>>,
-    format_peak: impl Fn(f64) -> String,
+fn chart_lines(
+    report: &HistoryReport,
     width: u16,
-) -> String {
-    const LEVELS: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
-    let Some(peak) = values.iter().flatten().copied().reduce(f64::max) else {
-        return format!("{label:<13} No recorded data");
+    stale: bool,
+    theme: Theme,
+) -> Vec<Line<'static>> {
+    let width = usize::from(width).max(1);
+    let mut lines = vec![Line::styled("Recorded ledger observations", theme.accent())];
+
+    let last = report.buckets.last();
+    let partial = last.is_some_and(|bucket| {
+        bucket
+            .end_unix_seconds_exclusive
+            .saturating_sub(bucket.start_unix_seconds)
+            < report.bucket_seconds
+    });
+    let legend = if partial {
+        ". missing | 0 zero | * partial last bin"
+    } else {
+        ". missing | 0 zero"
     };
-    let peak_text = format!("peak {}", format_peak(peak));
-    if 16 + values.len() + peak_text.len() > usize::from(width) {
-        return format!("{label:<13} {peak_text}");
+
+    for (label, values, format_peak) in [
+        (
+            "Est. USD",
+            report
+                .buckets
+                .iter()
+                .map(|b| b.usage.estimated_cost_usd)
+                .collect::<Vec<_>>(),
+            usd as fn(f64) -> String,
+        ),
+        (
+            "Reported USD",
+            report
+                .buckets
+                .iter()
+                .map(|b| b.usage.reported_cost_usd)
+                .collect(),
+            usd,
+        ),
+        (
+            "Tokens",
+            report
+                .buckets
+                .iter()
+                .map(|b| b.usage.recorded_tokens.map(|n| n as f64))
+                .collect(),
+            |n| format_token_count(n as u64),
+        ),
+    ] {
+        plot(&mut lines, label, &values, format_peak, width, theme);
     }
+
+    lines.push(Line::raw(legend));
+    if let Some((first, last)) = report.buckets.first().zip(last) {
+        interval(
+            &mut lines,
+            "First UTC",
+            first.start_unix_seconds,
+            first.end_unix_seconds_exclusive,
+            width,
+        );
+        let label = if partial { "Last UTC*" } else { "Last UTC" };
+        interval(
+            &mut lines,
+            label,
+            last.start_unix_seconds,
+            last.end_unix_seconds_exclusive,
+            width,
+        );
+    } else {
+        interval(
+            &mut lines,
+            "Range UTC",
+            report.start_unix_seconds,
+            report.end_unix_seconds_exclusive,
+            width,
+        );
+    }
+
+    lines.extend([
+        Line::raw("Historical coverage: unmeasured"),
+        Line::raw("May include cumulative snapshots"),
+    ]);
+    let cadence = match report.bucket_seconds {
+        SECONDS_PER_HOUR => "1h bins".to_owned(),
+        seconds => format!("{}d bins", seconds / SECONDS_PER_DAY),
+    };
+    let freshness = if stale { "Stale since" } else { "Updated" };
+    let updated = utc_stamp(report.end_unix_seconds_exclusive.saturating_sub(1));
+    lines.push(Line::raw(format!("{cadence} | {freshness} {updated} UTC")));
+    lines
+}
+
+fn interval(lines: &mut Vec<Line<'static>>, label: &str, start: u64, end: u64, width: usize) {
+    let start = utc_stamp(start);
+    let end = utc_stamp(end);
+    let interval = format!("{label} {start} ..< {end}");
+    if interval.len() <= width {
+        lines.push(Line::raw(interval));
+    } else {
+        lines.push(Line::raw(format!("{label} {start}")));
+        lines.push(Line::raw(format!("  ..< {end}")));
+    }
+}
+
+fn utc_stamp(seconds: u64) -> String {
+    let Some(utc) = i64::try_from(seconds)
+        .ok()
+        .and_then(|seconds| OffsetDateTime::from_unix_timestamp(seconds).ok())
+    else {
+        return format!("{seconds}s Unix");
+    };
+    let mut stamp = format!("{} {:02}:{:02}", utc.date(), utc.hour(), utc.minute());
+    if utc.second() != 0 {
+        use std::fmt::Write as _;
+        let _ = write!(stamp, ":{:02}", utc.second());
+    }
+    stamp
+}
+
+fn plot(
+    lines: &mut Vec<Line<'static>>,
+    label: &str,
+    values: &[Option<f64>],
+    format_peak: impl Fn(f64) -> String,
+    width: usize,
+    theme: Theme,
+) {
+    let Some(peak) = values.iter().flatten().copied().reduce(f64::max) else {
+        lines.push(Line::raw(format!("{label}: No recorded data")));
+        return;
+    };
+    let levels = if matches!(theme, Theme::Monochrome) {
+        ASCII_LEVELS
+    } else {
+        SPARKLINE_LEVELS
+    };
     let scale = peak.max(f64::EPSILON);
-    let chart: String = values
-        .into_iter()
+    let chart: Vec<char> = values
+        .iter()
         .map(|value| match value {
             None => '.',
-            Some(value) if value <= 0.0 => '0',
-            Some(value) => LEVELS[((value / scale) * 7.0).round().clamp(0.0, 7.0) as usize],
+            Some(value) if *value <= 0.0 => '0',
+            Some(value) => {
+                let top = (levels.len() - 1) as f64;
+                levels[((value / scale) * top).round().clamp(0.0, top) as usize]
+            }
         })
         .collect();
-    format!("{label:<13} {chart}  {peak_text}")
+    let caption = format!("{label} peak {}", format_peak(peak));
+    if caption.len() + 2 + chart.len() <= width {
+        let chart: String = chart.into_iter().collect();
+        lines.push(Line::from(vec![
+            Span::raw(format!("{caption}  ")),
+            Span::styled(chart, theme.chart()),
+        ]));
+    } else {
+        lines.push(Line::raw(caption));
+        lines.extend(
+            chart
+                .chunks(width)
+                .map(|row| Line::styled(row.iter().collect::<String>(), theme.chart())),
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+    use ratatui::style::Color;
+
+    use super::*;
+
+    #[test]
+    fn lifetime_history_keeps_bounds_scope_and_all_points_in_a_compact_view() {
+        const START: u64 = 1_742_342_400; // 2025-03-19 00:00 UTC
+        const END: u64 = 1_760_087_554; // 2025-10-10 09:12:34 UTC (exclusive)
+        const BUCKET_SECONDS: u64 = 7 * SECONDS_PER_DAY;
+        let buckets = (0..30)
+            .map(|index| {
+                let start = START + index * BUCKET_SECONDS;
+                let estimated = match index % 3 {
+                    0 => Some(12.34),
+                    1 => None,
+                    _ => Some(0.0),
+                };
+                HistoricalBucket {
+                    start_unix_seconds: start,
+                    end_unix_seconds_exclusive: (start + BUCKET_SECONDS).min(END),
+                    usage: HistoricalUsage {
+                        recorded_tokens: Some(5_000),
+                        estimated_cost_usd: estimated,
+                        reported_cost_usd: Some(4.0),
+                    },
+                }
+            })
+            .collect();
+        let mut view = HistoryView {
+            range: HistoryRange::Lifetime,
+            report: Some(HistoryReport {
+                start_unix_seconds: START,
+                end_unix_seconds_exclusive: END,
+                bucket_seconds: BUCKET_SECONDS,
+                buckets,
+                providers: vec![
+                    HistoricalProvider {
+                        name: "claude".into(),
+                        usage: HistoricalUsage {
+                            estimated_cost_usd: Some(12.34),
+                            ..Default::default()
+                        },
+                        cache_read_input_percent: Some(20.0),
+                    },
+                    HistoricalProvider {
+                        name: "pi".into(),
+                        usage: HistoricalUsage {
+                            reported_cost_usd: Some(4.0),
+                            ..Default::default()
+                        },
+                        cache_read_input_percent: None,
+                    },
+                ],
+                models: vec![],
+                model_count: 0,
+                tools: vec![],
+                tool_count: 0,
+                performance: vec![],
+            }),
+            ..HistoryView::default()
+        };
+
+        // These are the content sizes available below the shell in 48×24 and 80×24.
+        for (width, theme, peak) in [(48, Theme::Monochrome, '#'), (80, Theme::TrueColor, '█')] {
+            let mut terminal = Terminal::new(TestBackend::new(width, 20)).unwrap();
+            terminal
+                .draw(|frame| view.render(frame, frame.area(), theme))
+                .unwrap();
+            let buffer = terminal.backend().buffer();
+            let screen = buffer
+                .content()
+                .chunks(usize::from(width))
+                .map(|row| row.iter().map(|cell| cell.symbol()).collect::<String>())
+                .collect::<Vec<_>>()
+                .join("\n");
+
+            let plot = format!("{peak}.0").repeat(10);
+            for expected in [
+                "Machine-wide",
+                "Recorded ledger observations",
+                "Historical coverage: unmeasured",
+                "May include cumulative snapshots",
+                "First UTC 2025-03-19 00:00 ..< 2025-03-26 00:00",
+                "Last UTC* 2025-10-08 00:00",
+                "..< 2025-10-10 09:12:34",
+                "* partial last bin",
+                "Est. USD peak $12.34",
+                "Reported USD peak $4.00",
+                plot.as_str(),
+                "T Range | Esc Live",
+                "claude",
+                "pi |",
+            ] {
+                assert!(
+                    screen.contains(expected),
+                    "missing {expected} at {width}\n{screen}"
+                );
+            }
+            let plot_cell = buffer
+                .content()
+                .iter()
+                .find(|cell| cell.symbol().starts_with(peak))
+                .unwrap();
+            let foreground = if width == 48 {
+                Color::Reset
+            } else {
+                Color::Rgb(67, 158, 174)
+            };
+            assert_eq!(plot_cell.fg, foreground);
+        }
+    }
 }

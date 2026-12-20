@@ -159,8 +159,10 @@ In the Ratatui Monitor, press `H` for historical charts, `T` to cycle Today, 7 d
 lifetime, and `Tab` to switch between provider, model, tool and performance
 breakdowns. Press `Esc` to return to live activity. Today uses UTC hours.
 The 7- and 30-day views include the current UTC calendar day. Lifetime starts
-at the earliest recorded turn or savings entry and uses wider whole-day buckets
-when needed to stay within 30 points.
+on the UTC day of the earliest recorded turn or savings entry and uses wider
+whole-day buckets when needed to stay within 30 points. The chart labels the
+first and last bucket boundaries in UTC. `..<` marks an exclusive end, and an
+asterisk marks a final bucket shorter than the selected cadence.
 
 Both interactive monitors require a terminal. The explicit `tokensave tui`
 commands require the default `tui` feature.
@@ -186,8 +188,9 @@ Historical tokens sum the counts recorded by the importers, including cached
 reads and writes. The ledger assigns cumulative observations to their recorded
 timestamps. A chart point can include a cumulative snapshot rather than usage
 measured during that bucket. Claude, Codex and Antigravity USD is estimated from
-model pricing. Pi and Augment USD comes from their local reports and has the
-coverage shown in the provider panel. Droid credits and Copilot AIU stay in
+model pricing. Pi and Augment USD comes from their local reports. History
+labels the machine-wide ledger observations and shows historical coverage as
+unmeasured. The live provider panel describes coverage for its own windows. Droid credits and Copilot AIU stay in
 their original units in the accounting panel. Claude and Codex cached-input
 share is cached read tokens divided by recorded uncached input, cache reads and
 cache writes. Request-level cache hit rates are unavailable.

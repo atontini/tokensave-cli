@@ -85,8 +85,8 @@ pub(super) mod live {
     use super::HistorySnapshot;
     use crate::global_db::{UsageRange, UsageTotals};
     use tokensave_tui::{
-        HistoricalModel, HistoricalPerformance, HistoricalProvider, HistoricalTool,
-        HistoricalUsage, HistoryRange, HistoryReport,
+        HistoricalBucket, HistoricalModel, HistoricalPerformance, HistoricalProvider,
+        HistoricalTool, HistoricalUsage, HistoryRange, HistoryReport,
     };
     use tokio::sync::{mpsc, watch};
 
@@ -127,12 +127,17 @@ pub(super) mod live {
     fn to_view(snapshot: HistorySnapshot) -> HistoryReport {
         let history = snapshot.usage;
         HistoryReport {
-            as_of_unix_seconds: history.end_unix_seconds_exclusive.saturating_sub(1),
+            start_unix_seconds: history.start_unix_seconds,
+            end_unix_seconds_exclusive: history.end_unix_seconds_exclusive,
             bucket_seconds: history.bucket_seconds,
             buckets: history
                 .buckets
                 .into_iter()
-                .map(|bucket| usage(bucket.usage))
+                .map(|bucket| HistoricalBucket {
+                    start_unix_seconds: bucket.start_unix_seconds,
+                    end_unix_seconds_exclusive: bucket.end_unix_seconds_exclusive,
+                    usage: usage(bucket.usage),
+                })
                 .collect(),
             providers: history
                 .providers

@@ -309,7 +309,7 @@ pub fn run_app<A: Activity>(
             session.terminal.draw(|frame| {
                 if let Some(content) = navigation.render(frame, theme) {
                     if let Some(feed) = &activity {
-                        monitor.render(frame, content, feed);
+                        monitor.render(frame, content, feed, theme);
                     } else if let Some(error) = &monitor_error {
                         frame.render_widget(
                             Paragraph::new(format!("{error}\nEnter  Retry"))

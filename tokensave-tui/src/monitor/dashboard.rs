@@ -9,6 +9,7 @@ use ratatui::widgets::{Block, Borders, Paragraph, Row, Table, TableState, Wrap};
 use super::history::HistoryView;
 use super::input::MonitorAction;
 use crate::display::{format_number, format_token_count};
+use crate::theme::Theme;
 use crate::{AccountingReport, Activity, ActivityRow, CoverageState};
 
 const MAX_FILTER_CHARS: usize = 64;
@@ -169,6 +170,7 @@ impl Dashboard {
         area: Rect,
         state: &impl Activity,
         report: Option<&AccountingReport>,
+        theme: Theme,
     ) {
         if area.is_empty() {
             return;
@@ -198,7 +200,7 @@ impl Dashboard {
             return;
         }
         if self.history.open {
-            self.history.render(frame, area);
+            self.history.render(frame, area, theme);
             return;
         }
 
@@ -597,7 +599,9 @@ mod tests {
         cache: &Option<AccountingReport>,
     ) -> String {
         terminal
-            .draw(|frame| dashboard.render(frame, frame.area(), state, cache.as_ref()))
+            .draw(|frame| {
+                dashboard.render(frame, frame.area(), state, cache.as_ref(), Theme::TrueColor)
+            })
             .unwrap();
         let buf = terminal.backend().buffer();
         (0..buf.area().height)
@@ -787,7 +791,9 @@ mod tests {
 
     #[test]
     fn history_renders_separate_metrics_and_switches_range_at_shell_size() {
-        use crate::{HistoricalPerformance, HistoricalUsage, HistoryRange, HistoryReport};
+        use crate::{
+            HistoricalBucket, HistoricalPerformance, HistoricalUsage, HistoryRange, HistoryReport,
+        };
 
         let mut state = TestActivity::default();
         let mut dashboard = Dashboard::default();
@@ -795,17 +801,26 @@ mod tests {
         key(&mut dashboard, &mut state, KeyCode::Char('h'));
         assert!(draw(&mut terminal, &mut dashboard, &state, &None).contains("Loading history"));
         dashboard.history.report = Some(HistoryReport {
-            as_of_unix_seconds: 7_200,
+            start_unix_seconds: 0,
+            end_unix_seconds_exclusive: 7_200,
             bucket_seconds: 3_600,
             buckets: vec![
-                HistoricalUsage {
-                    recorded_tokens: Some(5_000),
-                    estimated_cost_usd: Some(2.0),
-                    ..Default::default()
+                HistoricalBucket {
+                    start_unix_seconds: 0,
+                    end_unix_seconds_exclusive: 3_600,
+                    usage: HistoricalUsage {
+                        recorded_tokens: Some(5_000),
+                        estimated_cost_usd: Some(2.0),
+                        ..Default::default()
+                    },
                 },
-                HistoricalUsage {
-                    reported_cost_usd: Some(4.0),
-                    ..Default::default()
+                HistoricalBucket {
+                    start_unix_seconds: 3_600,
+                    end_unix_seconds_exclusive: 7_200,
+                    usage: HistoricalUsage {
+                        reported_cost_usd: Some(4.0),
+                        ..Default::default()
+                    },
                 },
             ],
             providers: Vec::new(),

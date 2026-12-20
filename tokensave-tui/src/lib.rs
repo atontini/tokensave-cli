@@ -9,8 +9,8 @@ mod theme;
 
 pub use app::{View, run_app};
 pub use monitor::history::{
-    HistoricalModel, HistoricalPerformance, HistoricalProvider, HistoricalTool, HistoricalUsage,
-    HistoryRange, HistoryReport,
+    HistoricalBucket, HistoricalModel, HistoricalPerformance, HistoricalProvider, HistoricalTool,
+    HistoricalUsage, HistoryRange, HistoryReport,
 };
 pub use monitor::run;
 

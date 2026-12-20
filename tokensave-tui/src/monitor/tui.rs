@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use super::dashboard::Dashboard;
 use super::input::{MonitorAction, classify_event};
 use crate::terminal::TerminalSession;
+use crate::theme::Theme;
 use crate::{AccountingReport, Activity, HistoryRange};
 
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
@@ -47,12 +48,13 @@ fn run_event_loop(
     is_cancelled: impl Fn() -> bool,
 ) -> io::Result<()> {
     let mut view = MonitorView::default();
+    let theme = Theme::detect();
     let mut dirty = true;
 
     while !is_cancelled() {
         dirty |= view.refresh(activity);
         if dirty {
-            terminal.draw(|frame| view.render(frame, frame.area(), activity))?;
+            terminal.draw(|frame| view.render(frame, frame.area(), activity, theme))?;
             dirty = false;
         }
 
@@ -147,9 +149,10 @@ impl MonitorView {
         frame: &mut ratatui::Frame<'_>,
         area: ratatui::layout::Rect,
         activity: &impl Activity,
+        theme: Theme,
     ) {
         self.dashboard
-            .render(frame, area, activity, self.report.as_ref());
+            .render(frame, area, activity, self.report.as_ref(), theme);
     }
 
     pub(crate) fn apply_action(
