@@ -115,7 +115,7 @@ impl AgentIntegration for ClaudeIntegration {
     }
 
     fn healthcheck(&self, dc: &mut DoctorCounters, ctx: &HealthcheckContext) {
-        crate::agent_note!("\n\x1b[1mClaude Code integration\x1b[0m");
+        dc.agent_heading("Claude Code integration");
         doctor_check_claude_json(dc, &ctx.home);
         doctor_check_settings_json(dc, &ctx.home);
         doctor_check_claude_md(dc, &ctx.home);
@@ -1343,7 +1343,7 @@ fn doctor_check_claude_md(dc: &mut DoctorCounters, home: &Path) {
 
 /// Clean up local project config (.mcp.json and settings.local.json).
 fn doctor_check_local_config(dc: &mut DoctorCounters, project_path: &Path) {
-    crate::agent_note!("\n\x1b[1mLocal config\x1b[0m");
+    dc.agent_heading("Local config");
     let mut local_cleaned = false;
 
     let mcp_json_path = project_path.join(".mcp.json");

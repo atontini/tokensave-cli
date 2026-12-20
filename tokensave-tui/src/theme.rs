@@ -74,4 +74,24 @@ impl Theme {
             Self::Ansi16 | Self::Monochrome => self.accent().add_modifier(Modifier::REVERSED),
         }
     }
+
+    pub(crate) fn success(self) -> Style {
+        self.status(Color::Rgb(126, 214, 160), 114)
+    }
+
+    pub(crate) fn warning(self) -> Style {
+        self.status(Color::Rgb(229, 184, 92), 179)
+    }
+
+    pub(crate) fn error(self) -> Style {
+        self.status(Color::Rgb(242, 139, 130), 210)
+    }
+
+    fn status(self, rgb: Color, ansi: u8) -> Style {
+        match self {
+            Self::TrueColor => Style::default().fg(rgb),
+            Self::Ansi256 => Style::default().fg(Color::Indexed(ansi)),
+            Self::Ansi16 | Self::Monochrome => Style::default(),
+        }
+    }
 }

@@ -246,7 +246,7 @@ impl AgentIntegration for CopilotIntegration {
     }
 
     fn healthcheck(&self, dc: &mut DoctorCounters, ctx: &HealthcheckContext) {
-        crate::agent_note!("\n\x1b[1mGitHub Copilot integration\x1b[0m");
+        dc.agent_heading("GitHub Copilot integration");
         let project_configured = self.healthcheck_project(dc, ctx);
         let mut configured = 0usize;
         for surface in copilot_surfaces(&ctx.home) {

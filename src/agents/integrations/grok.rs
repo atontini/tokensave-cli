@@ -73,7 +73,7 @@ impl AgentIntegration for GrokIntegration {
     }
 
     fn healthcheck(&self, dc: &mut DoctorCounters, ctx: &HealthcheckContext) {
-        crate::agent_note!("\n\x1b[1mGrok Build integration\x1b[0m");
+        dc.agent_heading("Grok Build integration");
         let grok_dir = ctx.home.join(".grok");
         let config_path = grok_dir.join("config.toml");
         doctor_check_config(dc, &config_path);

@@ -106,7 +106,7 @@ impl AgentIntegration for RooCodeIntegration {
     }
 
     fn healthcheck(&self, dc: &mut DoctorCounters, ctx: &HealthcheckContext) {
-        crate::agent_note!("\n\x1b[1mRoo Code integration\x1b[0m");
+        dc.agent_heading("Roo Code integration");
         doctor_check_settings(dc, &ctx.home);
     }
 

@@ -646,6 +646,12 @@ async fn run(cli: Cli) -> tokensave::errors::Result<()> {
     {
         return tokensave::status_report::write_snapshot(path.clone()).await;
     }
+    if let Commands::Tui {
+        view: Some(cli::TuiView::Doctor { json: true }),
+    } = &command
+    {
+        return tokensave::doctor::write_snapshot().await;
+    }
 
     let interactive = match &command {
         Commands::Tui { view } => {
@@ -2433,6 +2439,7 @@ fn run_tui(view: cli::TuiView) -> io::Result<()> {
         cli::TuiView::Overview => (tokensave_tui::View::Overview, None),
         cli::TuiView::Monitor => (tokensave_tui::View::Monitor, None),
         cli::TuiView::Status { path, .. } => (tokensave_tui::View::Status, path),
+        cli::TuiView::Doctor { .. } => (tokensave_tui::View::Doctor, None),
     };
     tokensave::monitor::run_app_for_project(view, project)
 }
@@ -2441,6 +2448,7 @@ fn run_tui(view: cli::TuiView) -> io::Result<()> {
 fn run_tui(view: cli::TuiView) -> io::Result<()> {
     let snapshot = match view {
         cli::TuiView::Status { .. } => "tokensave tui status --json",
+        cli::TuiView::Doctor { .. } => "tokensave tui doctor --json",
         _ => "tokensave monitor --json",
     };
     Err(io::Error::new(

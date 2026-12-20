@@ -32,8 +32,9 @@ pub fn run_app_for_project(view: View, project: Option<String>) -> io::Result<()
         } else {
             None
         };
-    // Dropping the set at terminal exit aborts the single pending Status load.
+    // One load per view. Dropping the sets at terminal exit aborts the tasks.
     let mut status_load = tokio::task::JoinSet::new();
+    let mut doctor_load = tokio::task::JoinSet::new();
     tokensave_tui::run_app(
         view,
         || match initial_activity.take() {
@@ -48,6 +49,16 @@ pub fn run_app_for_project(view: View, project: Option<String>) -> io::Result<()
                 Ok(Ok(report)) => Ok(report.into()),
                 Ok(Err(error)) => Err(error.to_string()),
                 Err(error) => Err(format!("Project status task failed: {error}")),
+            })
+        },
+        || {
+            if doctor_load.is_empty() {
+                doctor_load.spawn(crate::doctor::collect_read_only());
+            }
+            doctor_load.try_join_next().map(|result| {
+                result
+                    .map(crate::doctor::DoctorReport::into_tui)
+                    .map_err(|error| format!("Doctor task failed: {error}"))
             })
         },
         crate::cancel::is_requested,

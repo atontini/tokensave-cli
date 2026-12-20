@@ -98,7 +98,7 @@ impl AgentIntegration for ClineIntegration {
     }
 
     fn healthcheck(&self, dc: &mut DoctorCounters, ctx: &HealthcheckContext) {
-        crate::agent_note!("\n\x1b[1mCline integration\x1b[0m");
+        dc.agent_heading("Cline integration");
         doctor_check_settings(dc, &ctx.home);
     }
 

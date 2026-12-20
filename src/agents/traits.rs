@@ -3,6 +3,9 @@
 // ---------------------------------------------------------------------------
 
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
+
+use crate::doctor::{CheckStatus, DoctorCheck, DoctorSection};
 
 /// A CLI agent that can be configured to use tokensave via MCP.
 pub trait AgentIntegration {
@@ -125,6 +128,7 @@ pub struct DoctorCounters {
     pub warnings: u32,
     pub(crate) read_only: bool,
     pub(crate) live_mcp: bool,
+    pub(crate) sections: Option<Mutex<Vec<DoctorSection>>>,
 }
 
 impl DoctorCounters {
@@ -132,17 +136,57 @@ impl DoctorCounters {
         Self::default()
     }
     pub fn pass(&self, msg: &str) {
-        eprintln!("  \x1b[32m✔\x1b[0m {msg}");
+        self.emit(CheckStatus::Passed, "  \x1b[32m✔\x1b[0m ", msg);
     }
     pub fn fail(&mut self, msg: &str) {
-        eprintln!("  \x1b[31m✘\x1b[0m {msg}");
+        self.emit(CheckStatus::Failed, "  \x1b[31m✘\x1b[0m ", msg);
         self.issues += 1;
     }
     pub fn warn(&mut self, msg: &str) {
-        eprintln!("  \x1b[33m!\x1b[0m {msg}");
+        self.emit(CheckStatus::Warning, "  \x1b[33m!\x1b[0m ", msg);
         self.warnings += 1;
     }
     pub fn info(&self, msg: &str) {
-        eprintln!("    {msg}");
+        self.emit(CheckStatus::Info, "    ", msg);
+    }
+
+    pub(crate) fn skipped(&self, msg: &str) {
+        self.emit(CheckStatus::Skipped, "    ", msg);
+    }
+
+    pub(crate) fn heading(&self, title: &str) {
+        if let Some(sections) = &self.sections {
+            sections
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(DoctorSection {
+                    title: title.into(),
+                    checks: Vec::new(),
+                });
+        } else {
+            eprintln!("\n\x1b[1m{title}\x1b[0m");
+        }
+    }
+
+    pub(crate) fn agent_heading(&self, title: &str) {
+        if self.sections.is_some() {
+            self.info(title);
+        } else {
+            crate::agent_note!("\n\x1b[1m{title}\x1b[0m");
+        }
+    }
+
+    fn emit(&self, status: CheckStatus, prefix: &str, message: &str) {
+        if let Some(sections) = &self.sections {
+            let mut sections = sections.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(section) = sections.last_mut() {
+                section.checks.push(DoctorCheck {
+                    status,
+                    message: message.into(),
+                });
+            }
+        } else {
+            eprintln!("{prefix}{message}");
+        }
     }
 }

@@ -73,7 +73,7 @@ impl AgentIntegration for KimiIntegration {
     }
 
     fn healthcheck(&self, dc: &mut DoctorCounters, ctx: &HealthcheckContext) {
-        crate::agent_note!("\n\x1b[1mKimi CLI integration\x1b[0m");
+        dc.agent_heading("Kimi CLI integration");
         let kimi_dir = ctx.home.join(".kimi");
         doctor_check_mcp(dc, &kimi_dir.join("mcp.json"));
         doctor_check_prompt(dc, &kimi_dir);

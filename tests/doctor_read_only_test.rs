@@ -15,9 +15,9 @@ mod constants {
     pub(super) const VACUUM_CANDIDATE_BYTES: i64 = 128 * 1024;
 }
 
-fn run_doctor(home: &Path, project: &Path, config_dir: &Path) -> Output {
+fn run_doctor(home: &Path, project: &Path, config_dir: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_tokensave"))
-        .args(["doctor", "--read-only"])
+        .args(args)
         .current_dir(project)
         .env(constants::TEST_HOME_ENV, home)
         .env(constants::USER_CONFIG_DIR_ENV, config_dir)
@@ -100,7 +100,7 @@ async fn read_only_doctor_preserves_database_and_settings_files() {
     drop(registry);
 
     let before = snapshot(temp.path());
-    let output = run_doctor(&home, &project, &config_dir);
+    let output = run_doctor(&home, &project, &config_dir, &["doctor", "--read-only"]);
     let report = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{report}");
     assert!(report.contains("Index found:"), "{report}");
@@ -112,6 +112,47 @@ async fn read_only_doctor_preserves_database_and_settings_files() {
     assert!(report.contains("Settings:"), "{report}");
     assert!(report.contains("Network probes skipped"), "{report}");
     assert_eq!(snapshot(temp.path()), before);
+
+    let output = run_doctor(&home, &project, &config_dir, &["tui", "doctor", "--json"]);
+    assert!(output.status.success());
+    assert!(
+        output.stderr.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let json: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("parse diagnostics");
+    let checks: Vec<_> = json["sections"]
+        .as_array()
+        .expect("diagnostic sections")
+        .iter()
+        .flat_map(|section| section["checks"].as_array().expect("section checks"))
+        .collect();
+    for (status, prefix) in [
+        ("passed", "Index found:"),
+        ("passed", "DB size:"),
+        ("skipped", "Stale project inspection and cleanup skipped"),
+        ("skipped", "Network probes skipped"),
+    ] {
+        assert!(
+            checks.iter().any(|check| {
+                check["status"] == status
+                    && check["message"]
+                        .as_str()
+                        .is_some_and(|message| message.starts_with(prefix))
+            }),
+            "{status} {prefix}: {json}"
+        );
+    }
+    assert!(
+        checks.iter().any(|check| {
+            check["message"]
+                .as_str()
+                .is_some_and(|message| message.contains("Settings:"))
+        }),
+        "{json}"
+    );
+    assert_eq!(snapshot(temp.path()), before);
 }
 
 #[test]
@@ -120,11 +161,18 @@ fn read_only_doctor_does_not_create_missing_user_state() {
     let home = temp.path();
     let config_dir = home.join("missing-config");
     let before = snapshot(home);
-    let output = run_doctor(home, home, &config_dir);
+    let output = run_doctor(home, home, &config_dir, &["doctor", "--read-only"]);
     assert!(
         output.status.success(),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
+    assert_eq!(snapshot(home), before);
+
+    let output = run_doctor(home, home, &config_dir, &["tui", "doctor"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("tokensave tui doctor --json"), "{stderr}");
     assert_eq!(snapshot(home), before);
 }

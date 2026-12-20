@@ -151,7 +151,7 @@ impl AgentIntegration for PlankIntegration {
     }
 
     fn healthcheck(&self, dc: &mut DoctorCounters, ctx: &HealthcheckContext) {
-        crate::agent_note!("\n\x1b[1mPlank integration\x1b[0m");
+        dc.agent_heading("Plank integration");
         doctor_check_settings(dc, &ctx.home);
     }
 

@@ -194,7 +194,7 @@ impl AgentIntegration for KiroIntegration {
     }
 
     fn healthcheck(&self, dc: &mut DoctorCounters, ctx: &HealthcheckContext) {
-        crate::agent_note!("\n\x1b[1mKiro integration\x1b[0m");
+        dc.agent_heading("Kiro integration");
         let global_server = doctor_check_mcp_config(dc, &ctx.home);
         doctor_check_workspace_mcp_override(
             dc,

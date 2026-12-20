@@ -64,8 +64,9 @@ tokensave purge [--dry-run] [--yes] [--local | --project PATH | --all-projects] 
 tokensave wipe --all               # Preview tracked projects and the global database before wiping
 tokensave serve [--idle-timeout-secs N] [--watch]   # Start MCP server (N: exit after N idle seconds; --watch: opt-in filesystem watcher)
 tokensave servers [--json]         # List running servers and the index each one holds
-tokensave tui [overview|monitor|status]  # Open the Ratatui app or choose a view
+tokensave tui [overview|monitor|status|doctor]  # Open the Ratatui app or choose a view
 tokensave tui status [PATH] [--json]     # Inspect an existing index
+tokensave tui doctor [--json]            # Inspect installation health
 tokensave monitor                  # Live dashboard for activity across projects
 tokensave monitor --json [--project NAME] [--limit N] [--range today|7d|30d|lifetime]
 tokensave memory [--clean]         # Per-instance RSS report for all tokensave processes
@@ -99,7 +100,7 @@ tokensave scip-compare --index <file.scip> [--rebase-root] [--project P]  # Expe
 
 `tokensave tui` opens Overview. Run `tokensave tui monitor` to open Usage → Monitor
 or `tokensave tui status [PATH]` to open Overview → Status directly. Press `1` for
-Overview, `3` for Usage, `[` or `]` to switch views within a section, `Ctrl+P` to
+Overview, `3` for Usage, `5` for System, `[` or `]` to switch views within a section, `Ctrl+P` to
 choose a view, and `?` for keyboard help. Interactive views require a terminal
 and a build with the default `tui` feature enabled.
 
@@ -118,6 +119,18 @@ the graph statistics and distributions plus `project_root`, `checkout_branch`,
 `commits_since_index_update`. Branch and commit values may be null when
 unavailable. The snapshot works without a terminal or the `tui` feature, and a
 missing index returns an error on stderr.
+
+Run `tokensave tui doctor` to open System → Doctor. Use the arrow keys to select
+a diagnostic group, `Enter` to open and scroll its findings, `Esc` to go back,
+and `R` to rerun the checks. The findings include suggested commands when
+available. Doctor uses the same checks as `tokensave doctor --read-only`.
+Database maintenance, live MCP handshakes, and network probes are outside this
+view's scope.
+
+`tokensave tui doctor --json` returns one report in any build. The report
+includes issue and warning counts and diagnostic sections whose checks have
+`status` and `message` fields. A completed report exits successfully even when
+the checks find issues.
 
 `tokensave wipe --all` uses the displayed global database to look up tracked
 projects. After you confirm with `go!`, it wipes those project indexes and

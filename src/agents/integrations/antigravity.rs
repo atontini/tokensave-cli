@@ -394,7 +394,7 @@ impl AgentIntegration for AntigravityIntegration {
     }
 
     fn healthcheck(&self, dc: &mut DoctorCounters, ctx: &HealthcheckContext) {
-        print_doctor_heading();
+        print_doctor_heading(dc);
         let project_ok = inspect_project_registration(ctx)
             .is_some_and(|(path, outcome)| report_project_registration(dc, ctx, &path, outcome));
         let global_mcp_present = doctor_check_global_settings(dc, &ctx.home, project_ok);
@@ -418,7 +418,7 @@ impl AgentIntegration for AntigravityIntegration {
         let Some((mcp_path, outcome)) = inspect_project_registration(ctx) else {
             return false;
         };
-        print_doctor_heading();
+        print_doctor_heading(dc);
         let project_ok = report_project_registration(dc, ctx, &mcp_path, outcome);
         if dc.live_mcp && !dc.read_only {
             doctor_check_live_mcp(dc, ctx);
@@ -454,8 +454,8 @@ impl AgentIntegration for AntigravityIntegration {
 // Doctor helpers
 // ---------------------------------------------------------------------------
 
-fn print_doctor_heading() {
-    crate::agent_note!("\n\x1b[1mAntigravity integration (configuration checks)\x1b[0m");
+fn print_doctor_heading(dc: &DoctorCounters) {
+    dc.agent_heading("Antigravity integration (configuration checks)");
 }
 
 fn print_live_mcp_note(dc: &DoctorCounters) {
@@ -1364,7 +1364,7 @@ fn recv_jsonrpc_response(
 }
 
 fn doctor_check_live_mcp(dc: &mut DoctorCounters, ctx: &HealthcheckContext) {
-    crate::agent_note!("\n\x1b[1mAntigravity live stdio MCP checks\x1b[0m");
+    dc.agent_heading("Antigravity live stdio MCP checks");
     let reg = match active_stdio_registration(ctx) {
         Ok(reg) => reg,
         Err(err) => {

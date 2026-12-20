@@ -115,7 +115,7 @@ impl AgentIntegration for OmpIntegration {
     }
 
     fn healthcheck(&self, dc: &mut DoctorCounters, ctx: &HealthcheckContext) {
-        crate::agent_note!("\n\x1b[1mOh My Pi integration\x1b[0m");
+        dc.agent_heading("Oh My Pi integration");
 
         doctor_check_global_profiles(dc, &ctx.home);
 

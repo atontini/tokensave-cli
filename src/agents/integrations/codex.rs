@@ -154,7 +154,7 @@ impl AgentIntegration for CodexIntegration {
     }
 
     fn healthcheck(&self, dc: &mut DoctorCounters, ctx: &HealthcheckContext) {
-        crate::agent_note!("\n\x1b[1mCodex CLI integration\x1b[0m");
+        dc.agent_heading("Codex CLI integration");
         let codex_dir = fs::codex_home_dir(&ctx.home);
         let config_path = codex_dir.join(codex_config::CONFIG_FILE);
         self.healthcheck_project(dc, ctx);

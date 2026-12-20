@@ -110,7 +110,7 @@ impl AgentIntegration for ZedIntegration {
     }
 
     fn healthcheck(&self, dc: &mut DoctorCounters, ctx: &HealthcheckContext) {
-        crate::agent_note!("\n\x1b[1mZed integration\x1b[0m");
+        dc.agent_heading("Zed integration");
         doctor_check_settings(dc, &ctx.home);
     }
 

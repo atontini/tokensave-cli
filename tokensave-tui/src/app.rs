@@ -10,6 +10,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph, Wrap};
 
 use crate::Activity;
+use crate::doctor::{DoctorSection, DoctorView};
 use crate::monitor::{self, MonitorView};
 use crate::status::{StatusReport, StatusView};
 use crate::terminal::TerminalSession;
@@ -24,7 +25,7 @@ const SECTIONS: [&str; 6] = [
     "System",
     "Settings",
 ];
-const VIEWS: [View; 3] = [View::Overview, View::Status, View::Monitor];
+const VIEWS: [View; 4] = [View::Overview, View::Status, View::Monitor, View::Doctor];
 const FOOTER: &str = "1-6 Sections  [ ] Views  Ctrl+P Commands  ? Help  Q Quit";
 const HELP_FOOTER: &str = "Up/Down Scroll  Esc Close";
 const HELP_SHORTCUTS: &[&str] = &[
@@ -54,6 +55,13 @@ const STATUS_SHORTCUTS: &[&str] = &[
     "R  Reload index status",
 ];
 
+const DOCTOR_SHORTCUTS: &[&str] = &[
+    "Up / Down  Select a group or scroll its details",
+    "Enter  Open selected diagnostics",
+    "Esc  Return to diagnostic groups",
+    "R  Rerun read-only diagnostics",
+];
+
 /// Interactive views currently available in the shared shell.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum View {
@@ -61,6 +69,7 @@ pub enum View {
     Overview,
     Status,
     Monitor,
+    Doctor,
 }
 
 impl View {
@@ -68,6 +77,7 @@ impl View {
         match self {
             Self::Overview | Self::Status => 0,
             Self::Monitor => 2,
+            Self::Doctor => 4,
         }
     }
 
@@ -76,6 +86,7 @@ impl View {
             Self::Overview => "Dashboard",
             Self::Status => "Status",
             Self::Monitor => "Monitor",
+            Self::Doctor => "Doctor",
         }
     }
 }
@@ -150,6 +161,7 @@ impl Navigation {
         let contextual = match self.view() {
             Some(View::Monitor) => MONITOR_SHORTCUTS,
             Some(View::Status) => STATUS_SHORTCUTS,
+            Some(View::Doctor) => DOCTOR_SHORTCUTS,
             _ => &[],
         };
         HELP_SHORTCUTS.iter().chain(contextual).copied()
@@ -313,7 +325,7 @@ impl Navigation {
                 frame.render_widget(Paragraph::new(help).wrap(Wrap { trim: true }), body);
             }
             Overlay::None => match self.view() {
-                Some(View::Monitor | View::Status) => return Some(body),
+                Some(View::Monitor | View::Status | View::Doctor) => return Some(body),
                 Some(View::Overview) => frame.render_widget(
                     Paragraph::new(vec![
                         Line::styled("Dashboard", theme.accent()),
@@ -333,17 +345,19 @@ impl Navigation {
 /// Open the unified shell. The host activity feed is started on first entry to
 /// Monitor and refreshed for the rest of the session, including on other views.
 /// A busy feed returns `None`.
-/// The status loader is polled only while Status is active and a snapshot
-/// is pending. It returns `None` until the snapshot or error is available.
+/// The report loaders are polled while their view is active and waiting
+/// for a snapshot. They return `None` until the snapshot or error is available.
 pub fn run_app<A: Activity>(
     initial_view: View,
     mut init_activity: impl FnMut() -> io::Result<Option<A>>,
     mut load_status: impl FnMut() -> Option<Result<StatusReport, String>>,
+    mut load_doctor: impl FnMut() -> Option<Result<Vec<DoctorSection>, String>>,
     is_cancelled: impl Fn() -> bool,
 ) -> io::Result<()> {
     if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
         let snapshot = match initial_view {
             View::Status => "tokensave tui status --json",
+            View::Doctor => "tokensave tui doctor --json",
             _ => "tokensave monitor --json",
         };
         return Err(io::Error::new(
@@ -360,11 +374,15 @@ pub fn run_app<A: Activity>(
     let mut activity = None;
     let mut monitor_error = None;
     let mut status = StatusView::default();
+    let mut doctor = DoctorView::default();
     let mut dirty = true;
 
     while !is_cancelled() {
         if navigation.view() == Some(View::Status) {
             dirty |= status.poll(&mut load_status);
+        }
+        if navigation.view() == Some(View::Doctor) {
+            dirty |= doctor.poll(&mut load_doctor);
         }
         let on_monitor = navigation.view() == Some(View::Monitor);
         if on_monitor && activity.is_none() && monitor_error.is_none() {
@@ -384,6 +402,8 @@ pub fn run_app<A: Activity>(
                 if let Some(content) = navigation.render(frame, theme) {
                     if navigation.view() == Some(View::Status) {
                         status.render(frame, content, theme);
+                    } else if navigation.view() == Some(View::Doctor) {
+                        doctor.render(frame, content, theme);
                     } else if let Some(feed) = &activity {
                         monitor.render(frame, content, feed, theme);
                     } else if let Some(error) = &monitor_error {
@@ -423,6 +443,9 @@ pub fn run_app<A: Activity>(
                 }
                 Input::PassThrough if navigation.view() == Some(View::Status) => {
                     dirty |= status.handle(key);
+                }
+                Input::PassThrough if navigation.view() == Some(View::Doctor) => {
+                    dirty |= doctor.handle(key);
                 }
                 Input::PassThrough => {}
             },
@@ -486,6 +509,21 @@ mod tests {
         assert_eq!(nav.view(), Some(View::Monitor));
         press(&mut nav, KeyCode::Char('1'));
         assert_eq!(nav.view(), Some(View::Status));
+    }
+
+    #[test]
+    fn doctor_is_available_from_system_and_owns_its_detail_keys() {
+        let mut nav = Navigation::new(View::Overview);
+        let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+        nav.handle(key(KeyCode::Char('5')));
+        assert_eq!(nav.view(), Some(View::Doctor));
+        assert!(matches!(
+            nav.handle(key(KeyCode::Enter)),
+            Input::PassThrough
+        ));
+        assert!(matches!(nav.handle(key(KeyCode::Esc)), Input::PassThrough));
+        nav.handle(key(KeyCode::Char('1')));
+        assert_eq!(nav.view(), Some(View::Overview));
     }
 
     #[test]
