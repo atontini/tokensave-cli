@@ -14,6 +14,7 @@ use crate::theme::Theme;
 mod constants {
     pub(super) const SIDE_BY_SIDE_WIDTH: u16 = 76;
     pub(super) const SUMMARY_HEIGHT: u16 = 5;
+    pub(super) const SYNC_SUMMARY_HEIGHT: u16 = 2;
     pub(super) const SECONDS_PER_MINUTE: u64 = 60;
     pub(super) const MINUTES_PER_HOUR: u64 = 60;
     pub(super) const HOURS_PER_DAY: u64 = 24;
@@ -130,10 +131,14 @@ impl StatusView {
             }
         };
 
+        let mut summary_height = area.height.saturating_sub(3).min(constants::SUMMARY_HEIGHT);
+        if report.index_sync_in_progress {
+            summary_height = summary_height.max(area.height.min(constants::SYNC_SUMMARY_HEIGHT));
+        }
         let [summary, distributions, footer] = Layout::vertical([
-            Constraint::Length(area.height.saturating_sub(3).min(constants::SUMMARY_HEIGHT)),
+            Constraint::Length(summary_height),
             Constraint::Min(0),
-            Constraint::Length(1),
+            Constraint::Length(area.height.saturating_sub(summary_height).min(1)),
         ])
         .areas(area);
         frame.render_widget(Paragraph::new(summary_lines(report, theme)), summary);
@@ -170,9 +175,22 @@ impl StatusView {
 fn summary_lines(report: &StatusReport, theme: Theme) -> Vec<Line<'_>> {
     let checkout = report.checkout_branch.as_deref().unwrap_or("Unavailable");
     let index = report.index_branch.as_deref().unwrap_or("Single database");
-    let freshness = if report.index_sync_in_progress {
-        "Index update in progress".to_owned()
-    } else if report.branch_warning.is_some() {
+    let project = Line::styled(report.project_root.as_str(), theme.accent());
+    let totals = Line::raw(format!(
+        "{} files | {} nodes | {} edges",
+        format_number(report.file_count),
+        format_number(report.node_count),
+        format_number(report.edge_count),
+    ));
+    let checkout = Line::raw(format!("Checkout {checkout}"));
+    let index = Line::raw(format!("Index {index} | {}", sync_age(report.last_sync_at)));
+    if report.index_sync_in_progress {
+        // Keep the notice and totals together when the summary is clipped.
+        let warning = Line::raw("Index update in progress");
+        return vec![warning, totals, project, checkout, index];
+    }
+
+    let freshness = if report.branch_warning.is_some() {
         "Using fallback index".to_owned()
     } else {
         match report.commits_since_index_update {
@@ -181,18 +199,7 @@ fn summary_lines(report: &StatusReport, theme: Theme) -> Vec<Line<'_>> {
             None => "Commit freshness unavailable".to_owned(),
         }
     };
-    vec![
-        Line::styled(report.project_root.as_str(), theme.accent()),
-        Line::raw(format!(
-            "{} files | {} nodes | {} edges",
-            format_number(report.file_count),
-            format_number(report.node_count),
-            format_number(report.edge_count),
-        )),
-        Line::raw(format!("Checkout {checkout}")),
-        Line::raw(format!("Index {index} | {}", sync_age(report.last_sync_at))),
-        Line::raw(freshness),
-    ]
+    vec![project, totals, checkout, index, Line::raw(freshness)]
 }
 
 fn sync_age(timestamp: u64) -> String {
@@ -319,6 +326,36 @@ mod tests {
         assert!(!render(&view, 36, 12).contains("Rust"));
         assert!(view.handle(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE)));
         assert!(render(&view, 36, 12).contains("Rust"));
+    }
+
+    #[test]
+    fn sync_warning_stays_visible_with_totals_in_short_status_views() {
+        let view = StatusView {
+            snapshot: Some(Ok(StatusReport {
+                project_root: "/demo/project".into(),
+                checkout_branch: Some("main".into()),
+                index_branch: Some("main".into()),
+                branch_warning: None,
+                index_sync_in_progress: true,
+                commits_since_index_update: None,
+                file_count: 7,
+                node_count: 12,
+                edge_count: 4,
+                last_sync_at: 0,
+                files_by_language: vec![("Rust".into(), 7)],
+                nodes_by_kind: Vec::new(),
+            })),
+            ..StatusView::default()
+        };
+        // At 36×10 the shell leaves six rows for the Status view.
+        for height in [1, 2, 6, 8, 24] {
+            let frame = render(&view, 36, height);
+            assert!(
+                frame.contains("Index update in progress"),
+                "height {height}"
+            );
+            assert_eq!(frame.contains("7 files | 12 nodes | 4 edges"), height >= 2);
+        }
     }
 
     #[test]
