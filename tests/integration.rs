@@ -238,6 +238,7 @@ mod ts_abstract_and_ctor_param_test;
 mod ts_generic_implements_671_test;
 mod ts_js_specifier_647_test;
 mod ts_phantom_call_edges_test;
+mod tui_status_test;
 mod types_test;
 mod typescript_extraction_test;
 mod uninstall_test;

@@ -4,11 +4,13 @@
 mod app;
 mod display;
 mod monitor;
+mod status;
 mod terminal;
 mod theme;
 
 pub use app::{View, run_app};
 pub use monitor::run;
+pub use status::StatusReport;
 
 /// Live activity and accounting supplied by the monitor host.
 pub trait Activity {

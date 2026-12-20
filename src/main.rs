@@ -294,6 +294,9 @@ fn diagnostic_config_root(command: Option<&Commands>) -> std::path::PathBuf {
             | Commands::Githooks { path, .. }
             | Commands::Bench { path, .. },
         ) => path.clone(),
+        Some(Commands::Tui {
+            view: Some(cli::TuiView::Status { path, .. }),
+        }) => path.clone(),
         Some(Commands::GraphifyExport { project, .. }) => project.clone(),
         _ => None,
     };
@@ -637,8 +640,15 @@ async fn run(cli: Cli) -> tokensave::errors::Result<()> {
         return Ok(());
     }
 
+    if let Commands::Tui {
+        view: Some(cli::TuiView::Status { path, json: true }),
+    } = &command
+    {
+        return tokensave::status_report::write_snapshot(path.clone()).await;
+    }
+
     let tui = match &command {
-        Commands::Tui { view } => Some((view.unwrap_or_default(), "TUI")),
+        Commands::Tui { view } => Some((view.clone().unwrap_or_default(), "TUI")),
         Commands::Monitor { json: false, .. } => Some((cli::TuiView::Monitor, "Monitor")),
         _ => None,
     };
@@ -2408,19 +2418,24 @@ fn agent_maintenance_disabled_from_env(raw: Option<&str>) -> bool {
 
 #[cfg(feature = "tui")]
 fn run_tui(view: cli::TuiView) -> io::Result<()> {
-    let view = match view {
-        cli::TuiView::Overview => tokensave_tui::View::Overview,
-        cli::TuiView::Monitor => tokensave_tui::View::Monitor,
+    let (view, project) = match view {
+        cli::TuiView::Overview => (tokensave_tui::View::Overview, None),
+        cli::TuiView::Monitor => (tokensave_tui::View::Monitor, None),
+        cli::TuiView::Status { path, .. } => (tokensave_tui::View::Status, path),
     };
     tokensave::cancel::install_signal_handlers();
-    tokensave::monitor::run_app(view)
+    tokensave::monitor::run_app_for_project(view, project)
 }
 
 #[cfg(not(feature = "tui"))]
-fn run_tui(_view: cli::TuiView) -> io::Result<()> {
+fn run_tui(view: cli::TuiView) -> io::Result<()> {
+    let snapshot = match view {
+        cli::TuiView::Status { .. } => "tokensave tui status --json",
+        _ => "tokensave monitor --json",
+    };
     Err(io::Error::new(
         io::ErrorKind::Unsupported,
-        "tokensave was built without the `tui` feature; install a TUI-enabled build or use `tokensave monitor --json`",
+        format!("tokensave was built without the `tui` feature; install a TUI-enabled build or use `{snapshot}`"),
     ))
 }
 

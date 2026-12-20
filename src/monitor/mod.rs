@@ -54,6 +54,12 @@ pub fn run() -> io::Result<()> {
 /// Run the shared Ratatui application using the CLI's live monitor feed.
 #[cfg(feature = "tui")]
 pub fn run_app(view: tokensave_tui::View) -> io::Result<()> {
+    run_app_for_project(view, None)
+}
+
+/// Run the shared shell with an optional project directory for the Status view.
+#[cfg(feature = "tui")]
+pub fn run_app_for_project(view: tokensave_tui::View, project: Option<String>) -> io::Result<()> {
     use std::io::IsTerminal;
 
     // Direct entry reports a busy monitor before taking over the terminal.
@@ -68,11 +74,24 @@ pub fn run_app(view: tokensave_tui::View) -> io::Result<()> {
         };
         initial_activity = Some(feed);
     }
+    // At most one read-only Status load is in flight. Dropping the set at
+    // terminal exit aborts the task, including on an input or rendering error.
+    let mut status_load = tokio::task::JoinSet::new();
     tokensave_tui::run_app(
         view,
         || match initial_activity.take() {
             Some(feed) => Ok(Some(feed)),
             None => activity::LiveActivity::open(),
+        },
+        || {
+            if status_load.is_empty() {
+                status_load.spawn(crate::status_report::collect(project.clone()));
+            }
+            status_load.try_join_next().map(|result| match result {
+                Ok(Ok(report)) => Ok(report.into()),
+                Ok(Err(error)) => Err(error.to_string()),
+                Err(error) => Err(format!("Project status task failed: {error}")),
+            })
         },
         crate::cancel::is_requested,
     )
