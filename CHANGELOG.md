@@ -7,6 +7,10 @@ and this project uses [maintenance-based versioning](TOKENSAVE-VERSIONING.md), n
 
 ## [Unreleased]
 
+### Changed
+
+- The rules that `tokensave install --agent claude` writes now tell Claude Code to start code research with TokenSave instead of Glob, Grep or Read. They also give the `mcp__tokensave__` prefix that tool calls need. In live trials, agents that began with native tools rarely switched, and calls to the short names failed. The rules stay within their 1,381-byte limit (Refs tokensave-dev/tokensave-benchmarks#3).
+
 ## [8.0.0-rc.7] - 2026-12-18
 
 Seventh release candidate for 8.0.0, built on `tokensave-core` 0.1.9 and
