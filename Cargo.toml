@@ -172,7 +172,7 @@ rayon = "1"
 getrandom = "0.2"
 memmap2 = "0.9"
 crossterm = "0.29"
-tokensave-tui = { version = "=0.1.0", optional = true }
+tokensave-tui = { version = "=0.1.0", path = "tokensave-tui", optional = true }
 fs2 = "0.4"
 sysinfo = { version = "0.32", default-features = false, features = ["system"] }
 tree-sitter-hcl = { version = "1.1", optional = true }

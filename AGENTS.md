@@ -236,7 +236,7 @@ affected tests and verify the warnings are gone. If a warning cannot safely be
 resolved or originates from an external dependency, document it explicitly.
 
 - Toolchain is pinned by `rust-toolchain.toml` (Rust 1.100.1, clippy + rustfmt).
-- `cargo build` builds the default `full` + `tui` feature set (50+ languages plus the Ratatui `tokensave monitor` TUI). For fast dev cycles or headless builds without terminal dependencies use `cargo build --no-default-features --features lite` (or `medium`, adding `,tui` when exercising the interactive monitor UI).
+- `cargo build` builds the default `full` + `tui` feature set (50+ languages plus the Ratatui `tokensave monitor` TUI). For fast dev cycles, use `cargo build --no-default-features --features lite` for the Crossterm ANSI monitor (or `medium`, adding `,tui` to exercise the workspace Ratatui frontend).
 - CI tests the CLI with `cargo test -p tokensave --locked --features test-transport` on Linux, Windows and macOS. Separately, it checks, strictly Clippys (`-D warnings`) and tests `tokensave-tui` on all three platforms. On Windows set `RUST_MIN_STACK=8388608` (CI does this; async-heavy tests overflow the 1 MB MSVC default).
 - CLI feature-tier checks run on Linux: `cargo test -p tokensave --locked --no-default-features --features lite`, `cargo test -p tokensave --locked --no-default-features --features lite,tui --test integration monitor_test::`, `cargo check -p tokensave --all-targets --locked --no-default-features --features medium`, and `cargo check -p tokensave --all-targets --locked --no-default-features --features full`.
 - `cargo clippy -p tokensave --all-targets --locked` (CI runs it with `continue-on-error: true`); TUI Clippy is strict and required.
