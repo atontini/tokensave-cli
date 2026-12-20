@@ -11,6 +11,7 @@ use ratatui::widgets::{Block, Paragraph, Wrap};
 
 use crate::Activity;
 use crate::doctor::{DoctorSection, DoctorView};
+use crate::gain::{GainFilter, GainOptions, GainReport, GainView};
 use crate::monitor::{self, MonitorView};
 use crate::status::{StatusReport, StatusView};
 use crate::terminal::TerminalSession;
@@ -25,7 +26,13 @@ const SECTIONS: [&str; 6] = [
     "System",
     "Settings",
 ];
-const VIEWS: [View; 4] = [View::Overview, View::Status, View::Monitor, View::Doctor];
+const VIEWS: [View; 5] = [
+    View::Overview,
+    View::Status,
+    View::Monitor,
+    View::Gain,
+    View::Doctor,
+];
 const FOOTER: &str = "1-6 Sections  [ ] Views  Ctrl+P Commands  ? Help  Q Quit";
 const HELP_FOOTER: &str = "Up/Down Scroll  Esc Close";
 const HELP_SHORTCUTS: &[&str] = &[
@@ -62,6 +69,14 @@ const DOCTOR_SHORTCUTS: &[&str] = &[
     "R  Rerun read-only diagnostics",
 ];
 
+const GAIN_SHORTCUTS: &[&str] = &[
+    "Tab / Shift+Tab  Switch history and tools",
+    "Up / Down  Scroll the selected table",
+    "T  Cycle time range",
+    "P  Toggle project and all projects",
+    "R  Reload the savings ledger",
+];
+
 /// Interactive views currently available in the shared shell.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum View {
@@ -69,6 +84,7 @@ pub enum View {
     Overview,
     Status,
     Monitor,
+    Gain,
     Doctor,
 }
 
@@ -76,7 +92,7 @@ impl View {
     fn section(self) -> usize {
         match self {
             Self::Overview | Self::Status => 0,
-            Self::Monitor => 2,
+            Self::Monitor | Self::Gain => 2,
             Self::Doctor => 4,
         }
     }
@@ -86,6 +102,7 @@ impl View {
             Self::Overview => "Dashboard",
             Self::Status => "Status",
             Self::Monitor => "Monitor",
+            Self::Gain => "Gain",
             Self::Doctor => "Doctor",
         }
     }
@@ -162,6 +179,7 @@ impl Navigation {
             Some(View::Monitor) => MONITOR_SHORTCUTS,
             Some(View::Status) => STATUS_SHORTCUTS,
             Some(View::Doctor) => DOCTOR_SHORTCUTS,
+            Some(View::Gain) => GAIN_SHORTCUTS,
             _ => &[],
         };
         HELP_SHORTCUTS.iter().chain(contextual).copied()
@@ -325,7 +343,9 @@ impl Navigation {
                 frame.render_widget(Paragraph::new(help).wrap(Wrap { trim: true }), body);
             }
             Overlay::None => match self.view() {
-                Some(View::Monitor | View::Status | View::Doctor) => return Some(body),
+                Some(View::Monitor | View::Status | View::Doctor | View::Gain) => {
+                    return Some(body);
+                }
                 Some(View::Overview) => frame.render_widget(
                     Paragraph::new(vec![
                         Line::styled("Dashboard", theme.accent()),
@@ -352,12 +372,15 @@ pub fn run_app<A: Activity>(
     mut init_activity: impl FnMut() -> io::Result<Option<A>>,
     mut load_status: impl FnMut() -> Option<Result<StatusReport, String>>,
     mut load_doctor: impl FnMut() -> Option<Result<Vec<DoctorSection>, String>>,
+    gain_options: GainOptions,
+    mut load_gain: impl FnMut(GainFilter) -> Option<Result<GainReport, String>>,
     is_cancelled: impl Fn() -> bool,
 ) -> io::Result<()> {
     if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
         let snapshot = match initial_view {
             View::Status => "tokensave tui status --json",
             View::Doctor => "tokensave tui doctor --json",
+            View::Gain => "tokensave tui gain --json",
             _ => "tokensave monitor --json",
         };
         return Err(io::Error::new(
@@ -375,6 +398,7 @@ pub fn run_app<A: Activity>(
     let mut monitor_error = None;
     let mut status = StatusView::default();
     let mut doctor = DoctorView::default();
+    let mut gain = GainView::new(gain_options);
     let mut dirty = true;
 
     while !is_cancelled() {
@@ -383,6 +407,9 @@ pub fn run_app<A: Activity>(
         }
         if navigation.view() == Some(View::Doctor) {
             dirty |= doctor.poll(&mut load_doctor);
+        }
+        if navigation.view() == Some(View::Gain) {
+            dirty |= gain.poll(&mut load_gain);
         }
         let on_monitor = navigation.view() == Some(View::Monitor);
         if on_monitor && activity.is_none() && monitor_error.is_none() {
@@ -404,6 +431,8 @@ pub fn run_app<A: Activity>(
                         status.render(frame, content, theme);
                     } else if navigation.view() == Some(View::Doctor) {
                         doctor.render(frame, content, theme);
+                    } else if navigation.view() == Some(View::Gain) {
+                        gain.render(frame, content, theme);
                     } else if let Some(feed) = &activity {
                         monitor.render(frame, content, feed, theme);
                     } else if let Some(error) = &monitor_error {
@@ -446,6 +475,9 @@ pub fn run_app<A: Activity>(
                 }
                 Input::PassThrough if navigation.view() == Some(View::Doctor) => {
                     dirty |= doctor.handle(key);
+                }
+                Input::PassThrough if navigation.view() == Some(View::Gain) => {
+                    dirty |= gain.handle(key);
                 }
                 Input::PassThrough => {}
             },
@@ -592,6 +624,18 @@ mod tests {
         assert!(doctor.handle(key(KeyCode::Esc)));
         let back = render_shell(&mut doctor);
         assert!(back.contains("> Warn Agent integrations"), "{back}");
+    }
+
+    #[test]
+    fn gain_is_available_from_usage_and_keeps_its_subtab() {
+        let mut nav = Navigation::new(View::Monitor);
+        let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+        nav.handle(key(KeyCode::Char(']')));
+        assert_eq!(nav.view(), Some(View::Gain));
+        assert!(matches!(nav.handle(key(KeyCode::Tab)), Input::PassThrough));
+        nav.handle(key(KeyCode::Char('1')));
+        nav.handle(key(KeyCode::Char('3')));
+        assert_eq!(nav.view(), Some(View::Gain));
     }
 
     #[test]

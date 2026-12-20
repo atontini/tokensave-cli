@@ -295,7 +295,7 @@ fn diagnostic_config_root(command: Option<&Commands>) -> std::path::PathBuf {
             | Commands::Bench { path, .. },
         ) => path.clone(),
         Some(Commands::Tui {
-            view: Some(cli::TuiView::Status { path, .. }),
+            view: Some(cli::TuiView::Status { path, .. } | cli::TuiView::Gain { project: path, .. }),
         }) => path.clone(),
         Some(Commands::GraphifyExport { project, .. }) => project.clone(),
         _ => None,
@@ -651,6 +651,18 @@ async fn run(cli: Cli) -> tokensave::errors::Result<()> {
     } = &command
     {
         return tokensave::doctor::write_snapshot().await;
+    }
+    if let Commands::Tui {
+        view:
+            Some(cli::TuiView::Gain {
+                project,
+                all,
+                range,
+                json: true,
+            }),
+    } = &command
+    {
+        return tokensave::gain_report::write_snapshot(project.clone(), *all, range).await;
     }
 
     let interactive = match &command {
@@ -2435,13 +2447,31 @@ fn agent_maintenance_disabled_from_env(raw: Option<&str>) -> bool {
 
 #[cfg(feature = "tui")]
 fn run_tui(view: cli::TuiView) -> io::Result<()> {
+    tokensave::cancel::install_signal_handlers();
     let (view, project) = match view {
         cli::TuiView::Overview => (tokensave_tui::View::Overview, None),
         cli::TuiView::Monitor => (tokensave_tui::View::Monitor, None),
         cli::TuiView::Status { path, .. } => (tokensave_tui::View::Status, path),
         cli::TuiView::Doctor { .. } => (tokensave_tui::View::Doctor, None),
+        cli::TuiView::Gain {
+            project,
+            all,
+            range,
+            ..
+        } => {
+            let range = tokensave::gain_report::RANGES
+                .iter()
+                .copied()
+                .find(|candidate| *candidate == range)
+                .unwrap_or(tokensave::gain_report::DEFAULT_RANGE);
+            return tokensave::monitor::run_app_with_gain(
+                tokensave_tui::View::Gain,
+                project.as_deref(),
+                tokensave_tui::GainFilter { all, range },
+            );
+        }
     };
-    tokensave::monitor::run_app_for_project(view, project)
+    tokensave::monitor::run_app_for_project(view, project.as_deref())
 }
 
 #[cfg(not(feature = "tui"))]
@@ -2449,6 +2479,7 @@ fn run_tui(view: cli::TuiView) -> io::Result<()> {
     let snapshot = match view {
         cli::TuiView::Status { .. } => "tokensave tui status --json",
         cli::TuiView::Doctor { .. } => "tokensave tui doctor --json",
+        cli::TuiView::Gain { .. } => "tokensave tui gain --json",
         _ => "tokensave monitor --json",
     };
     Err(io::Error::new(
