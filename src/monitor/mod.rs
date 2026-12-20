@@ -12,6 +12,8 @@
 //! - `input` (`tui` feature): Crossterm keyboard/resize event classification;
 //! - `tui` (`tui` feature): Ratatui frame rendering and RAII terminal restoration.
 
+#[cfg(feature = "tui")]
+mod activity;
 mod constants;
 mod cost;
 #[cfg(feature = "tui")]
@@ -50,4 +52,14 @@ pub fn run() -> io::Result<()> {
         io::ErrorKind::Unsupported,
         constants::TUI_DISABLED_ERROR_MSG,
     ))
+}
+
+/// Run the shared Ratatui application using the CLI's live monitor feed.
+#[cfg(feature = "tui")]
+pub fn run_app(view: tokensave_tui::View) -> io::Result<()> {
+    tokensave_tui::run_app(
+        view,
+        activity::LiveActivity::open,
+        crate::cancel::is_requested,
+    )
 }

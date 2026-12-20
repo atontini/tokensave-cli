@@ -10,12 +10,12 @@ use crossterm::terminal::{self, EnterAlternateScreen, LeaveAlternateScreen};
 use ratatui::backend::CrosstermBackend;
 use ratatui::Terminal;
 
+use super::activity::LiveActivity;
 use super::constants::{ALREADY_RUNNING_MSG, NON_TTY_ERROR_MSG, POLL_INTERVAL};
-use super::cost::{collect_cost, CostCache};
+use super::cost::CostCache;
 use super::dashboard::Dashboard;
 use super::input::classify_event;
-use super::ring::{acquire_monitor_lock, ensure_mmap_at, global_tokensave_dir, MmapReader};
-use super::state::{MonitorAction, MonitorState};
+use super::state::MonitorAction;
 
 static PANIC_HOOK_ONCE: Once = Once::new();
 
@@ -93,83 +93,36 @@ pub(super) fn run_interactive() -> io::Result<()> {
         ));
     }
 
-    let dir = global_tokensave_dir()
-        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "cannot resolve home directory"))?;
-    std::fs::create_dir_all(&dir)?;
-
-    let Some(_instance_lock) = acquire_monitor_lock(&dir)? else {
+    let Some(mut activity) = LiveActivity::open()? else {
         eprintln!("{ALREADY_RUNNING_MSG}");
         return Ok(());
     };
 
-    ensure_mmap_at(&dir)?;
-
-    let mut reader = MmapReader::open_at(&dir)?;
-    let (initial_entries, mut last_idx) = reader.collect_initial_entries();
-    let mut state = MonitorState::new();
-    state.incomplete = last_idx > reader.capacity() as u64;
-    state.ingest_initial(&initial_entries);
-
     let mut session = TerminalSession::enter()?;
-    let loop_result = run_event_loop(
-        &mut session.terminal,
-        &mut reader,
-        &mut state,
-        &mut last_idx,
-    );
+    let loop_result = run_event_loop(&mut session.terminal, &mut activity);
     let restore_result = session.restore();
 
     loop_result.and(restore_result)
 }
 
-struct AccountingTask(tokio::task::JoinHandle<()>);
-
-impl Drop for AccountingTask {
-    fn drop(&mut self) {
-        self.0.abort();
-    }
-}
-
 fn run_event_loop(
     terminal: &mut Terminal<CrosstermBackend<Stdout>>,
-    reader: &mut MmapReader,
-    state: &mut MonitorState,
-    last_idx: &mut u64,
+    activity: &mut LiveActivity,
 ) -> io::Result<()> {
     let mut cost_cache = CostCache::new();
     let mut dashboard = Dashboard::default();
     let mut dirty = true;
-    let (sender, mut receiver) = tokio::sync::mpsc::channel(1);
-
-    // Keep transcript discovery, ingestion and ledger reads off the input loop.
-    let accounting = tokio::spawn(async move {
-        loop {
-            if sender.send(collect_cost().await).await.is_err() {
-                break;
-            }
-            tokio::time::sleep(super::constants::COST_REFRESH_INTERVAL).await;
-        }
-    });
-    let _accounting_guard = AccountingTask(accounting);
 
     while !crate::cancel::is_requested() {
-        let activity_stale = reader.refresh().is_err();
+        let refresh = activity.refresh();
+        let activity_stale = refresh.is_err();
         if activity_stale != dashboard.activity_stale {
             dashboard.activity_stale = activity_stale;
             dirty = true;
         }
-        if !activity_stale {
-            let previous_idx = *last_idx;
-            let new_entries = reader.collect_new_entries(last_idx);
-            if last_idx.saturating_sub(previous_idx) > reader.capacity() as u64 {
-                state.incomplete = true;
-                dirty = true;
-            }
-            let incomplete = state.incomplete;
-            dirty |= state.ingest_live(&new_entries) || state.incomplete != incomplete;
-        }
+        dirty |= refresh.unwrap_or(false);
 
-        if let Ok(updated) = receiver.try_recv() {
+        if let Some(updated) = activity.take_accounting() {
             if updated.refreshed_at.is_some() || cost_cache.refreshed_at.is_none() {
                 cost_cache = updated;
             }
@@ -183,7 +136,7 @@ fn run_event_loop(
         }
 
         if dirty {
-            terminal.draw(|frame| dashboard.render(frame, state, &cost_cache))?;
+            terminal.draw(|frame| dashboard.render(frame, &activity.state, &cost_cache))?;
             dirty = false;
         }
 
@@ -193,7 +146,7 @@ fn run_event_loop(
                 if action == MonitorAction::Quit {
                     return Ok(());
                 }
-                dirty |= dashboard.apply_action(action, state);
+                dirty |= dashboard.apply_action(action, &mut activity.state);
                 if !event::poll(std::time::Duration::ZERO)? {
                     break;
                 }

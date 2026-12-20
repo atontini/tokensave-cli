@@ -31,6 +31,14 @@ pub struct Cli {
 }
 
 #[derive(Subcommand)]
+pub enum TuiView {
+    /// Open the overview dashboard (the default)
+    Overview,
+    /// Open the live activity monitor
+    Monitor,
+}
+
+#[derive(Subcommand)]
 pub enum Commands {
     /// Inspect explicit source membership in a compilation database
     BuildContext {
@@ -649,6 +657,11 @@ pub enum Commands {
         /// Output as JSON.
         #[arg(long)]
         json: bool,
+    },
+    /// Open the interactive TokenSave application
+    Tui {
+        #[command(subcommand)]
+        view: Option<TuiView>,
     },
     /// Live observability dashboard or a finite JSON snapshot
     Monitor {

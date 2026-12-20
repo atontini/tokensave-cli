@@ -64,6 +64,7 @@ tokensave purge [--dry-run] [--yes] [--local | --project PATH | --all-projects] 
 tokensave wipe --all               # Preview tracked projects and the global database before wiping
 tokensave serve [--idle-timeout-secs N] [--watch]   # Start MCP server (N: exit after N idle seconds; --watch: opt-in filesystem watcher)
 tokensave servers [--json]         # List running servers and the index each one holds
+tokensave tui [overview|monitor]   # Open the Ratatui app or go directly to live activity
 tokensave monitor                  # Live dashboard for activity across projects
 tokensave monitor --json [--project NAME] [--limit N]  # One machine-readable snapshot
 tokensave memory [--clean]         # Per-instance RSS report for all tokensave processes
@@ -94,6 +95,11 @@ tokensave scip-compare --index <file.scip> [--rebase-root] [--project P]  # Expe
 ```
 
 `tokensave gain` from a subdirectory reports savings for its initialized project. Use `--all` for savings across projects. `tokensave cost --export` accepts `csv` or `json` and exits with an error for other values. `tokensave monitor` opens the interactive dashboard when a TTY and the default `tui` Cargo feature are available. `tokensave monitor --json` returns one snapshot in any build. See [the monitor guide](TOKEN-TRACKING.md#live-monitor) for keyboard controls and JSON fields.
+
+`tokensave tui` opens Overview. Run `tokensave tui monitor` to open Usage → Monitor.
+Press `1` for Overview, `3` for Usage, `Ctrl+P` to choose an available view, and
+`?` for keyboard help. The app requires an interactive terminal and a build with
+the default `tui` feature enabled. For scripts, use `tokensave monitor --json`.
 
 `tokensave wipe --all` uses the displayed global database to look up tracked
 projects. After you confirm with `go!`, it wipes those project indexes and

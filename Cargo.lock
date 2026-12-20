@@ -3689,6 +3689,7 @@ dependencies = [
  "tokensave-core",
  "tokensave-large-treesitters",
  "tokensave-mcp",
+ "tokensave-tui",
  "tokio",
  "tokio-util",
  "toml",

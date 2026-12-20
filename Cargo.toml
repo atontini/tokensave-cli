@@ -51,9 +51,9 @@ pkg-fmt = "zip"
 [features]
 default = ["full", "tui"]
 
-# Interactive terminal UI (`tokensave monitor`), powered by Ratatui + Crossterm.
+# Interactive terminal UI, powered by Ratatui + Crossterm.
 # Enabled by default for standard distributions; omit for minimal headless builds.
-tui = ["dep:ratatui", "dep:crossterm"]
+tui = ["dep:tokensave-tui", "dep:ratatui", "dep:crossterm"]
 
 # Lite tier — always compiled, no feature flag needed:
 # Rust, Go, Java, Scala, TypeScript/JavaScript, Python, C, C++, Kotlin, C#,
@@ -169,6 +169,7 @@ tempfile = "3"
 rayon = "1"
 getrandom = "0.4"
 memmap2 = "0.9"
+tokensave-tui = { version = "0.1.1", path = "tokensave-tui", optional = true }
 crossterm = { version = "0.29", optional = true }
 ratatui = { version = "0.30", default-features = false, features = ["crossterm_0_29"], optional = true }
 fs2 = "0.4"

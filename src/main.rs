@@ -637,6 +637,28 @@ async fn run(cli: Cli) -> tokensave::errors::Result<()> {
         return Ok(());
     }
 
+    if let Commands::Tui { view } = &command {
+        #[cfg(feature = "tui")]
+        {
+            let view = match view {
+                Some(cli::TuiView::Monitor) => tokensave_tui::View::Monitor,
+                Some(cli::TuiView::Overview) | None => tokensave_tui::View::Overview,
+            };
+            tokensave::cancel::install_signal_handlers();
+            if let Err(error) = tokensave::monitor::run_app(view) {
+                eprintln!("TUI error: {error}");
+                process::exit(1);
+            }
+            return Ok(());
+        }
+        #[cfg(not(feature = "tui"))]
+        {
+            let _ = view;
+            eprintln!("TUI error: tokensave was built without the `tui` feature; install a TUI-enabled build or use `tokensave monitor --json`");
+            process::exit(1);
+        }
+    }
+
     if let Commands::Monitor {
         json: true,
         project,
@@ -2318,6 +2340,9 @@ async fn run(cli: Cli) -> tokensave::errors::Result<()> {
             json,
         } => {
             commands::handle_gain(all, history, by_tool, &range, json).await?;
+        }
+        Commands::Tui { .. } => {
+            unreachable!("TUI commands are dispatched before startup maintenance")
         }
         Commands::Monitor { .. } => {
             tokensave::cancel::install_signal_handlers();

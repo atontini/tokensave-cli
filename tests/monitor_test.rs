@@ -711,6 +711,45 @@ fn monitor_cli_handles_non_tty_or_disabled_tui_gracefully() {
 }
 
 #[test]
+fn tui_routes_reject_pipes_without_opening_the_activity_feed() {
+    use std::process::{Command, Stdio};
+
+    let home = TempDir::new().unwrap();
+    for args in [
+        &["tui"][..],
+        &["tui", "overview"],
+        &["tui", "monitor"],
+        &["tui", "unknown-view"],
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_tokensave"))
+            .args(args)
+            .env("HOME", home.path())
+            .env("USERPROFILE", home.path())
+            .env("TOKENSAVE_SKIP_AGENT_MAINTENANCE", "1")
+            .stdin(Stdio::null())
+            .output()
+            .expect("spawn tokensave tui");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.stdout.is_empty(), "{args:?} emitted terminal output");
+        if args.last() == Some(&"unknown-view") {
+            assert_eq!(output.status.code(), Some(2), "{stderr}");
+            assert!(stderr.contains("unknown-view"), "{stderr}");
+        } else {
+            assert_eq!(output.status.code(), Some(1), "{stderr}");
+            assert!(stderr.contains("tokensave monitor --json"), "{stderr}");
+            #[cfg(feature = "tui")]
+            assert!(stderr.contains("interactive terminal (TTY)"), "{stderr}");
+            #[cfg(not(feature = "tui"))]
+            assert!(
+                stderr.contains("built without the `tui` feature"),
+                "{stderr}"
+            );
+        }
+    }
+    assert!(!home.path().join(".tokensave").join("monitor.mmap").exists());
+}
+
+#[test]
 fn monitor_json_runs_without_tty_and_bounds_project_details() {
     let home = TempDir::new().unwrap();
     let dir = home.path().join(".tokensave");
