@@ -295,7 +295,7 @@ fn test_install_creates_managed_rules_file() {
         "the absolute wording contradicted the explore-agent paragraph (#604)"
     );
     assert!(
-        rules.contains("When you spawn an Explore agent"),
+        rules.contains("### Explore brief when TokenSave MCP can query the project"),
         "managed rules file should contain the explore agent guidance paragraph"
     );
     assert!(
@@ -325,7 +325,7 @@ fn test_install_does_not_touch_existing_claude_md() {
 
     let rules = std::fs::read_to_string(claude_dir.join("rules").join("tokensave.md")).unwrap();
     assert!(
-        rules.contains("When you spawn an Explore agent"),
+        rules.contains("### Explore brief when TokenSave MCP can query the project"),
         "managed rules file should contain explore agent paragraph"
     );
     assert!(
