@@ -148,14 +148,27 @@ async fn tui_list_inventories_each_tracked_branch_and_keeps_stale_entries() {
     let registry_before = std::fs::read(&registry).unwrap();
     let output = run(project.path(), home.path(), &["tui", "list", "--json"]);
     assert!(output.status.success(), "{:?}", output.stderr);
-    let json: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let Value::Array(mut rows) = serde_json::from_slice(&output.stdout).unwrap() else {
+        panic!("expected an array of project indexes");
+    };
     let path = normalize_project_key(project.path());
+    // On Windows an existing project can be canonicalized to its long path,
+    // while a deleted path may keep the short spelling and sort differently.
+    let stale_row = serde_json::json!({
+        "path": normalize_project_key(stale),
+        "branch": null,
+        "index_present": false,
+    });
+    let stale_index = rows
+        .iter()
+        .position(|row| row == &stale_row)
+        .expect("stale registration appears in the inventory");
+    rows.remove(stale_index);
     assert_eq!(
-        json,
+        Value::Array(rows),
         serde_json::json!([
             {"path": path, "branch": "feature/missing", "index_present": false},
-            {"path": path, "branch": "main", "index_present": true},
-            {"path": normalize_project_key(stale), "branch": null, "index_present": false}
+            {"path": path, "branch": "main", "index_present": true}
         ])
     );
     assert_eq!(std::fs::read(&registry).unwrap(), registry_before);
