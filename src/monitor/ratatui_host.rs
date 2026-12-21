@@ -9,8 +9,8 @@ use std::sync::Arc;
 use tokensave_tui::{
     AccountingReport, AccountingWindow, Activity, ActivityRow, AppHost, AppOptions, BranchReport,
     CostOptions, CostReport, CoverageState, DoctorSection, GainFilter, GainOptions, GainReport,
-    HistoryRange, HistoryReport, ProjectIndex, ProjectRow, ServerRow, SourceCoverage, StatusReport,
-    View,
+    HistoryRange, HistoryReport, MemoryReport, ProjectIndex, ProjectRow, ServerRow, SourceCoverage,
+    StatusReport, View,
 };
 use tokio::sync::{mpsc, watch};
 
@@ -128,6 +128,7 @@ fn run_app_with_filters(
         branches_project: None,
         doctor_load: None,
         servers_load: tokio::task::JoinSet::new(),
+        memory_load: tokio::task::JoinSet::new(),
         gain_load: tokio::task::JoinSet::new(),
         gain_in_flight: None,
         cost_load: tokio::task::JoinSet::new(),
@@ -149,6 +150,7 @@ struct RatatuiHost {
     branches_project: Option<PathBuf>,
     doctor_load: Option<DoctorLoad>,
     servers_load: tokio::task::JoinSet<Vec<ServerRow>>,
+    memory_load: tokio::task::JoinSet<io::Result<crate::memory_report::MemoryReport>>,
     gain_load: tokio::task::JoinSet<crate::errors::Result<crate::gain_report::GainReport>>,
     gain_in_flight: Option<GainFilter>,
     cost_load: tokio::task::JoinSet<crate::errors::Result<crate::cost_report::CostReport>>,
@@ -247,6 +249,18 @@ impl AppHost for RatatuiHost {
         self.servers_load
             .try_join_next()
             .map(|result| result.map_err(|error| format!("Server inventory task failed: {error}")))
+    }
+
+    fn poll_memory(&mut self) -> Option<Result<MemoryReport, String>> {
+        if self.memory_load.is_empty() {
+            self.memory_load
+                .spawn_blocking(crate::memory_report::collect);
+        }
+        self.memory_load.try_join_next().map(|result| match result {
+            Ok(Ok(report)) => Ok(report.into()),
+            Ok(Err(error)) => Err(error.to_string()),
+            Err(error) => Err(format!("Memory sampling task failed: {error}")),
+        })
     }
 
     fn poll_gain(&mut self, filter: GainFilter) -> Option<Result<GainReport, String>> {

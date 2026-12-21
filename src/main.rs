@@ -669,6 +669,12 @@ async fn run(cli: Cli) -> tokensave::errors::Result<()> {
         return Ok(());
     }
     if let Commands::Tui {
+        view: Some(cli::TuiView::Memory { json: true }),
+    } = &command
+    {
+        return tokensave::memory_report::write_snapshot();
+    }
+    if let Commands::Tui {
         view: Some(cli::TuiView::Doctor { json: true }),
     } = &command
     {
@@ -2477,6 +2483,7 @@ fn run_tui(view: cli::TuiView) -> io::Result<()> {
         cli::TuiView::Status { path, .. } => (tokensave_tui::View::Status, path),
         cli::TuiView::Doctor { .. } => (tokensave_tui::View::Doctor, None),
         cli::TuiView::Servers { .. } => (tokensave_tui::View::Servers, None),
+        cli::TuiView::Memory { .. } => (tokensave_tui::View::Memory, None),
         cli::TuiView::Gain {
             project,
             all,
@@ -2510,6 +2517,7 @@ fn run_tui(view: cli::TuiView) -> io::Result<()> {
         cli::TuiView::Status { .. } => "tokensave tui status --json",
         cli::TuiView::Doctor { .. } => "tokensave tui doctor --json",
         cli::TuiView::Servers { .. } => "tokensave tui servers --json",
+        cli::TuiView::Memory { .. } => "tokensave tui memory --json",
         cli::TuiView::Gain { .. } => "tokensave tui gain --json",
         cli::TuiView::Cost { .. } => "tokensave tui cost --json",
         _ => "tokensave monitor --json",

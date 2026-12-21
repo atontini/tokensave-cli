@@ -67,6 +67,7 @@ pub mod index_scope;
 pub use tokensave_core::integrity;
 pub use tokensave_core::language_detection;
 pub use tokensave_core::memory;
+pub mod memory_report;
 pub use tokensave_core::memstats;
 pub use tokensave_mcp::mcp;
 pub mod monitor;

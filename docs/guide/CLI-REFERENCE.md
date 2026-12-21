@@ -154,6 +154,13 @@ probe server responsiveness. Both entry points prune stale registry entries.
 `tokensave tui servers --json` returns the same finite report as
 `tokensave servers --json` in any build.
 
+Run `tokensave tui memory` to open System → Memory. The view samples resident
+memory for processes in the local telemetry table every two seconds while
+active. Use the arrow keys to select a PID, `Enter` to inspect its latest
+recorded RSS and peak phase, `Esc` to go back, and `R` to sample immediately.
+Use `tokensave tui memory --json` for one read-only snapshot in any build.
+[Memory diagnostics and JSON fields](TOKEN-TRACKING.md#memory-diagnostics)
+
 Run `tokensave tui gain` to open Usage → Gain. Use `T` to cycle date ranges,
 `P` to switch between the selected project and all projects, `Tab` to switch
 tables, and `R` to reload. The same filters work with the finite

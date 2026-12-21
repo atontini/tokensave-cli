@@ -39,6 +39,7 @@ tokensave monitor
 tokensave tui status
 tokensave tui doctor
 tokensave tui servers
+tokensave tui memory
 tokensave tui gain
 tokensave tui cost
 tokensave tui list
@@ -61,6 +62,10 @@ machine-readable form.
 Servers lists live local MCP processes and the project and index each process
 holds. Press `R` to refresh or use `tokensave tui servers --json` for the
 finite inventory.
+
+Memory refreshes live resident memory for recorded local processes and
+preserves the recorded peak and its phase for inspection. Use
+`tokensave tui memory --json` for a finite snapshot.
 
 Gain explores daily UTC history and per-tool breakdowns from the savings ledger,
 with project/all-projects and date-range filters. Use `tokensave tui gain --json`

@@ -8,6 +8,7 @@ mod dashboard;
 mod display;
 mod doctor;
 mod gain;
+mod memory;
 mod monitor;
 mod projects;
 mod servers;
@@ -22,6 +23,7 @@ pub use cost::{
 };
 pub use doctor::{CheckStatus, DoctorCheck, DoctorSection};
 pub use gain::{GainFilter, GainOptions, GainReport, GainRow};
+pub use memory::{MemoryReport, MemoryRow};
 pub use monitor::history::{
     HistoricalBucket, HistoricalModel, HistoricalPerformance, HistoricalProvider, HistoricalTool,
     HistoricalUsage, HistoryRange, HistoryReport,

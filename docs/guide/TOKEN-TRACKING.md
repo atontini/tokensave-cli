@@ -251,6 +251,8 @@ report --local`.
 
 ```bash
 tokensave memory [--clean]
+tokensave tui memory
+tokensave tui memory --json
 ```
 
 A machine-wide memory report for every tokensave process (MCP servers, syncs, index runs), via a shared memory-mapped table at `~/.tokensave/memory.mmap`. Each instance self-samples its RSS best-effort at startup, per MCP tool call, and around the sync/resolution phases, so the report shows current and peak RSS **with the phase that produced the peak** — the data needed to attribute high memory use (see #253). Rows are flagged `alive`, `dead` (an OOM-killed process leaves its peak/phase behind as a forensic record), or `orphan` (still running but reparented to init). `--clean` purges dead slots.
@@ -258,6 +260,21 @@ A machine-wide memory report for every tokensave process (MCP servers, syncs, in
 `PEAK PHASE` names the highest *sample*, so it is only as precise as the sampling. Incremental sync records, in order: `sync:extract`, `sync:resolve:load_nodes`, `sync:resolve:build_caches`, `sync:resolve:refs`, `sync:variants`, `sync:done`. A full index records `index:extract`, `index:resolve:build_caches`, `index:resolve:refs`, `index:resolve:done`, `index:insert`, `index:done`.
 
 **Each is recorded after the work it names.** They used to be recorded before it, so every sample reported the previous step's RSS under the next step's label — which attributed 73 MiB to the node load that in fact belonged to loading the unresolved references, a step with no sample at all, and pointed a memory investigation at the wrong subsystem for months (#409). If you add a phase, sample after the work, not before it, and add one for any step large enough to hold the peak.
+
+The System → Memory view and its JSON snapshot use the same local telemetry
+table and sample live RSS from the OS for recorded PIDs. A row stays visible
+when its live RSS is unavailable, including after the process has exited.
+The recorded peak is the highest RSS in the stored samples. The dashboard
+shows the age of the last stored sample separately from live RSS. Both entry
+points read the telemetry without pruning old entries.
+
+`tokensave tui memory --json` exits after one sample. The report contains
+`sampled_at` and an array of up to 64 `processes`, ordered by PID. Each row
+includes the PID, recorded parent PID, project, command kind, sample count,
+graph node count, last and peak phases, and first and last record times.
+Timestamps are Unix seconds. `live_rss_bytes`, `last_recorded_rss_bytes`, and
+`peak_recorded_rss_bytes` are bytes or null when unavailable. An absent
+telemetry table returns an empty array, and a read error goes to stderr.
 
 ## Session and lifetime counters
 

@@ -68,6 +68,12 @@ pub enum TuiView {
         #[arg(long)]
         json: bool,
     },
+    /// Inspect live and recorded memory usage of local TokenSave processes
+    Memory {
+        /// Print a finite JSON snapshot without opening the dashboard
+        #[arg(long)]
+        json: bool,
+    },
     /// Explore savings recorded in the ledger
     Gain {
         /// Project directory (defaults to the current project)
