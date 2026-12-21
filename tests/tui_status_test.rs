@@ -99,6 +99,8 @@ fn missing_index_and_noninteractive_entry_leave_the_project_untouched() {
 fn tui_list_returns_empty_inventory_without_creating_a_registry() {
     let project = tempdir().unwrap();
     let home = tempdir().unwrap();
+    // Keep an index in a parent directory outside the fixture's discovery scope.
+    std::fs::create_dir(project.path().join(".git")).unwrap();
     let output = run(project.path(), home.path(), &["tui", "list", "--json"]);
     assert!(output.status.success(), "{:?}", output.stderr);
     assert_eq!(
@@ -109,7 +111,7 @@ fn tui_list_returns_empty_inventory_without_creating_a_registry() {
     assert!(!interactive.status.success());
     assert!(String::from_utf8_lossy(&interactive.stderr).contains("tokensave tui list --json"));
     assert_eq!(std::fs::read_dir(home.path()).unwrap().count(), 0);
-    assert_eq!(std::fs::read_dir(project.path()).unwrap().count(), 0);
+    assert_eq!(std::fs::read_dir(project.path()).unwrap().count(), 1);
 }
 
 #[tokio::test]

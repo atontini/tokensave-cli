@@ -1,5 +1,6 @@
 //! Search and select a local project index without changing the checkout.
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
@@ -28,9 +29,37 @@ pub struct ProjectRow {
     pub index_present: bool,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct InventoryCounts {
+    pub(crate) projects: usize,
+    pub(crate) indexes: usize,
+    pub(crate) on_disk: usize,
+}
+
+struct Inventory {
+    rows: Vec<ProjectRow>,
+    counts: InventoryCounts,
+}
+
+impl Inventory {
+    fn new(rows: Vec<ProjectRow>) -> Self {
+        let projects = rows
+            .iter()
+            .map(|row| row.target.path.as_path())
+            .collect::<HashSet<_>>()
+            .len();
+        let counts = InventoryCounts {
+            projects,
+            indexes: rows.len(),
+            on_disk: rows.iter().filter(|row| row.index_present).count(),
+        };
+        Self { rows, counts }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct ProjectsView {
-    snapshot: Option<Result<Vec<ProjectRow>, String>>,
+    snapshot: Option<Result<Inventory, String>>,
     filter: String,
     original_filter: Option<String>,
     matches: Vec<usize>,
@@ -49,14 +78,27 @@ impl ProjectsView {
         let Some(snapshot) = load() else {
             return false;
         };
-        self.snapshot = Some(snapshot);
+        self.snapshot = Some(snapshot.map(Inventory::new));
         self.apply_filter();
         true
     }
 
+    pub(crate) fn inventory_counts(&self) -> Option<Result<InventoryCounts, &str>> {
+        self.snapshot.as_ref().map(|inventory| {
+            inventory
+                .as_ref()
+                .map(|inventory| inventory.counts)
+                .map_err(String::as_str)
+        })
+    }
+
+    pub(crate) fn reload(&mut self) -> bool {
+        self.snapshot.take().is_some()
+    }
+
     fn apply_filter(&mut self) {
         self.matches.clear();
-        if let Some(Ok(rows)) = &self.snapshot {
+        if let Some(Ok(Inventory { rows, .. })) = &self.snapshot {
             let query = self.filter.trim().to_lowercase();
             self.matches
                 .extend(rows.iter().enumerate().filter_map(|(i, row)| {
@@ -80,7 +122,7 @@ impl ProjectsView {
     }
 
     pub(crate) fn selected_target(&self) -> Option<&ProjectIndex> {
-        let Some(Ok(rows)) = &self.snapshot else {
+        let Some(Ok(Inventory { rows, .. })) = &self.snapshot else {
             return None;
         };
         let row = rows.get(*self.matches.get(self.selected)?)?;
@@ -125,7 +167,7 @@ impl ProjectsView {
             return false;
         }
         match key.code {
-            KeyCode::Char('r' | 'R') => return self.snapshot.take().is_some(),
+            KeyCode::Char('r' | 'R') => return self.reload(),
             KeyCode::Char('/') => self.original_filter = Some(self.filter.clone()),
             KeyCode::Esc if !self.filter.is_empty() => {
                 self.filter.clear();
@@ -149,7 +191,7 @@ impl ProjectsView {
                 "Projects unavailable. Press R to retry.",
                 Some(error.as_str()),
             ),
-            Some(Ok(rows)) if rows.is_empty() => {
+            Some(Ok(inventory)) if inventory.rows.is_empty() => {
                 ("No registered or current indexed projects.", None)
             }
             Some(Ok(_)) if self.matches.is_empty() => ("No matching indexes.", None),
@@ -186,7 +228,7 @@ impl ProjectsView {
             frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), body);
             return;
         }
-        let Some(Ok(rows)) = &self.snapshot else {
+        let Some(Ok(Inventory { rows, .. })) = &self.snapshot else {
             return;
         };
         let height = usize::from(body.height);
@@ -255,6 +297,8 @@ mod tests {
             })
             .into()));
         assert!(view.poll(&mut || snapshot.take()));
+        let counts = view.inventory_counts().unwrap().unwrap();
+        assert_eq!((counts.projects, counts.indexes, counts.on_disk), (1, 4, 3));
         let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
         assert!(view.handle(key(KeyCode::End)));
         assert!(view.selected_target().is_none());

@@ -703,6 +703,8 @@ pub enum Commands {
         #[arg(long)]
         json: bool,
     },
+    /// Open the unified dashboard
+    Dashboard,
     /// Open the interactive TokenSave application
     Tui {
         #[command(subcommand)]

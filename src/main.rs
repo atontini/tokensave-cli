@@ -678,6 +678,7 @@ async fn run(cli: Cli) -> tokensave::errors::Result<()> {
     }
 
     let interactive = match &command {
+        Commands::Dashboard => Some(("Dashboard", run_tui(cli::TuiView::Overview))),
         Commands::Tui { view } => {
             tokensave::cancel::install_signal_handlers();
             Some(("TUI", run_tui(view.clone().unwrap_or_default())))
@@ -2383,7 +2384,7 @@ async fn run(cli: Cli) -> tokensave::errors::Result<()> {
         } => {
             commands::handle_gain(all, history, by_tool, &range, json).await?;
         }
-        Commands::Tui { .. } | Commands::Monitor { .. } => {
+        Commands::Dashboard | Commands::Tui { .. } | Commands::Monitor { .. } => {
             unreachable!(
                 "interactive and snapshot commands are dispatched before startup maintenance"
             )
@@ -2494,7 +2495,7 @@ fn run_tui(view: cli::TuiView) -> io::Result<()> {
 #[cfg(not(feature = "tui"))]
 fn run_tui(view: cli::TuiView) -> io::Result<()> {
     let snapshot = match view {
-        cli::TuiView::List { .. } => "tokensave tui list --json",
+        cli::TuiView::Overview | cli::TuiView::List { .. } => "tokensave tui list --json",
         cli::TuiView::Status { .. } => "tokensave tui status --json",
         cli::TuiView::Doctor { .. } => "tokensave tui doctor --json",
         cli::TuiView::Gain { .. } => "tokensave tui gain --json",

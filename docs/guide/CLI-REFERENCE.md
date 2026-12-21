@@ -64,6 +64,7 @@ tokensave purge [--dry-run] [--yes] [--local | --project PATH | --all-projects] 
 tokensave wipe --all               # Preview tracked projects and the global database before wiping
 tokensave serve [--idle-timeout-secs N] [--watch]   # Start MCP server (N: exit after N idle seconds; --watch: opt-in filesystem watcher)
 tokensave servers [--json]         # List running servers and the index each one holds
+tokensave dashboard                # Open the unified dashboard at Overview
 tokensave tui [overview|monitor|status|doctor|gain|cost|list]  # Open the Ratatui app or choose a view
 tokensave tui status [PATH] [--json]     # Inspect an existing index
 tokensave tui doctor [--json]            # Inspect installation health
@@ -101,11 +102,19 @@ tokensave scip-compare --index <file.scip> [--rebase-root] [--project P]  # Expe
 
 `tokensave gain` from a subdirectory reports savings for its initialized project. Use `--all` for savings across projects. `tokensave cost --export` accepts `csv` or `json` and exits with an error for other values. With the default `tui` feature, `tokensave monitor` opens the same dashboard as `tokensave tui monitor`. Builds without that feature use the ANSI dashboard for `tokensave monitor`. `tokensave monitor --json` returns one snapshot in any build. See [the monitor guide](TOKEN-TRACKING.md#live-monitor) for keyboard controls and JSON fields.
 
-`tokensave tui` opens Overview. Run `tokensave tui monitor` to open Usage → Monitor
-or `tokensave tui status [PATH]` to open Overview → Status directly. Press `1` for
-Overview, `2` for Projects, `3` for Usage, `5` for System, `[` or `]` to switch views within a section, `Ctrl+P` to
-choose a view, and `?` for keyboard help. Interactive views require a terminal
-and a build with the default `tui` feature enabled.
+`tokensave dashboard`, `tokensave tui`, and `tokensave tui overview` open the
+same Overview screen. It shows the local project inventory and how many index
+files are on disk for this build's channel. Use the arrow keys and `Enter` to
+open Monitor, Projects, Savings, Costs, Health, or Status. Press `R` to reload
+the inventory and `0` to return to the dashboard from any view. View filters
+and selections are retained within the session.
+
+Run `tokensave tui monitor` to open Usage → Monitor or
+`tokensave tui status [PATH]` to open Overview → Status directly. Press
+`1` for Overview, `2` for Projects, `3` for Usage, `5` for System, `[` or `]`
+to switch views within a section, `Ctrl+P` to choose a view, and `?` for
+keyboard help. Interactive views require a terminal and a build with the
+default `tui` feature enabled.
 
 Status shows the project directory, checkout and index branches, index totals,
 last sync, and distributions by language and node kind. Use `Tab` to switch

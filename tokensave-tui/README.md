@@ -34,6 +34,7 @@ The TokenSave CLI loads this crate when built with its default `tui` feature.
 Run the interactive dashboard from the CLI.
 
 ```sh
+tokensave dashboard
 tokensave monitor
 tokensave tui status
 tokensave tui doctor
@@ -41,6 +42,9 @@ tokensave tui gain
 tokensave tui cost
 tokensave tui list
 ```
+
+The dashboard opens at Overview, with a local inventory summary and shortcuts
+to the shared views. Use `0` to return to it from another view.
 
 Press `?` for keyboard shortcuts and `q` or `Ctrl+C` to exit. The CLI owns the
 activity feed, local accounting, and `tokensave monitor --json` output.

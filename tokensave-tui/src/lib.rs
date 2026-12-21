@@ -3,6 +3,7 @@
 
 mod app;
 mod cost;
+mod dashboard;
 mod display;
 mod doctor;
 mod gain;
