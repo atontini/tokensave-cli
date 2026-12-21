@@ -1,14 +1,15 @@
 //! Bridge the CLI's live activity and accounting to the Ratatui frontend.
 
 use std::io::{self, IsTerminal};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self as std_mpsc, TryRecvError};
 use std::sync::Arc;
 
 use tokensave_tui::{
-    AccountingReport, AccountingWindow, Activity, ActivityRow, AppHost, AppOptions, CostOptions,
-    CostReport, CoverageState, DoctorSection, GainFilter, GainOptions, GainReport, HistoryRange,
-    HistoryReport, ProjectIndex, ProjectRow, SourceCoverage, StatusReport, View,
+    AccountingReport, AccountingWindow, Activity, ActivityRow, AppHost, AppOptions, BranchReport,
+    CostOptions, CostReport, CoverageState, DoctorSection, GainFilter, GainOptions, GainReport,
+    HistoryRange, HistoryReport, ProjectIndex, ProjectRow, SourceCoverage, StatusReport, View,
 };
 use tokio::sync::{mpsc, watch};
 
@@ -122,6 +123,8 @@ fn run_app_with_filters(
         status_load: tokio::task::JoinSet::new(),
         status_index: None,
         projects_load: tokio::task::JoinSet::new(),
+        branches_load: tokio::task::JoinSet::new(),
+        branches_project: None,
         doctor_load: None,
         gain_load: tokio::task::JoinSet::new(),
         gain_in_flight: None,
@@ -140,6 +143,8 @@ struct RatatuiHost {
     status_index: Option<ProjectIndex>,
     projects_load:
         tokio::task::JoinSet<crate::errors::Result<Vec<crate::projects_report::ProjectRow>>>,
+    branches_load: tokio::task::JoinSet<BranchReport>,
+    branches_project: Option<PathBuf>,
     doctor_load: Option<DoctorLoad>,
     gain_load: tokio::task::JoinSet<crate::errors::Result<crate::gain_report::GainReport>>,
     gain_in_flight: Option<GainFilter>,
@@ -196,6 +201,25 @@ impl AppHost for RatatuiHost {
                 Ok(Err(error)) => Err(error.to_string()),
                 Err(error) => Err(format!("Projects task failed: {error}")),
             })
+    }
+
+    fn poll_branches(&mut self, project: Option<&Path>) -> Option<Result<BranchReport, String>> {
+        if self.branches_project.as_deref() != project {
+            self.branches_load = tokio::task::JoinSet::new();
+            self.branches_project = project.map(Path::to_path_buf);
+        }
+        if self.branches_load.is_empty() {
+            let selected = self.branches_project.clone();
+            let initial = self.project.clone();
+            self.branches_load.spawn(async move {
+                let root =
+                    selected.unwrap_or_else(|| crate::config::resolve_path_with_discovery(initial));
+                crate::branches_report::collect_project(&root).into_tui(root)
+            });
+        }
+        self.branches_load
+            .try_join_next()
+            .map(|result| result.map_err(|error| format!("Branch inventory task failed: {error}")))
     }
 
     fn poll_doctor(&mut self) -> Option<Result<Vec<DoctorSection>, String>> {

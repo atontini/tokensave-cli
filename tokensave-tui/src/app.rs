@@ -1,6 +1,7 @@
 //! Persistent navigation and event routing for TokenSave's interactive views.
 
 use std::io::{self, IsTerminal};
+use std::path::Path;
 use std::time::Duration;
 
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
@@ -10,6 +11,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph, Wrap};
 
 use crate::Activity;
+use crate::branches::{BranchReport, BranchesView};
 use crate::cost::{CostOptions, CostReport, CostView};
 use crate::dashboard::Dashboard;
 use crate::doctor::{DoctorSection, DoctorView};
@@ -29,10 +31,11 @@ const SECTIONS: [&str; 6] = [
     "System",
     "Settings",
 ];
-const VIEWS: [View; 7] = [
+const VIEWS: [View; 8] = [
     View::Overview,
     View::Status,
     View::Projects,
+    View::Branches,
     View::Monitor,
     View::Gain,
     View::Cost,
@@ -80,7 +83,17 @@ const PROJECTS_SHORTCUTS: &[&str] = &[
     "/  Search project paths and branch names",
     "Esc  Clear search",
     "Enter  Inspect the selected index in Status",
+    "B  Browse the selected project's tracked branches",
     "R  Reload the project registry",
+];
+
+const BRANCHES_SHORTCUTS: &[&str] = &[
+    "Up / Down  Select a branch index",
+    "Home / End  First or last branch",
+    "Enter  Inspect the selected index in Status",
+    "R  Reload branch metadata",
+    "*  Currently checked out branch",
+    "+  Default branch",
 ];
 
 const DOCTOR_SHORTCUTS: &[&str] = &[
@@ -114,6 +127,7 @@ pub enum View {
     Overview,
     Status,
     Projects,
+    Branches,
     Monitor,
     Gain,
     Cost,
@@ -124,7 +138,7 @@ impl View {
     fn section(self) -> usize {
         match self {
             Self::Overview | Self::Status => 0,
-            Self::Projects => 1,
+            Self::Projects | Self::Branches => 1,
             Self::Monitor | Self::Gain | Self::Cost => 2,
             Self::Doctor => 4,
         }
@@ -135,6 +149,7 @@ impl View {
             Self::Overview => "Dashboard",
             Self::Status => "Status",
             Self::Projects => "List",
+            Self::Branches => "Branches",
             Self::Monitor => "Monitor",
             Self::Gain => "Gain",
             Self::Cost => "Cost",
@@ -162,6 +177,8 @@ pub trait AppHost {
     fn select_status_index(&mut self, index: &ProjectIndex) -> bool;
     /// Poll the inventory of registered projects and their branch indexes.
     fn poll_projects(&mut self) -> Option<Result<Vec<ProjectRow>, String>>;
+    /// Poll the branch inventory for the selected project, or the initial scope.
+    fn poll_branches(&mut self, project: Option<&Path>) -> Option<Result<BranchReport, String>>;
     /// Poll a pending read-only Doctor report.
     fn poll_doctor(&mut self) -> Option<Result<Vec<DoctorSection>, String>>;
     /// Poll a pending Gain report for the active filter.
@@ -246,6 +263,7 @@ impl Navigation {
             Some(View::Monitor) => MONITOR_SHORTCUTS,
             Some(View::Status) => STATUS_SHORTCUTS,
             Some(View::Projects) => PROJECTS_SHORTCUTS,
+            Some(View::Branches) => BRANCHES_SHORTCUTS,
             Some(View::Doctor) => DOCTOR_SHORTCUTS,
             Some(View::Gain) => GAIN_SHORTCUTS,
             Some(View::Cost) => COST_SHORTCUTS,
@@ -442,6 +460,7 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
         let snapshot = match initial_view {
             View::Status => "tokensave tui status --json",
             View::Overview | View::Projects => "tokensave tui list --json",
+            View::Branches => "tokensave tui branch list --json",
             View::Doctor => "tokensave tui doctor --json",
             View::Gain => "tokensave tui gain --json",
             View::Cost => "tokensave tui cost --json",
@@ -462,6 +481,7 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
     let mut monitor_error = None;
     let mut status = StatusView::default();
     let mut projects = ProjectsView::default();
+    let mut branches = BranchesView::default();
     let mut doctor = DoctorView::default();
     let mut gain = GainView::new(options.gain);
     let mut cost = CostView::new(options.cost);
@@ -473,6 +493,9 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
         }
         if matches!(navigation.view(), Some(View::Overview | View::Projects)) {
             dirty |= projects.poll(&mut || host.poll_projects());
+        }
+        if navigation.view() == Some(View::Branches) {
+            dirty |= branches.poll(&mut |project| host.poll_branches(project));
         }
         if navigation.view() == Some(View::Doctor) {
             dirty |= doctor.poll(&mut || host.poll_doctor());
@@ -510,6 +533,8 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
                         status.render(frame, content, theme);
                     } else if navigation.view() == Some(View::Projects) {
                         projects.render(frame, content, theme);
+                    } else if navigation.view() == Some(View::Branches) {
+                        branches.render(frame, content, theme);
                     } else if navigation.view() == Some(View::Doctor) {
                         doctor.render(frame, content, theme);
                     } else if navigation.view() == Some(View::Gain) {
@@ -577,21 +602,42 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
                 {
                     dirty |= projects.reload();
                 }
-                Input::PassThrough if navigation.view() == Some(View::Projects) => {
-                    if key.code == KeyCode::Enter
+                Input::PassThrough
+                    if matches!(navigation.view(), Some(View::Projects | View::Branches))
+                        && key.code == KeyCode::Enter
                         && !key
                             .modifiers
-                            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
-                        && let Some(index) = projects.selected_target()
-                    {
-                        if host.select_status_index(index) {
+                            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+                {
+                    let index = if navigation.view() == Some(View::Branches) {
+                        branches.selected_target()
+                    } else {
+                        projects.selected_target().cloned()
+                    };
+                    if let Some(index) = index {
+                        if host.select_status_index(&index) {
                             status = StatusView::for_selected_index();
                         }
                         navigation.open(View::Status);
                         dirty = true;
+                    }
+                }
+                Input::PassThrough if navigation.view() == Some(View::Projects) => {
+                    if matches!(key.code, KeyCode::Char('b' | 'B'))
+                        && !key
+                            .modifiers
+                            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+                        && let Some(project) = projects.selected_project()
+                    {
+                        branches.set_project(project);
+                        navigation.open(View::Branches);
+                        dirty = true;
                     } else {
                         dirty |= projects.handle(key);
                     }
+                }
+                Input::PassThrough if navigation.view() == Some(View::Branches) => {
+                    dirty |= branches.handle(key);
                 }
                 Input::PassThrough if navigation.view() == Some(View::Doctor) => {
                     dirty |= doctor.handle(key);
@@ -703,6 +749,7 @@ mod tests {
         assert!(matches!(nav.handle(key(KeyCode::Tab)), Input::PassThrough));
 
         nav.handle(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL));
+        nav.handle(key(KeyCode::Up));
         nav.handle(key(KeyCode::Up));
         nav.handle(key(KeyCode::Up));
         nav.handle(key(KeyCode::Up));

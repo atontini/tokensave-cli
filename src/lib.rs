@@ -29,6 +29,7 @@ pub mod host_services;
 pub use tokensave_core::blame_engine;
 pub use tokensave_core::branch;
 pub use tokensave_core::branch_meta;
+pub mod branches_report;
 pub use tokensave_core::cancel;
 pub mod caveman;
 pub mod clean;

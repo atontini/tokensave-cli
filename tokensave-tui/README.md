@@ -41,6 +41,7 @@ tokensave tui doctor
 tokensave tui gain
 tokensave tui cost
 tokensave tui list
+tokensave tui branch list
 ```
 
 The dashboard opens at Overview, with a local inventory summary and shortcuts
@@ -67,6 +68,10 @@ for a finite snapshot.
 List searches registered project paths and tracked branch indexes. Select an
 on-disk index to open it in Status. Use `tokensave tui list --json` for the
 finite inventory.
+
+Branches shows the selected project's checkout, default branch, database file
+sizes, and recorded sync ages. Press `B` in List to open it for the selected
+project, or use `tokensave tui branch list --json` for the finite report.
 
 With TokenSave installed on `PATH`, the `tokensave-tui` executable accepts the
 full TokenSave CLI command line. It forwards commands, arguments, and global

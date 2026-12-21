@@ -2,6 +2,7 @@
 //! and accounting, and supplies their current values through [Activity].
 
 mod app;
+mod branches;
 mod cost;
 mod dashboard;
 mod display;
@@ -14,6 +15,7 @@ mod terminal;
 mod theme;
 
 pub use app::{AppHost, AppOptions, View, run_app};
+pub use branches::{BranchReport, BranchRow};
 pub use cost::{
     CostAgentRow, CostBucket, CostCoverageState, CostModelRow, CostOptions, CostReport, CostTaskRow,
 };

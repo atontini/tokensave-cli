@@ -121,12 +121,20 @@ impl ProjectsView {
         self.first = 0;
     }
 
-    pub(crate) fn selected_target(&self) -> Option<&ProjectIndex> {
+    fn selected_row(&self) -> Option<&ProjectRow> {
         let Some(Ok(Inventory { rows, .. })) = &self.snapshot else {
             return None;
         };
-        let row = rows.get(*self.matches.get(self.selected)?)?;
+        rows.get(*self.matches.get(self.selected)?)
+    }
+
+    pub(crate) fn selected_target(&self) -> Option<&ProjectIndex> {
+        let row = self.selected_row()?;
         row.index_present.then_some(&row.target)
+    }
+
+    pub(crate) fn selected_project(&self) -> Option<&std::path::Path> {
+        self.selected_row().map(|row| row.target.path.as_path())
     }
 
     pub(crate) fn handle_filter_key(&mut self, key: KeyEvent) -> Option<bool> {
@@ -216,7 +224,9 @@ impl ProjectsView {
         let controls = if editing {
             "Enter Apply  Esc Cancel"
         } else if self.selected_target().is_some() {
-            "/ Find  Enter Status  R Reload"
+            "/ Find  B Branches  Enter Status"
+        } else if self.selected_project().is_some() {
+            "/ Find  B Branches  R Reload"
         } else {
             "/ Find  R Reload"
         };

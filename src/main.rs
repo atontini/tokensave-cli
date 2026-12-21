@@ -647,6 +647,15 @@ async fn run(cli: Cli) -> tokensave::errors::Result<()> {
         return tokensave::projects_report::write_snapshot().await;
     }
     if let Commands::Tui {
+        view:
+            Some(cli::TuiView::Branch {
+                action: cli::TuiBranchAction::List { path, json: true },
+            }),
+    } = &command
+    {
+        return tokensave::branches_report::write_snapshot(path.clone());
+    }
+    if let Commands::Tui {
         view: Some(cli::TuiView::Status { path, json: true }),
     } = &command
     {
@@ -2465,6 +2474,9 @@ fn run_tui(view: cli::TuiView) -> io::Result<()> {
         cli::TuiView::Overview => (tokensave_tui::View::Overview, None),
         cli::TuiView::Monitor => (tokensave_tui::View::Monitor, None),
         cli::TuiView::List { .. } => (tokensave_tui::View::Projects, None),
+        cli::TuiView::Branch {
+            action: cli::TuiBranchAction::List { path, .. },
+        } => (tokensave_tui::View::Branches, path),
         cli::TuiView::Status { path, .. } => (tokensave_tui::View::Status, path),
         cli::TuiView::Doctor { .. } => (tokensave_tui::View::Doctor, None),
         cli::TuiView::Gain {
@@ -2496,6 +2508,7 @@ fn run_tui(view: cli::TuiView) -> io::Result<()> {
 fn run_tui(view: cli::TuiView) -> io::Result<()> {
     let snapshot = match view {
         cli::TuiView::Overview | cli::TuiView::List { .. } => "tokensave tui list --json",
+        cli::TuiView::Branch { .. } => "tokensave tui branch list --json",
         cli::TuiView::Status { .. } => "tokensave tui status --json",
         cli::TuiView::Doctor { .. } => "tokensave tui doctor --json",
         cli::TuiView::Gain { .. } => "tokensave tui gain --json",

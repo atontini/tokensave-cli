@@ -107,6 +107,15 @@ fn tui_list_returns_empty_inventory_without_creating_a_registry() {
         serde_json::from_slice::<Value>(&output.stdout).unwrap(),
         serde_json::json!([])
     );
+    let branches = run(
+        project.path(),
+        home.path(),
+        &["tui", "branch", "list", "--json"],
+    );
+    assert!(branches.status.success(), "{:?}", branches.stderr);
+    let snapshot: Value = serde_json::from_slice(&branches.stdout).unwrap();
+    assert_eq!(snapshot["default_branch"], Value::Null);
+    assert_eq!(snapshot["branches"], serde_json::json!([]));
     let interactive = run(project.path(), home.path(), &["tui", "list"]);
     assert!(!interactive.status.success());
     assert!(String::from_utf8_lossy(&interactive.stderr).contains("tokensave tui list --json"));
@@ -123,6 +132,11 @@ async fn tui_list_inventories_each_tracked_branch_and_keeps_stale_entries() {
     drop(graph);
     let mut meta = BranchMeta::new("main");
     meta.add_branch("feature/missing", "missing.db", "main");
+    meta.branches
+        .get_mut("feature/missing")
+        .unwrap()
+        .last_synced_at = String::new();
+    meta.branches.get_mut("main").unwrap().last_synced_at = "123".into();
     save_branch_meta(&state, &meta).unwrap();
 
     let registry = tokensave::config::get_global_tokensave_dir(home.path()).join("global.db");
@@ -145,4 +159,29 @@ async fn tui_list_inventories_each_tracked_branch_and_keeps_stale_entries() {
         ])
     );
     assert_eq!(std::fs::read(&registry).unwrap(), registry_before);
+
+    let project_arg = project.path().to_str().unwrap();
+    let branches = run(
+        home.path(),
+        home.path(),
+        &["tui", "branch", "list", "--path", project_arg, "--json"],
+    );
+    assert!(branches.status.success(), "{:?}", branches.stderr);
+    let snapshot: Value = serde_json::from_slice(&branches.stdout).unwrap();
+    assert_eq!(snapshot["default_branch"], "main");
+    assert_eq!(snapshot["project_sync_in_progress"], false);
+    assert_eq!(
+        snapshot["branches"],
+        serde_json::json!([
+            {"name": "feature/missing", "parent": "main", "index_bytes": null, "last_sync_unix_seconds": null},
+            {"name": "main", "parent": null, "index_bytes": std::fs::metadata(state.join("tokensave.db")).unwrap().len(), "last_sync_unix_seconds": 123}
+        ])
+    );
+
+    let interactive = run(project.path(), home.path(), &["tui", "branch", "list"]);
+    assert_eq!(interactive.status.code(), Some(1));
+    assert!(interactive.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&interactive.stderr).contains("tokensave tui branch list --json")
+    );
 }

@@ -216,7 +216,7 @@ fn summary_lines(report: &StatusReport, theme: Theme, selected_index: bool) -> V
     }
 }
 
-fn sync_age(timestamp: u64) -> String {
+pub(crate) fn sync_age(timestamp: u64) -> String {
     use constants::{HOURS_PER_DAY, MINUTES_PER_HOUR, SECONDS_PER_MINUTE};
 
     if timestamp == 0 {

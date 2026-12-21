@@ -65,12 +65,13 @@ tokensave wipe --all               # Preview tracked projects and the global dat
 tokensave serve [--idle-timeout-secs N] [--watch]   # Start MCP server (N: exit after N idle seconds; --watch: opt-in filesystem watcher)
 tokensave servers [--json]         # List running servers and the index each one holds
 tokensave dashboard                # Open the unified dashboard at Overview
-tokensave tui [overview|monitor|status|doctor|gain|cost|list]  # Open the Ratatui app or choose a view
+tokensave tui [overview|monitor|status|doctor|gain|cost|list|branch]  # Open the Ratatui app or choose a view
 tokensave tui status [PATH] [--json]     # Inspect an existing index
 tokensave tui doctor [--json]            # Inspect installation health
 tokensave tui gain [--project PATH | --all] [--range RANGE] [--json]  # Explore recorded savings
 tokensave tui cost [--range RANGE] [--json]  # Explore local session costs and usage
 tokensave tui list [--json]             # Browse registered projects and tracked branch indexes
+tokensave tui branch list [--path PATH] [--json]  # Inspect tracked branch indexes for one project
 tokensave monitor                  # Live dashboard for activity across projects
 tokensave monitor --json [--project NAME] [--limit N] [--range today|7d|30d|lifetime]
 tokensave memory [--clean]         # Per-instance RSS report for all tokensave processes
@@ -164,6 +165,20 @@ the current search and selection.
 
 `tokensave tui list --json` returns one array of rows with `path`, `branch`
 (null for projects without tracked branches), and `index_present` in any build.
+
+Run `tokensave tui branch list` to open Projects → Branches for the current
+project, or pass `--path` to choose another project. From Projects → List,
+press `B` to browse the selected project's branches. `*` marks the checkout
+and `+` marks the default branch. The view shows database file sizes and
+recorded sync ages. Use the arrow keys to select a branch, `Enter` to inspect
+its index in Status, and `R` to reload. A sync in progress is reported for the
+project. Switching views leaves Git and the indexes untouched.
+
+`tokensave tui branch list --json` returns a snapshot in any build with the
+project root, checkout and default branches, project sync state, and tracked
+branches. A branch's `index_bytes` covers its database file. Null means the
+size could not be read. `last_sync_unix_seconds` is the recorded UTC timestamp
+or null when unavailable.
 
 `tokensave wipe --all` uses the displayed global database to look up tracked
 projects. After you confirm with `go!`, it wipes those project indexes and

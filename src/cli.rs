@@ -43,6 +43,11 @@ pub enum TuiView {
         #[arg(long)]
         json: bool,
     },
+    /// Explore tracked branch indexes
+    Branch {
+        #[command(subcommand)]
+        action: TuiBranchAction,
+    },
     /// Inspect project index status
     Status {
         /// Project directory (defaults to the current project)
@@ -77,6 +82,19 @@ pub enum TuiView {
         /// Time range for recorded usage ("all" is an alias for "lifetime")
         #[arg(long, value_parser = PossibleValuesParser::new(tokensave::cost_report::CLI_RANGES.iter().copied()), default_value = tokensave::cost_report::DEFAULT_RANGE)]
         range: String,
+        /// Print a finite JSON snapshot without opening the dashboard
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Clone, Subcommand)]
+pub enum TuiBranchAction {
+    /// Inspect tracked branches, index sizes, and recorded sync times
+    List {
+        /// Project directory (defaults to the current project)
+        #[arg(short, long)]
+        path: Option<String>,
         /// Print a finite JSON snapshot without opening the dashboard
         #[arg(long)]
         json: bool,
