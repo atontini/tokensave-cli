@@ -3,6 +3,8 @@ use std::process::{Command, Output, Stdio};
 
 use serde_json::Value;
 use tempfile::tempdir;
+use tokensave::branch_meta::{save_branch_meta, BranchMeta};
+use tokensave::global_db::{normalize_project_key, GlobalDb};
 use tokensave::tokensave::TokenSave;
 
 fn run(project: &Path, home: &Path, args: &[&str]) -> Output {
@@ -91,4 +93,54 @@ fn missing_index_and_noninteractive_entry_leave_the_project_untouched() {
     assert!(stderr.contains("tokensave tui status --json"), "{stderr}");
     assert!(!project.path().join(".tokensave").exists());
     assert!(!home.path().join(".tokensave").join("monitor.mmap").exists());
+}
+
+#[test]
+fn tui_list_returns_empty_inventory_without_creating_a_registry() {
+    let project = tempdir().unwrap();
+    let home = tempdir().unwrap();
+    let output = run(project.path(), home.path(), &["tui", "list", "--json"]);
+    assert!(output.status.success(), "{:?}", output.stderr);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&output.stdout).unwrap(),
+        serde_json::json!([])
+    );
+    let interactive = run(project.path(), home.path(), &["tui", "list"]);
+    assert!(!interactive.status.success());
+    assert!(String::from_utf8_lossy(&interactive.stderr).contains("tokensave tui list --json"));
+    assert_eq!(std::fs::read_dir(home.path()).unwrap().count(), 0);
+    assert_eq!(std::fs::read_dir(project.path()).unwrap().count(), 0);
+}
+
+#[tokio::test]
+async fn tui_list_inventories_each_tracked_branch_and_keeps_stale_entries() {
+    let project = tempdir().unwrap();
+    let home = tempdir().unwrap();
+    let graph = TokenSave::init(project.path()).await.unwrap();
+    let state = tokensave::config::get_tokensave_dir(project.path());
+    drop(graph);
+    let mut meta = BranchMeta::new("main");
+    meta.add_branch("feature/missing", "missing.db", "main");
+    save_branch_meta(&state, &meta).unwrap();
+
+    let registry = tokensave::config::get_global_tokensave_dir(home.path()).join("global.db");
+    let stale = project.path().join("deleted-project");
+    let db = GlobalDb::open_at(&registry).await.unwrap();
+    db.upsert(project.path(), 0).await;
+    db.upsert(&stale, 0).await;
+    drop(db);
+    let registry_before = std::fs::read(&registry).unwrap();
+    let output = run(project.path(), home.path(), &["tui", "list", "--json"]);
+    assert!(output.status.success(), "{:?}", output.stderr);
+    let json: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let path = normalize_project_key(project.path());
+    assert_eq!(
+        json,
+        serde_json::json!([
+            {"path": path, "branch": "feature/missing", "index_present": false},
+            {"path": path, "branch": "main", "index_present": true},
+            {"path": normalize_project_key(stale), "branch": null, "index_present": false}
+        ])
+    );
+    assert_eq!(std::fs::read(&registry).unwrap(), registry_before);
 }

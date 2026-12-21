@@ -14,6 +14,7 @@ use crate::cost::{CostOptions, CostReport, CostView};
 use crate::doctor::{DoctorSection, DoctorView};
 use crate::gain::{GainFilter, GainOptions, GainReport, GainView};
 use crate::monitor::{self, MonitorView};
+use crate::projects::{ProjectIndex, ProjectRow, ProjectsView};
 use crate::status::{StatusReport, StatusView};
 use crate::terminal::TerminalSession;
 use crate::theme::Theme;
@@ -27,9 +28,10 @@ const SECTIONS: [&str; 6] = [
     "System",
     "Settings",
 ];
-const VIEWS: [View; 6] = [
+const VIEWS: [View; 7] = [
     View::Overview,
     View::Status,
+    View::Projects,
     View::Monitor,
     View::Gain,
     View::Cost,
@@ -64,6 +66,15 @@ const STATUS_SHORTCUTS: &[&str] = &[
     "R  Reload index status",
 ];
 
+const PROJECTS_SHORTCUTS: &[&str] = &[
+    "Up / Down  Select a project or branch index",
+    "Home / End  First or last result",
+    "/  Search project paths and branch names",
+    "Esc  Clear search",
+    "Enter  Inspect the selected index in Status",
+    "R  Reload the project registry",
+];
+
 const DOCTOR_SHORTCUTS: &[&str] = &[
     "Up / Down  Select a group or scroll its details",
     "Enter  Open selected diagnostics",
@@ -94,6 +105,7 @@ pub enum View {
     #[default]
     Overview,
     Status,
+    Projects,
     Monitor,
     Gain,
     Cost,
@@ -104,6 +116,7 @@ impl View {
     fn section(self) -> usize {
         match self {
             Self::Overview | Self::Status => 0,
+            Self::Projects => 1,
             Self::Monitor | Self::Gain | Self::Cost => 2,
             Self::Doctor => 4,
         }
@@ -113,6 +126,7 @@ impl View {
         match self {
             Self::Overview => "Dashboard",
             Self::Status => "Status",
+            Self::Projects => "List",
             Self::Monitor => "Monitor",
             Self::Gain => "Gain",
             Self::Cost => "Cost",
@@ -136,6 +150,10 @@ pub trait AppHost {
     fn init_activity(&mut self) -> io::Result<Option<Self::Activity>>;
     /// Poll a pending read-only Status snapshot.
     fn poll_status(&mut self) -> Option<Result<StatusReport, String>>;
+    /// Switch the Status target and discard any obsolete load. Return whether it changed.
+    fn select_status_index(&mut self, index: &ProjectIndex) -> bool;
+    /// Poll the inventory of registered projects and their branch indexes.
+    fn poll_projects(&mut self) -> Option<Result<Vec<ProjectRow>, String>>;
     /// Poll a pending read-only Doctor report.
     fn poll_doctor(&mut self) -> Option<Result<Vec<DoctorSection>, String>>;
     /// Poll a pending Gain report for the active filter.
@@ -216,6 +234,7 @@ impl Navigation {
         let contextual = match self.view() {
             Some(View::Monitor) => MONITOR_SHORTCUTS,
             Some(View::Status) => STATUS_SHORTCUTS,
+            Some(View::Projects) => PROJECTS_SHORTCUTS,
             Some(View::Doctor) => DOCTOR_SHORTCUTS,
             Some(View::Gain) => GAIN_SHORTCUTS,
             Some(View::Cost) => COST_SHORTCUTS,
@@ -360,8 +379,13 @@ impl Navigation {
 
         match self.overlay {
             Overlay::Commands(selected) => {
-                let mut lines = vec![Line::styled("Commands", theme.accent())];
-                for (index, view) in VIEWS.iter().enumerate() {
+                let height = usize::from(body.height).saturating_sub(2).max(1);
+                let first = selected.saturating_add(1).saturating_sub(height);
+                let mut lines = Vec::new();
+                if body.height > 1 {
+                    lines.push(Line::styled("Commands", theme.accent()));
+                }
+                for (index, view) in VIEWS.iter().enumerate().skip(first).take(height) {
                     let label = format!("{} / {}", SECTIONS[view.section()], view.label());
                     lines.push(if index == selected {
                         Line::styled(format!("> {label}"), theme.selected())
@@ -382,7 +406,14 @@ impl Navigation {
                 frame.render_widget(Paragraph::new(help).wrap(Wrap { trim: true }), body);
             }
             Overlay::None => match self.view() {
-                Some(View::Monitor | View::Status | View::Doctor | View::Gain | View::Cost) => {
+                Some(
+                    View::Monitor
+                    | View::Status
+                    | View::Projects
+                    | View::Doctor
+                    | View::Gain
+                    | View::Cost,
+                ) => {
                     return Some(body);
                 }
                 Some(View::Overview) => frame.render_widget(
@@ -411,6 +442,7 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
     if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
         let snapshot = match initial_view {
             View::Status => "tokensave tui status --json",
+            View::Projects => "tokensave tui list --json",
             View::Doctor => "tokensave tui doctor --json",
             View::Gain => "tokensave tui gain --json",
             View::Cost => "tokensave tui cost --json",
@@ -430,6 +462,7 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
     let mut activity = None;
     let mut monitor_error = None;
     let mut status = StatusView::default();
+    let mut projects = ProjectsView::default();
     let mut doctor = DoctorView::default();
     let mut gain = GainView::new(options.gain);
     let mut cost = CostView::new(options.cost);
@@ -438,6 +471,9 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
     while !host.is_cancelled() {
         if navigation.view() == Some(View::Status) {
             dirty |= status.poll(&mut || host.poll_status());
+        }
+        if navigation.view() == Some(View::Projects) {
+            dirty |= projects.poll(&mut || host.poll_projects());
         }
         if navigation.view() == Some(View::Doctor) {
             dirty |= doctor.poll(&mut || host.poll_doctor());
@@ -466,6 +502,8 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
                 if let Some(content) = navigation.render(frame, theme) {
                     if navigation.view() == Some(View::Status) {
                         status.render(frame, content, theme);
+                    } else if navigation.view() == Some(View::Projects) {
+                        projects.render(frame, content, theme);
                     } else if navigation.view() == Some(View::Doctor) {
                         doctor.render(frame, content, theme);
                     } else if navigation.view() == Some(View::Gain) {
@@ -499,6 +537,12 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
                 dirty |= changed;
             }
             Event::Key(key)
+                if navigation.view() == Some(View::Projects)
+                    && let Some(changed) = projects.handle_filter_key(key) =>
+            {
+                dirty |= changed;
+            }
+            Event::Key(key)
                 if navigation.view() == Some(View::Cost)
                     && let Some(changed) = cost.handle_filter_key(key) =>
             {
@@ -517,6 +561,22 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
                 }
                 Input::PassThrough if navigation.view() == Some(View::Status) => {
                     dirty |= status.handle(key);
+                }
+                Input::PassThrough if navigation.view() == Some(View::Projects) => {
+                    if key.code == KeyCode::Enter
+                        && !key
+                            .modifiers
+                            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+                        && let Some(index) = projects.selected_target()
+                    {
+                        if host.select_status_index(index) {
+                            status = StatusView::for_selected_index();
+                        }
+                        navigation.open(View::Status);
+                        dirty = true;
+                    } else {
+                        dirty |= projects.handle(key);
+                    }
                 }
                 Input::PassThrough if navigation.view() == Some(View::Doctor) => {
                     dirty |= doctor.handle(key);
@@ -555,6 +615,7 @@ mod tests {
         nav.handle(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL));
         nav.handle(key(KeyCode::Up));
         nav.handle(key(KeyCode::Up));
+        nav.handle(key(KeyCode::Up));
         assert!(matches!(
             nav.handle(key(KeyCode::Char('q'))),
             Input::Handled
@@ -564,13 +625,13 @@ mod tests {
         assert_eq!(nav.view(), Some(View::Overview));
 
         nav.handle(key(KeyCode::Char('2')));
-        assert_eq!(nav.view(), None);
+        assert_eq!(nav.view(), Some(View::Projects));
         nav.handle(KeyEvent::new_with_kind(
             KeyCode::Char('3'),
             KeyModifiers::NONE,
             KeyEventKind::Release,
         ));
-        assert_eq!(nav.view(), None);
+        assert_eq!(nav.view(), Some(View::Projects));
         nav.handle(key(KeyCode::Char('3')));
         assert_eq!(nav.view(), Some(View::Monitor));
         assert!(matches!(nav.handle(key(KeyCode::Char('q'))), Input::Quit));

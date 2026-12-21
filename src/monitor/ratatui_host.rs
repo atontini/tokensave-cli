@@ -8,7 +8,7 @@ use std::sync::Arc;
 use tokensave_tui::{
     AccountingReport, AccountingWindow, Activity, ActivityRow, AppHost, AppOptions, CostOptions,
     CostReport, CoverageState, DoctorSection, GainFilter, GainOptions, GainReport, HistoryRange,
-    HistoryReport, SourceCoverage, StatusReport, View,
+    HistoryReport, ProjectIndex, ProjectRow, SourceCoverage, StatusReport, View,
 };
 use tokio::sync::{mpsc, watch};
 
@@ -120,6 +120,8 @@ fn run_app_with_filters(
         project: project.map(str::to_owned),
         initial_activity,
         status_load: tokio::task::JoinSet::new(),
+        status_index: None,
+        projects_load: tokio::task::JoinSet::new(),
         doctor_load: None,
         gain_load: tokio::task::JoinSet::new(),
         gain_in_flight: None,
@@ -135,6 +137,9 @@ struct RatatuiHost {
     project: Option<String>,
     initial_activity: Option<RatatuiActivity>,
     status_load: tokio::task::JoinSet<crate::errors::Result<crate::status_report::StatusReport>>,
+    status_index: Option<ProjectIndex>,
+    projects_load:
+        tokio::task::JoinSet<crate::errors::Result<Vec<crate::projects_report::ProjectRow>>>,
     doctor_load: Option<DoctorLoad>,
     gain_load: tokio::task::JoinSet<crate::errors::Result<crate::gain_report::GainReport>>,
     gain_in_flight: Option<GainFilter>,
@@ -154,14 +159,43 @@ impl AppHost for RatatuiHost {
 
     fn poll_status(&mut self) -> Option<Result<StatusReport, String>> {
         if self.status_load.is_empty() {
-            self.status_load
-                .spawn(crate::status_report::collect(self.project.clone()));
+            let project = self.project.clone();
+            let index = self.status_index.clone();
+            self.status_load.spawn(async move {
+                if let Some(index) = index {
+                    crate::status_report::collect_index(&index.path, index.branch.as_deref()).await
+                } else {
+                    crate::status_report::collect(project).await
+                }
+            });
         }
         self.status_load.try_join_next().map(|result| match result {
             Ok(Ok(report)) => Ok(report.into()),
             Ok(Err(error)) => Err(error.to_string()),
             Err(error) => Err(format!("Project status task failed: {error}")),
         })
+    }
+
+    fn select_status_index(&mut self, index: &ProjectIndex) -> bool {
+        if self.status_index.as_ref() == Some(index) {
+            return false;
+        }
+        self.status_load = tokio::task::JoinSet::new();
+        self.status_index = Some(index.clone());
+        true
+    }
+
+    fn poll_projects(&mut self) -> Option<Result<Vec<ProjectRow>, String>> {
+        if self.projects_load.is_empty() {
+            self.projects_load.spawn(crate::projects_report::collect());
+        }
+        self.projects_load
+            .try_join_next()
+            .map(|result| match result {
+                Ok(Ok(rows)) => Ok(rows.into_iter().map(Into::into).collect()),
+                Ok(Err(error)) => Err(error.to_string()),
+                Err(error) => Err(format!("Projects task failed: {error}")),
+            })
     }
 
     fn poll_doctor(&mut self) -> Option<Result<Vec<DoctorSection>, String>> {

@@ -49,9 +49,17 @@ pub(crate) struct StatusView {
     focus: Distribution,
     language_offset: usize,
     kind_offset: usize,
+    selected_index: bool,
 }
 
 impl StatusView {
+    pub(crate) fn for_selected_index() -> Self {
+        Self {
+            selected_index: true,
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn poll(
         &mut self,
         load: &mut impl FnMut() -> Option<Result<StatusReport, String>>,
@@ -141,7 +149,8 @@ impl StatusView {
             Constraint::Length(area.height.saturating_sub(summary_height).min(1)),
         ])
         .areas(area);
-        frame.render_widget(Paragraph::new(summary_lines(report, theme)), summary);
+        let lines = summary_lines(report, theme, self.selected_index);
+        frame.render_widget(Paragraph::new(lines), summary);
         frame.render_widget(Paragraph::new("Tab Panel  Up/Down  R Reload"), footer);
 
         let panels = [
@@ -172,7 +181,7 @@ impl StatusView {
     }
 }
 
-fn summary_lines(report: &StatusReport, theme: Theme) -> Vec<Line<'_>> {
+fn summary_lines(report: &StatusReport, theme: Theme, selected_index: bool) -> Vec<Line<'_>> {
     let checkout = report.checkout_branch.as_deref().unwrap_or("Unavailable");
     let index = report.index_branch.as_deref().unwrap_or("Single database");
     let project = Line::styled(report.project_root.as_str(), theme.accent());
@@ -199,7 +208,12 @@ fn summary_lines(report: &StatusReport, theme: Theme) -> Vec<Line<'_>> {
             None => "Commit freshness unavailable".to_owned(),
         }
     };
-    vec![project, totals, checkout, index, Line::raw(freshness)]
+    let freshness = Line::raw(freshness);
+    if selected_index {
+        vec![index, project, totals, checkout, freshness]
+    } else {
+        vec![project, totals, checkout, index, freshness]
+    }
 }
 
 fn sync_age(timestamp: u64) -> String {

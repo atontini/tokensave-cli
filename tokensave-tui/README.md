@@ -39,6 +39,7 @@ tokensave tui status
 tokensave tui doctor
 tokensave tui gain
 tokensave tui cost
+tokensave tui list
 ```
 
 Press `?` for keyboard shortcuts and `q` or `Ctrl+C` to exit. The CLI owns the
@@ -58,6 +59,10 @@ for a finite snapshot.
 Cost summarizes machine-wide UTC usage trends and model, agent/coverage, and
 task breakdowns from local session transcripts. Use `tokensave tui cost --json`
 for a finite snapshot.
+
+List searches registered project paths and tracked branch indexes. Select an
+on-disk index to open it in Status. Use `tokensave tui list --json` for the
+finite inventory.
 
 With TokenSave installed on `PATH`, the `tokensave-tui` executable accepts the
 full TokenSave CLI command line. It forwards commands, arguments, and global

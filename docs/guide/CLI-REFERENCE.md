@@ -64,11 +64,12 @@ tokensave purge [--dry-run] [--yes] [--local | --project PATH | --all-projects] 
 tokensave wipe --all               # Preview tracked projects and the global database before wiping
 tokensave serve [--idle-timeout-secs N] [--watch]   # Start MCP server (N: exit after N idle seconds; --watch: opt-in filesystem watcher)
 tokensave servers [--json]         # List running servers and the index each one holds
-tokensave tui [overview|monitor|status|doctor|gain|cost]  # Open the Ratatui app or choose a view
+tokensave tui [overview|monitor|status|doctor|gain|cost|list]  # Open the Ratatui app or choose a view
 tokensave tui status [PATH] [--json]     # Inspect an existing index
 tokensave tui doctor [--json]            # Inspect installation health
 tokensave tui gain [--project PATH | --all] [--range RANGE] [--json]  # Explore recorded savings
 tokensave tui cost [--range RANGE] [--json]  # Explore local session costs and usage
+tokensave tui list [--json]             # Browse registered projects and tracked branch indexes
 tokensave monitor                  # Live dashboard for activity across projects
 tokensave monitor --json [--project NAME] [--limit N] [--range today|7d|30d|lifetime]
 tokensave memory [--clean]         # Per-instance RSS report for all tokensave processes
@@ -102,7 +103,7 @@ tokensave scip-compare --index <file.scip> [--rebase-root] [--project P]  # Expe
 
 `tokensave tui` opens Overview. Run `tokensave tui monitor` to open Usage → Monitor
 or `tokensave tui status [PATH]` to open Overview → Status directly. Press `1` for
-Overview, `3` for Usage, `5` for System, `[` or `]` to switch views within a section, `Ctrl+P` to
+Overview, `2` for Projects, `3` for Usage, `5` for System, `[` or `]` to switch views within a section, `Ctrl+P` to
 choose a view, and `?` for keyboard help. Interactive views require a terminal
 and a build with the default `tui` feature enabled.
 
@@ -144,6 +145,16 @@ Run `tokensave tui cost` to open Usage → Cost. Use `T` to cycle UTC time range
 task breakdowns, `/` to filter the focused table, and `R` to reload. Use
 `tokensave tui cost [--range RANGE] --json` (`all` aliases `lifetime`) for a
 finite snapshot in any build. [Cost observability and Cost TUI options](TOKEN-TRACKING.md#cost-observability)
+
+Run `tokensave tui list` to browse registered projects and the current indexed
+project. The list shows tracked branches and whether their index files are on disk
+for this build's channel. Use `/` to search paths and branch names, the arrow keys
+to select an index, `Enter` to open it in Status, and `R` to reload. Selecting an
+index leaves the Git checkout untouched. Press `2` to return to the list with
+the current search and selection.
+
+`tokensave tui list --json` returns one array of rows with `path`, `branch`
+(null for projects without tracked branches), and `index_present` in any build.
 
 `tokensave wipe --all` uses the displayed global database to look up tracked
 projects. After you confirm with `go!`, it wipes those project indexes and

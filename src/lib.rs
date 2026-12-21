@@ -71,6 +71,7 @@ pub use tokensave_mcp::mcp;
 pub mod monitor;
 pub mod profile;
 pub use tokensave_core::project_manifest;
+pub mod projects_report;
 pub mod purge;
 pub use tokensave_core::quality_diff;
 pub use tokensave_core::redundancy;

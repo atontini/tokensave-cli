@@ -37,6 +37,12 @@ pub enum TuiView {
     Overview,
     /// Open the live activity monitor
     Monitor,
+    /// Browse registered projects and tracked branch indexes
+    List {
+        /// Print a finite JSON inventory without opening the dashboard
+        #[arg(long)]
+        json: bool,
+    },
     /// Inspect project index status
     Status {
         /// Project directory (defaults to the current project)
