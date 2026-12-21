@@ -38,6 +38,7 @@ tokensave monitor
 tokensave tui status
 tokensave tui doctor
 tokensave tui gain
+tokensave tui cost
 ```
 
 Press `?` for keyboard shortcuts and `q` or `Ctrl+C` to exit. The CLI owns the
@@ -52,6 +53,10 @@ machine-readable form.
 
 Gain explores daily UTC history and per-tool breakdowns from the savings ledger,
 with project/all-projects and date-range filters. Use `tokensave tui gain --json`
+for a finite snapshot.
+
+Cost summarizes machine-wide UTC usage trends and model, agent/coverage, and
+task breakdowns from local session transcripts. Use `tokensave tui cost --json`
 for a finite snapshot.
 
 With TokenSave installed on `PATH`, the `tokensave-tui` executable accepts the

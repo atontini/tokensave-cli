@@ -10,6 +10,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph, Wrap};
 
 use crate::Activity;
+use crate::cost::{CostOptions, CostReport, CostView};
 use crate::doctor::{DoctorSection, DoctorView};
 use crate::gain::{GainFilter, GainOptions, GainReport, GainView};
 use crate::monitor::{self, MonitorView};
@@ -26,11 +27,12 @@ const SECTIONS: [&str; 6] = [
     "System",
     "Settings",
 ];
-const VIEWS: [View; 5] = [
+const VIEWS: [View; 6] = [
     View::Overview,
     View::Status,
     View::Monitor,
     View::Gain,
+    View::Cost,
     View::Doctor,
 ];
 const FOOTER: &str = "1-6 Sections  [ ] Views  Ctrl+P Commands  ? Help  Q Quit";
@@ -77,6 +79,15 @@ const GAIN_SHORTCUTS: &[&str] = &[
     "R  Reload the savings ledger",
 ];
 
+const COST_SHORTCUTS: &[&str] = &[
+    "Tab / Shift+Tab  Switch models, agents, and tasks",
+    "Up/Down/PgUp/PgDn  Scroll the focused table",
+    "/  Filter the focused table",
+    "Esc  Clear the active table filter",
+    "T  Cycle time range",
+    "R  Reload local session costs",
+];
+
 /// Interactive views currently available in the shared shell.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum View {
@@ -85,6 +96,7 @@ pub enum View {
     Status,
     Monitor,
     Gain,
+    Cost,
     Doctor,
 }
 
@@ -92,7 +104,7 @@ impl View {
     fn section(self) -> usize {
         match self {
             Self::Overview | Self::Status => 0,
-            Self::Monitor | Self::Gain => 2,
+            Self::Monitor | Self::Gain | Self::Cost => 2,
             Self::Doctor => 4,
         }
     }
@@ -103,9 +115,35 @@ impl View {
             Self::Status => "Status",
             Self::Monitor => "Monitor",
             Self::Gain => "Gain",
+            Self::Cost => "Cost",
             Self::Doctor => "Doctor",
         }
     }
+}
+
+/// Initial view and view-specific options for the unified Ratatui shell.
+pub struct AppOptions {
+    pub initial_view: View,
+    pub gain: GainOptions,
+    pub cost: CostOptions,
+}
+
+/// Non-blocking host callbacks polled by the unified Ratatui shell.
+pub trait AppHost {
+    type Activity: Activity;
+
+    /// Open the live monitor feed on first entry to Monitor (`None` if busy).
+    fn init_activity(&mut self) -> io::Result<Option<Self::Activity>>;
+    /// Poll a pending read-only Status snapshot.
+    fn poll_status(&mut self) -> Option<Result<StatusReport, String>>;
+    /// Poll a pending read-only Doctor report.
+    fn poll_doctor(&mut self) -> Option<Result<Vec<DoctorSection>, String>>;
+    /// Poll a pending Gain report for the active filter.
+    fn poll_gain(&mut self, filter: GainFilter) -> Option<Result<GainReport, String>>;
+    /// Poll a pending Cost report for the active time range.
+    fn poll_cost(&mut self, range: &'static str) -> Option<Result<CostReport, String>>;
+    /// Whether external cancellation (`SIGINT`/`SIGTERM`) was requested.
+    fn is_cancelled(&self) -> bool;
 }
 
 #[derive(Default)]
@@ -180,6 +218,7 @@ impl Navigation {
             Some(View::Status) => STATUS_SHORTCUTS,
             Some(View::Doctor) => DOCTOR_SHORTCUTS,
             Some(View::Gain) => GAIN_SHORTCUTS,
+            Some(View::Cost) => COST_SHORTCUTS,
             _ => &[],
         };
         HELP_SHORTCUTS.iter().chain(contextual).copied()
@@ -343,7 +382,7 @@ impl Navigation {
                 frame.render_widget(Paragraph::new(help).wrap(Wrap { trim: true }), body);
             }
             Overlay::None => match self.view() {
-                Some(View::Monitor | View::Status | View::Doctor | View::Gain) => {
+                Some(View::Monitor | View::Status | View::Doctor | View::Gain | View::Cost) => {
                     return Some(body);
                 }
                 Some(View::Overview) => frame.render_widget(
@@ -367,20 +406,14 @@ impl Navigation {
 /// A busy feed returns `None`.
 /// The report loaders are polled while their view is active and waiting
 /// for a snapshot. They return `None` until the snapshot or error is available.
-pub fn run_app<A: Activity>(
-    initial_view: View,
-    mut init_activity: impl FnMut() -> io::Result<Option<A>>,
-    mut load_status: impl FnMut() -> Option<Result<StatusReport, String>>,
-    mut load_doctor: impl FnMut() -> Option<Result<Vec<DoctorSection>, String>>,
-    gain_options: GainOptions,
-    mut load_gain: impl FnMut(GainFilter) -> Option<Result<GainReport, String>>,
-    is_cancelled: impl Fn() -> bool,
-) -> io::Result<()> {
+pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
+    let initial_view = options.initial_view;
     if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
         let snapshot = match initial_view {
             View::Status => "tokensave tui status --json",
             View::Doctor => "tokensave tui doctor --json",
             View::Gain => "tokensave tui gain --json",
+            View::Cost => "tokensave tui cost --json",
             _ => "tokensave monitor --json",
         };
         return Err(io::Error::new(
@@ -398,22 +431,26 @@ pub fn run_app<A: Activity>(
     let mut monitor_error = None;
     let mut status = StatusView::default();
     let mut doctor = DoctorView::default();
-    let mut gain = GainView::new(gain_options);
+    let mut gain = GainView::new(options.gain);
+    let mut cost = CostView::new(options.cost);
     let mut dirty = true;
 
-    while !is_cancelled() {
+    while !host.is_cancelled() {
         if navigation.view() == Some(View::Status) {
-            dirty |= status.poll(&mut load_status);
+            dirty |= status.poll(&mut || host.poll_status());
         }
         if navigation.view() == Some(View::Doctor) {
-            dirty |= doctor.poll(&mut load_doctor);
+            dirty |= doctor.poll(&mut || host.poll_doctor());
         }
         if navigation.view() == Some(View::Gain) {
-            dirty |= gain.poll(&mut load_gain);
+            dirty |= gain.poll(&mut |filter| host.poll_gain(filter));
+        }
+        if navigation.view() == Some(View::Cost) {
+            dirty |= cost.poll(&mut |range| host.poll_cost(range));
         }
         let on_monitor = navigation.view() == Some(View::Monitor);
         if on_monitor && activity.is_none() && monitor_error.is_none() {
-            match init_activity() {
+            match host.init_activity() {
                 Ok(Some(feed)) => activity = Some(feed),
                 Ok(None) => monitor_error = Some("Monitor already running.".to_owned()),
                 Err(error) => monitor_error = Some(error.to_string()),
@@ -433,6 +470,8 @@ pub fn run_app<A: Activity>(
                         doctor.render(frame, content, theme);
                     } else if navigation.view() == Some(View::Gain) {
                         gain.render(frame, content, theme);
+                    } else if navigation.view() == Some(View::Cost) {
+                        cost.render(frame, content, theme);
                     } else if let Some(feed) = &activity {
                         monitor.render(frame, content, feed, theme);
                     } else if let Some(error) = &monitor_error {
@@ -459,6 +498,12 @@ pub fn run_app<A: Activity>(
             {
                 dirty |= changed;
             }
+            Event::Key(key)
+                if navigation.view() == Some(View::Cost)
+                    && let Some(changed) = cost.handle_filter_key(key) =>
+            {
+                dirty |= changed;
+            }
             Event::Key(key) => match navigation.handle(key) {
                 Input::Quit => break,
                 Input::Handled => dirty = true,
@@ -478,6 +523,9 @@ pub fn run_app<A: Activity>(
                 }
                 Input::PassThrough if navigation.view() == Some(View::Gain) => {
                     dirty |= gain.handle(key);
+                }
+                Input::PassThrough if navigation.view() == Some(View::Cost) => {
+                    dirty |= cost.handle(key);
                 }
                 Input::PassThrough => {}
             },
@@ -627,15 +675,19 @@ mod tests {
     }
 
     #[test]
-    fn gain_is_available_from_usage_and_keeps_its_subtab() {
+    fn gain_and_cost_cycle_in_usage_and_keep_their_subtab() {
         let mut nav = Navigation::new(View::Monitor);
         let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
         nav.handle(key(KeyCode::Char(']')));
         assert_eq!(nav.view(), Some(View::Gain));
+        nav.handle(key(KeyCode::Char(']')));
+        assert_eq!(nav.view(), Some(View::Cost));
         assert!(matches!(nav.handle(key(KeyCode::Tab)), Input::PassThrough));
         nav.handle(key(KeyCode::Char('1')));
         nav.handle(key(KeyCode::Char('3')));
-        assert_eq!(nav.view(), Some(View::Gain));
+        assert_eq!(nav.view(), Some(View::Cost));
+        nav.handle(key(KeyCode::Char(']')));
+        assert_eq!(nav.view(), Some(View::Monitor));
     }
 
     #[test]

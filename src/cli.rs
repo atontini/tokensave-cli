@@ -66,6 +66,15 @@ pub enum TuiView {
         #[arg(long)]
         json: bool,
     },
+    /// Explore local session costs and token usage
+    Cost {
+        /// Time range for recorded usage ("all" is an alias for "lifetime")
+        #[arg(long, value_parser = PossibleValuesParser::new(tokensave::cost_report::CLI_RANGES.iter().copied()), default_value = tokensave::cost_report::DEFAULT_RANGE)]
+        range: String,
+        /// Print a finite JSON snapshot without opening the dashboard
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Subcommand)]

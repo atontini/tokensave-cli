@@ -35,6 +35,7 @@ pub mod clean;
 pub mod cloud;
 pub use tokensave_core::config;
 pub use tokensave_core::context;
+pub mod cost_report;
 pub use tokensave_core::cpu;
 pub use tokensave_core::db;
 pub use tokensave_core::db_integrity;

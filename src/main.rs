@@ -664,6 +664,12 @@ async fn run(cli: Cli) -> tokensave::errors::Result<()> {
     {
         return tokensave::gain_report::write_snapshot(project.clone(), *all, range).await;
     }
+    if let Commands::Tui {
+        view: Some(cli::TuiView::Cost { range, json: true }),
+    } = &command
+    {
+        return tokensave::cost_report::write_snapshot(range).await;
+    }
 
     let interactive = match &command {
         Commands::Tui { view } => {
@@ -2470,6 +2476,10 @@ fn run_tui(view: cli::TuiView) -> io::Result<()> {
                 tokensave_tui::GainFilter { all, range },
             );
         }
+        cli::TuiView::Cost { range, .. } => {
+            let range = tokensave::cost_report::normalize_range(&range);
+            return tokensave::monitor::run_app_with_cost(tokensave_tui::View::Cost, range);
+        }
     };
     tokensave::monitor::run_app_for_project(view, project.as_deref())
 }
@@ -2480,6 +2490,7 @@ fn run_tui(view: cli::TuiView) -> io::Result<()> {
         cli::TuiView::Status { .. } => "tokensave tui status --json",
         cli::TuiView::Doctor { .. } => "tokensave tui doctor --json",
         cli::TuiView::Gain { .. } => "tokensave tui gain --json",
+        cli::TuiView::Cost { .. } => "tokensave tui cost --json",
         _ => "tokensave monitor --json",
     };
     Err(io::Error::new(
