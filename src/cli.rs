@@ -74,6 +74,27 @@ pub enum TuiView {
         #[arg(long)]
         json: bool,
     },
+    /// Preview or selectively remove stale project registrations
+    Clean {
+        /// Search the machine-wide project registry
+        #[arg(long)]
+        global: bool,
+        /// Scope the preview to one registered project
+        #[arg(long)]
+        project: Option<std::path::PathBuf>,
+        /// Disable removal
+        #[arg(long, conflicts_with = "yes")]
+        dry_run: bool,
+        /// Output a finite preview or confirmed result as JSON
+        #[arg(long)]
+        json: bool,
+        /// Match a registration path from the JSON preview (repeatable)
+        #[arg(long, requires_all = ["json", "yes"])]
+        select: Vec<String>,
+        /// Confirm removal of the explicitly selected registrations in JSON mode
+        #[arg(long, requires_all = ["json", "select"])]
+        yes: bool,
+    },
     /// Explore savings recorded in the ledger
     Gain {
         /// Project directory (defaults to the current project)

@@ -3,6 +3,7 @@
 
 mod app;
 mod branches;
+mod clean;
 mod cost;
 mod dashboard;
 mod display;
@@ -18,6 +19,7 @@ mod theme;
 
 pub use app::{AppHost, AppOptions, View, run_app};
 pub use branches::{BranchReport, BranchRow};
+pub use clean::{CleanOutcome, CleanPreview, CleanRequest, CleanUpdate};
 pub use cost::{
     CostAgentRow, CostBucket, CostCoverageState, CostModelRow, CostOptions, CostReport, CostTaskRow,
 };

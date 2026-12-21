@@ -3,6 +3,8 @@
 use std::io::{self, IsTerminal, Write};
 use std::path::Path;
 
+use serde::Serialize;
+
 use crate::errors::{Result, TokenSaveError};
 use crate::global_db::{global_db_path, normalize_project_key, GlobalDb};
 
@@ -106,23 +108,107 @@ fn scope(global: bool, project: Option<&Path>) -> Result<Option<String>> {
     Ok(Some(normalize_project_key(root)))
 }
 
-/// Preview or remove stale project registrations in the selected scope.
-pub async fn run(global: bool, project: Option<&Path>, dry_run: bool, yes: bool) -> Result<()> {
-    let scope = scope(global, project)?;
-    let db_path = global_db_path().ok_or_else(|| fail("Could not resolve the global database."))?;
-    if missing(&db_path) {
-        println!("No stale project registrations.");
-        return Ok(());
+#[derive(Serialize)]
+pub(crate) struct CleanPreview {
+    pub(crate) project: Option<String>,
+    pub(crate) eligible: Vec<String>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct CleanResult {
+    pub(crate) removed: usize,
+    pub(crate) skipped: usize,
+}
+
+fn registry_path() -> Result<std::path::PathBuf> {
+    global_db_path().ok_or_else(|| fail("Could not resolve the global database."))
+}
+
+async fn eligible_paths(db_path: &Path, project: Option<&str>) -> Result<Vec<String>> {
+    if missing(db_path) {
+        return Ok(Vec::new());
     }
-    let registered = GlobalDb::read_project_paths(&db_path)
+    let registered = GlobalDb::read_project_paths(db_path)
         .await
         .ok_or_else(|| fail("Could not read the global project registry."))?;
     let mut paths: Vec<_> = registered
         .into_iter()
-        .filter(|path| scope.as_ref().is_none_or(|root| root == path))
+        .filter(|path| project.is_none_or(|root| root == path))
         .filter(|path| stale_registration(Path::new(path)))
         .collect();
     paths.sort();
+    Ok(paths)
+}
+
+#[cfg(feature = "tui")]
+pub(crate) async fn preview(global: bool, project: Option<&Path>) -> Result<CleanPreview> {
+    let project = scope(global, project)?;
+    let eligible = eligible_paths(&registry_path()?, project.as_deref()).await?;
+    Ok(CleanPreview { project, eligible })
+}
+
+async fn apply_at(db_path: &Path, selected: &[String]) -> Result<CleanResult> {
+    let removed = if selected.is_empty() || missing(db_path) {
+        0
+    } else {
+        let db = GlobalDb::open_at(db_path)
+            .await
+            .ok_or_else(|| fail("Could not open the global project registry for cleanup."))?;
+        remove_registrations(&db, selected).await
+    };
+    Ok(CleanResult {
+        removed,
+        skipped: selected.len().saturating_sub(removed),
+    })
+}
+
+#[cfg(feature = "tui")]
+pub(crate) async fn apply_selection(selected: &[String]) -> Result<CleanResult> {
+    apply_at(&registry_path()?, selected).await
+}
+
+/// Print a read-only preview or apply an explicitly confirmed list from that scope.
+pub async fn write_snapshot(
+    global: bool,
+    project: Option<&Path>,
+    selected: &[String],
+    apply: bool,
+) -> Result<()> {
+    if apply && selected.is_empty() {
+        return Err(fail(
+            "Pass at least one --select path and --yes to remove registrations.",
+        ));
+    }
+    let project = scope(global, project)?;
+    let db_path = registry_path()?;
+    let eligible = eligible_paths(&db_path, project.as_deref()).await?;
+    let mut selected = selected.to_vec();
+    selected.sort();
+    selected.dedup();
+    for path in &selected {
+        if eligible.binary_search(path).is_err() {
+            return Err(fail(format!(
+                "Registration is not eligible in this scope: {path}"
+            )));
+        }
+    }
+    if apply {
+        let result = apply_at(&db_path, &selected).await?;
+        println!("{}", serde_json::to_string_pretty(&result)?);
+    } else {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&CleanPreview { project, eligible })?
+        );
+    }
+    Ok(())
+}
+
+/// Preview or remove stale project registrations in the selected scope.
+pub async fn run(global: bool, project: Option<&Path>, dry_run: bool, yes: bool) -> Result<()> {
+    let scope = scope(global, project)?;
+    let db_path = registry_path()?;
+    let paths = eligible_paths(&db_path, scope.as_deref()).await?;
     if paths.is_empty() {
         println!("No stale project registrations.");
         return Ok(());
@@ -143,18 +229,10 @@ pub async fn run(global: bool, project: Option<&Path>, dry_run: bool, yes: bool)
             "Use --dry-run to preview or --yes to confirm unattended cleanup.",
         ));
     };
-    let removed = if selected.is_empty() {
-        0
-    } else {
-        let db = GlobalDb::open_at(&db_path)
-            .await
-            .ok_or_else(|| fail("Could not open the global project registry for cleanup."))?;
-        remove_registrations(&db, &selected).await
-    };
+    let CleanResult { removed, skipped } = apply_at(&db_path, &selected).await?;
     println!(
-        "Removed {removed}, preserved {}, skipped {}.",
-        total - selected.len(),
-        selected.len().saturating_sub(removed)
+        "Removed {removed}, preserved {}, skipped {skipped}.",
+        total - selected.len()
     );
     Ok(())
 }

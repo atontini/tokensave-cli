@@ -40,6 +40,7 @@ tokensave tui status
 tokensave tui doctor
 tokensave tui servers
 tokensave tui memory
+tokensave tui clean --global
 tokensave tui gain
 tokensave tui cost
 tokensave tui list
@@ -66,6 +67,10 @@ finite inventory.
 Memory refreshes live resident memory for recorded local processes and
 preserves the recorded peak and its phase for inspection. Use
 `tokensave tui memory --json` for a finite snapshot.
+
+Clean previews stale project registrations. Mark paths with Space and use
+Enter to review them before confirming with `Y`. Add `--dry-run` for
+preview-only interaction or `--json` for a finite structured preview.
 
 Gain explores daily UTC history and per-tool breakdowns from the savings ledger,
 with project/all-projects and date-range filters. Use `tokensave tui gain --json`

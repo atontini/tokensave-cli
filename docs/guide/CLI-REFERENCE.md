@@ -161,6 +161,20 @@ recorded RSS and peak phase, `Esc` to go back, and `R` to sample immediately.
 Use `tokensave tui memory --json` for one read-only snapshot in any build.
 [Memory diagnostics and JSON fields](TOKEN-TRACKING.md#memory-diagnostics)
 
+Run `tokensave tui clean` to open Settings → Clean in the current repository.
+Pass `--project PATH` for one registered path or `--global` for all stale
+registrations. Use the arrow keys to browse, Space to mark paths, Enter to
+review the complete list, and `Y` to confirm. Escape cancels the confirmation.
+Use `--dry-run` to make the view preview-only. Cleanup removes registry rows
+whose state directory is missing.
+
+`tokensave tui clean --global --json` returns the eligible registration paths
+in `eligible`, with `project` set to null for global scope. The same snapshot
+works with project scope and without the `tui` feature. To remove an explicit
+subset, repeat the scope and pass `--select PATH` for each path from the
+preview, with `--yes`. The finite result reports `removed` and `skipped`.
+Eligibility is checked again before removal.
+
 Run `tokensave tui gain` to open Usage → Gain. Use `T` to cycle date ranges,
 `P` to switch between the selected project and all projects, `Tab` to switch
 tables, and `R` to reload. The same filters work with the finite

@@ -12,6 +12,7 @@ use ratatui::widgets::{Block, Paragraph, Wrap};
 
 use crate::Activity;
 use crate::branches::{BranchReport, BranchesView};
+use crate::clean::{CleanRequest, CleanUpdate, CleanView};
 use crate::cost::{CostOptions, CostReport, CostView};
 use crate::dashboard::Dashboard;
 use crate::doctor::{DoctorSection, DoctorView};
@@ -33,7 +34,7 @@ const SECTIONS: [&str; 6] = [
     "System",
     "Settings",
 ];
-const VIEWS: [View; 10] = [
+const VIEWS: [View; 11] = [
     View::Overview,
     View::Status,
     View::Projects,
@@ -44,6 +45,7 @@ const VIEWS: [View; 10] = [
     View::Doctor,
     View::Servers,
     View::Memory,
+    View::Clean,
 ];
 const FOOTER: &str = "0 Dashboard  1-6 Sections  [ ] Views  ^P Commands  ? Help  Q Quit";
 const HELP_FOOTER: &str = "Up/Down Scroll  Esc Close";
@@ -123,6 +125,15 @@ const MEMORY_SHORTCUTS: &[&str] = &[
     "R  Sample memory now",
 ];
 
+const CLEAN_SHORTCUTS: &[&str] = &[
+    "Up / Down  Browse eligible registrations",
+    "Space  Mark or unmark a registration",
+    "Enter  Review the marked paths",
+    "Y  Remove the paths in the confirmation screen",
+    "Esc  Cancel confirmation",
+    "R  Reload eligibility",
+];
+
 const GAIN_SHORTCUTS: &[&str] = &[
     "Tab / Shift+Tab  Switch history and tools",
     "Up / Down  Scroll the selected table",
@@ -154,6 +165,7 @@ pub enum View {
     Doctor,
     Servers,
     Memory,
+    Clean,
 }
 
 impl View {
@@ -163,6 +175,7 @@ impl View {
             Self::Projects | Self::Branches => 1,
             Self::Monitor | Self::Gain | Self::Cost => 2,
             Self::Doctor | Self::Servers | Self::Memory => 4,
+            Self::Clean => 5,
         }
     }
 
@@ -178,6 +191,7 @@ impl View {
             Self::Doctor => "Doctor",
             Self::Servers => "Servers",
             Self::Memory => "Memory",
+            Self::Clean => "Clean",
         }
     }
 }
@@ -209,6 +223,8 @@ pub trait AppHost {
     fn poll_servers(&mut self) -> Option<Result<Vec<ServerRow>, String>>;
     /// Poll a pending sample of resident memory for recorded local processes.
     fn poll_memory(&mut self) -> Option<Result<MemoryReport, String>>;
+    /// Poll a cleanup preview or a previously confirmed selection.
+    fn poll_clean(&mut self, request: CleanRequest<'_>) -> Option<Result<CleanUpdate, String>>;
     /// Poll a pending Gain report for the active filter.
     fn poll_gain(&mut self, filter: GainFilter) -> Option<Result<GainReport, String>>;
     /// Poll a pending Cost report for the active time range.
@@ -295,6 +311,7 @@ impl Navigation {
             Some(View::Doctor) => DOCTOR_SHORTCUTS,
             Some(View::Servers) => SERVERS_SHORTCUTS,
             Some(View::Memory) => MEMORY_SHORTCUTS,
+            Some(View::Clean) => CLEAN_SHORTCUTS,
             Some(View::Gain) => GAIN_SHORTCUTS,
             Some(View::Cost) => COST_SHORTCUTS,
             _ => &[],
@@ -494,6 +511,7 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
             View::Doctor => "tokensave tui doctor --json",
             View::Servers => "tokensave tui servers --json",
             View::Memory => "tokensave tui memory --json",
+            View::Clean => "tokensave tui clean --json",
             View::Gain => "tokensave tui gain --json",
             View::Cost => "tokensave tui cost --json",
             _ => "tokensave monitor --json",
@@ -517,11 +535,12 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
     let mut doctor = DoctorView::default();
     let mut servers = ServersView::default();
     let mut memory = MemoryView::default();
+    let mut clean = CleanView::default();
     let mut gain = GainView::new(options.gain);
     let mut cost = CostView::new(options.cost);
     let mut dirty = true;
 
-    while !host.is_cancelled() {
+    while !host.is_cancelled() || clean.is_applying() {
         if navigation.view() == Some(View::Status) {
             dirty |= status.poll(&mut || host.poll_status());
         }
@@ -539,6 +558,9 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
         }
         if navigation.view() == Some(View::Memory) {
             dirty |= memory.poll(Instant::now(), &mut || host.poll_memory());
+        }
+        if navigation.view() == Some(View::Clean) {
+            dirty |= clean.poll(|request| host.poll_clean(request));
         }
         if navigation.view() == Some(View::Gain) {
             dirty |= gain.poll(&mut |filter| host.poll_gain(filter));
@@ -581,6 +603,8 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
                         servers.render(frame, content, theme);
                     } else if navigation.view() == Some(View::Memory) {
                         memory.render(frame, content, theme);
+                    } else if navigation.view() == Some(View::Clean) {
+                        clean.render(frame, content, theme);
                     } else if navigation.view() == Some(View::Gain) {
                         gain.render(frame, content, theme);
                     } else if navigation.view() == Some(View::Cost) {
@@ -605,6 +629,9 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
         let event = event::read()?;
         match event {
             Event::Resize(..) => dirty = true,
+            Event::Key(key) if navigation.view() == Some(View::Clean) && clean.is_modal() => {
+                dirty |= clean.handle(key);
+            }
             Event::Key(key)
                 if navigation.view() == Some(View::Monitor)
                     && let Some(changed) = monitor.handle_filter_key(key) =>
@@ -691,6 +718,9 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
                 }
                 Input::PassThrough if navigation.view() == Some(View::Memory) => {
                     dirty |= memory.handle(key);
+                }
+                Input::PassThrough if navigation.view() == Some(View::Clean) => {
+                    dirty |= clean.handle(key);
                 }
                 Input::PassThrough if navigation.view() == Some(View::Gain) => {
                     dirty |= gain.handle(key);

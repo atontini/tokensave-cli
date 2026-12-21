@@ -669,6 +669,20 @@ async fn run(cli: Cli) -> tokensave::errors::Result<()> {
         return Ok(());
     }
     if let Commands::Tui {
+        view:
+            Some(cli::TuiView::Clean {
+                global,
+                project,
+                json: true,
+                select,
+                yes,
+                ..
+            }),
+    } = &command
+    {
+        return tokensave::clean::write_snapshot(*global, project.as_deref(), select, *yes).await;
+    }
+    if let Commands::Tui {
         view: Some(cli::TuiView::Memory { json: true }),
     } = &command
     {
@@ -2484,6 +2498,14 @@ fn run_tui(view: cli::TuiView) -> io::Result<()> {
         cli::TuiView::Doctor { .. } => (tokensave_tui::View::Doctor, None),
         cli::TuiView::Servers { .. } => (tokensave_tui::View::Servers, None),
         cli::TuiView::Memory { .. } => (tokensave_tui::View::Memory, None),
+        cli::TuiView::Clean {
+            global,
+            project,
+            dry_run,
+            ..
+        } => {
+            return tokensave::monitor::run_app_with_clean(global, project, dry_run);
+        }
         cli::TuiView::Gain {
             project,
             all,
@@ -2518,6 +2540,7 @@ fn run_tui(view: cli::TuiView) -> io::Result<()> {
         cli::TuiView::Doctor { .. } => "tokensave tui doctor --json",
         cli::TuiView::Servers { .. } => "tokensave tui servers --json",
         cli::TuiView::Memory { .. } => "tokensave tui memory --json",
+        cli::TuiView::Clean { .. } => "tokensave tui clean --json",
         cli::TuiView::Gain { .. } => "tokensave tui gain --json",
         cli::TuiView::Cost { .. } => "tokensave tui cost --json",
         _ => "tokensave monitor --json",

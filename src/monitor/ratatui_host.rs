@@ -12,6 +12,7 @@ use tokensave_tui::{
     HistoryRange, HistoryReport, MemoryReport, ProjectIndex, ProjectRow, ServerRow, SourceCoverage,
     StatusReport, View,
 };
+use tokensave_tui::{CleanOutcome, CleanPreview, CleanRequest, CleanUpdate};
 use tokio::sync::{mpsc, watch};
 
 use super::constants::ALREADY_RUNNING_MSG;
@@ -69,12 +70,19 @@ pub fn run_app_for_project(view: View, project: Option<&str>) -> io::Result<()> 
             range: crate::gain_report::DEFAULT_RANGE,
         },
         crate::cost_report::DEFAULT_RANGE,
+        CleanScope::default(),
     )
 }
 
 /// Run the shell with an initial scope and date filter for Gain.
 pub fn run_app_with_gain(view: View, project: Option<&str>, gain: GainFilter) -> io::Result<()> {
-    run_app_with_filters(view, project, gain, crate::cost_report::DEFAULT_RANGE)
+    run_app_with_filters(
+        view,
+        project,
+        gain,
+        crate::cost_report::DEFAULT_RANGE,
+        CleanScope::default(),
+    )
 }
 
 /// Run the shell with an initial time range for Cost.
@@ -87,6 +95,32 @@ pub fn run_app_with_cost(view: View, cost_range: &'static str) -> io::Result<()>
             range: crate::gain_report::DEFAULT_RANGE,
         },
         cost_range,
+        CleanScope::default(),
+    )
+}
+
+#[derive(Clone, Default)]
+struct CleanScope {
+    global: bool,
+    project: Option<PathBuf>,
+    dry_run: bool,
+}
+
+/// Open Clean with the scope provided by the CLI.
+pub fn run_app_with_clean(global: bool, project: Option<PathBuf>, dry_run: bool) -> io::Result<()> {
+    run_app_with_filters(
+        View::Clean,
+        None,
+        GainFilter {
+            all: false,
+            range: crate::gain_report::DEFAULT_RANGE,
+        },
+        crate::cost_report::DEFAULT_RANGE,
+        CleanScope {
+            global,
+            project,
+            dry_run,
+        },
     )
 }
 
@@ -95,6 +129,7 @@ fn run_app_with_filters(
     project: Option<&str>,
     gain: GainFilter,
     cost_range: &'static str,
+    clean_scope: CleanScope,
 ) -> io::Result<()> {
     // Report a busy feed on direct entry before entering the alternate screen.
     let initial_activity =
@@ -129,6 +164,8 @@ fn run_app_with_filters(
         doctor_load: None,
         servers_load: tokio::task::JoinSet::new(),
         memory_load: tokio::task::JoinSet::new(),
+        clean_scope,
+        clean_load: tokio::task::JoinSet::new(),
         gain_load: tokio::task::JoinSet::new(),
         gain_in_flight: None,
         cost_load: tokio::task::JoinSet::new(),
@@ -151,6 +188,8 @@ struct RatatuiHost {
     doctor_load: Option<DoctorLoad>,
     servers_load: tokio::task::JoinSet<Vec<ServerRow>>,
     memory_load: tokio::task::JoinSet<io::Result<crate::memory_report::MemoryReport>>,
+    clean_scope: CleanScope,
+    clean_load: tokio::task::JoinSet<crate::errors::Result<CleanUpdate>>,
     gain_load: tokio::task::JoinSet<crate::errors::Result<crate::gain_report::GainReport>>,
     gain_in_flight: Option<GainFilter>,
     cost_load: tokio::task::JoinSet<crate::errors::Result<crate::cost_report::CostReport>>,
@@ -260,6 +299,40 @@ impl AppHost for RatatuiHost {
             Ok(Ok(report)) => Ok(report.into()),
             Ok(Err(error)) => Err(error.to_string()),
             Err(error) => Err(format!("Memory sampling task failed: {error}")),
+        })
+    }
+
+    fn poll_clean(&mut self, request: CleanRequest<'_>) -> Option<Result<CleanUpdate, String>> {
+        if self.clean_load.is_empty() {
+            match request {
+                CleanRequest::Preview => {
+                    let scope = self.clean_scope.clone();
+                    self.clean_load.spawn(async move {
+                        let report =
+                            crate::clean::preview(scope.global, scope.project.as_deref()).await?;
+                        Ok(CleanUpdate::Preview(CleanPreview {
+                            project: report.project,
+                            eligible: report.eligible,
+                            dry_run: scope.dry_run,
+                        }))
+                    });
+                }
+                CleanRequest::Apply(paths) if !self.clean_scope.dry_run => {
+                    let paths = paths.to_vec();
+                    self.clean_load.spawn(async move {
+                        let report = crate::clean::apply_selection(&paths).await?;
+                        Ok(CleanUpdate::Applied(CleanOutcome {
+                            removed: report.removed,
+                            skipped: report.skipped,
+                        }))
+                    });
+                }
+                CleanRequest::Apply(_) => return Some(Err("Dry run is active.".to_owned())),
+            }
+        }
+        self.clean_load.try_join_next().map(|result| match result {
+            Ok(result) => result.map_err(|error| error.to_string()),
+            Err(error) => Err(format!("Cleanup task failed: {error}")),
         })
     }
 
