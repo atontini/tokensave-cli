@@ -4,6 +4,7 @@
 //! integrations, and network connectivity.
 
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 use serde::Serialize;
@@ -81,8 +82,8 @@ impl DoctorReport {
     }
 }
 
-pub(crate) async fn collect_read_only() -> DoctorReport {
-    let dc = run_checks(
+pub(crate) fn collect_read_only_cancellable(cancelled: &AtomicBool) -> DoctorReport {
+    let dc = run_read_only_checks(
         None,
         None,
         DoctorCounters {
@@ -90,8 +91,8 @@ pub(crate) async fn collect_read_only() -> DoctorReport {
             sections: Some(Mutex::default()),
             ..DoctorCounters::default()
         },
-    )
-    .await;
+        Some(cancelled),
+    );
     DoctorReport {
         issues: dc.issues,
         warnings: dc.warnings,
@@ -101,6 +102,16 @@ pub(crate) async fn collect_read_only() -> DoctorReport {
                 .unwrap_or_else(PoisonError::into_inner)
         }),
     }
+}
+
+pub(crate) async fn collect_read_only() -> DoctorReport {
+    tokio::task::spawn_blocking(|| collect_read_only_cancellable(&AtomicBool::new(false)))
+        .await
+        .unwrap_or(DoctorReport {
+            issues: 0,
+            warnings: 0,
+            sections: Vec::new(),
+        })
 }
 
 /// Print one read-only health report as JSON.
@@ -138,15 +149,162 @@ pub async fn run_doctor_live(agent_filter: Option<&str>, caveman: Option<Caveman
 /// Inspect the installation without opening databases, running live probes,
 /// or changing settings.
 pub async fn run_doctor_read_only(agent_filter: Option<&str>, caveman: Option<CavemanCheck<'_>>) {
-    run_checks(
+    run_read_only_checks(
         agent_filter,
         caveman,
         DoctorCounters {
             read_only: true,
             ..DoctorCounters::default()
         },
-    )
-    .await;
+        None,
+    );
+}
+
+fn is_cancelled(cancelled: Option<&AtomicBool>) -> bool {
+    cancelled.is_some_and(|flag| flag.load(Ordering::Relaxed))
+}
+
+fn run_read_only_checks(
+    agent_filter: Option<&str>,
+    caveman: Option<CavemanCheck<'_>>,
+    mut dc: DoctorCounters,
+    cancelled: Option<&AtomicBool>,
+) -> DoctorCounters {
+    debug_assert!(dc.read_only, "run_read_only_checks requires read_only");
+    debug_assert!(
+        !env!("CARGO_PKG_VERSION").is_empty(),
+        "CARGO_PKG_VERSION must not be empty"
+    );
+    if dc.sections.is_none() {
+        eprintln!(
+            "\n\x1b[1mtokensave doctor v{}\x1b[0m",
+            env!("CARGO_PKG_VERSION")
+        );
+    }
+
+    check_binary(&mut dc);
+    #[cfg(windows)]
+    if let Some(error) = std::env::current_exe()
+        .ok()
+        .as_deref()
+        .and_then(crate::upgrade::windows_upgrade_failure)
+    {
+        dc.warn(&format!("Previous deferred upgrade failed: {error}"));
+    }
+    if is_cancelled(cancelled) {
+        return dc;
+    }
+
+    let project_path = crate::config::resolve_path_with_discovery(None);
+    check_project_read_only(&mut dc, &project_path);
+    if is_cancelled(cancelled) {
+        return dc;
+    }
+
+    check_global_db(&mut dc);
+    check_index_scope(&mut dc, &project_path);
+    if dc.sections.is_some() {
+        dc.heading("Database maintenance");
+    }
+    dc.skipped("Stale project inspection and cleanup skipped in read-only mode");
+    dc.info("Run `tokensave doctor` for database maintenance and stale project cleanup");
+    let user_config = crate::user_config::UserConfig::read_for_doctor();
+    if is_cancelled(cancelled) {
+        return dc;
+    }
+
+    check_user_config(&mut dc, &user_config);
+    check_state_location(&mut dc, &project_path);
+    if is_cancelled(cancelled) {
+        return dc;
+    }
+
+    check_agent_integrations(
+        &mut dc,
+        agent_filter,
+        &project_path,
+        &user_config.installed_agents,
+        cancelled,
+    );
+    if is_cancelled(cancelled) {
+        return dc;
+    }
+
+    let caveman_reports =
+        caveman.map(|check| check_caveman(&mut dc, agent_filter, check, &project_path));
+
+    if dc.sections.is_some() {
+        dc.heading("Network");
+    }
+    dc.skipped("Network probes skipped in read-only mode");
+    if dc.sections.is_none() {
+        print_summary(&dc);
+    }
+
+    if let Some(reports) = caveman_reports {
+        match serde_json::to_string_pretty(&reports) {
+            Ok(json) => println!("{json}"),
+            Err(e) => eprintln!("Could not serialize the Caveman report: {e}"),
+        }
+    }
+    dc
+}
+
+fn check_agent_integrations(
+    dc: &mut DoctorCounters,
+    agent_filter: Option<&str>,
+    project_path: &Path,
+    installed: &[String],
+    cancelled: Option<&AtomicBool>,
+) {
+    if dc.sections.is_some() {
+        dc.heading("Agent integrations");
+    }
+    if let Some(ref home) = agents::home_dir() {
+        let hctx = HealthcheckContext {
+            home: home.clone(),
+            project_path: project_path.to_path_buf(),
+        };
+        match agent_filter {
+            Some(id) => match agents::get_integration(id) {
+                Ok(ag) => check_requested_agent(dc, ag.as_ref(), &hctx, installed),
+                Err(e) => dc.fail(&format!("{e}")),
+            },
+            None => {
+                check_agents_cancellable(
+                    dc,
+                    &agents::all_integrations(),
+                    &hctx,
+                    installed,
+                    cancelled,
+                );
+            }
+        }
+    } else {
+        dc.fail("Could not determine home directory");
+    }
+}
+
+fn check_project_read_only(dc: &mut DoctorCounters, project_path: &Path) {
+    dc.heading("Current project");
+    if TokenSave::is_initialized(project_path) {
+        dc.pass(&format!(
+            "Index found: {}",
+            crate::config::get_tokensave_dir(project_path).display()
+        ));
+        if let Ok(metadata) = std::fs::metadata(project_db_path(project_path)) {
+            dc.pass(&format!("DB size: {}", format_bytes(metadata.len())));
+        } else {
+            dc.warn("Could not read project database metadata");
+        }
+        dc.skipped("Database open and compaction skipped in read-only mode");
+        check_hook_freshness(dc, project_path);
+    } else {
+        dc.warn(&format!(
+            "No index at {} — run `tokensave init`",
+            crate::config::get_tokensave_dir(project_path).display()
+        ));
+    }
 }
 
 async fn run_checks(
@@ -195,27 +353,13 @@ async fn run_checks(
     check_state_location(&mut dc, &project_path);
 
     // Agent-specific health checks
-    if dc.sections.is_some() {
-        dc.heading("Agent integrations");
-    }
-    if let Some(ref home) = agents::home_dir() {
-        let hctx = HealthcheckContext {
-            home: home.clone(),
-            project_path: project_path.clone(),
-        };
-        let installed = user_config.installed_agents;
-        match agent_filter {
-            Some(id) => match agents::get_integration(id) {
-                Ok(ag) => check_requested_agent(&mut dc, ag.as_ref(), &hctx, &installed),
-                Err(e) => dc.fail(&format!("{e}")),
-            },
-            None => {
-                check_agents(&mut dc, &agents::all_integrations(), &hctx, &installed);
-            }
-        }
-    } else {
-        dc.fail("Could not determine home directory");
-    }
+    check_agent_integrations(
+        &mut dc,
+        agent_filter,
+        &project_path,
+        &user_config.installed_agents,
+        None,
+    );
 
     let caveman_reports =
         caveman.map(|check| check_caveman(&mut dc, agent_filter, check, &project_path));
@@ -286,15 +430,29 @@ struct AgentOverview {
 ///
 /// An agent the user never set up is not applicable: it is listed once with
 /// the command that adds it, and adds nothing to the issue or warning totals.
+#[cfg(test)]
 fn check_agents(
     dc: &mut DoctorCounters,
     all: &[Box<dyn agents::AgentIntegration>],
     hctx: &HealthcheckContext,
     installed: &[String],
 ) -> AgentOverview {
+    check_agents_cancellable(dc, all, hctx, installed, None)
+}
+
+fn check_agents_cancellable(
+    dc: &mut DoctorCounters,
+    all: &[Box<dyn agents::AgentIntegration>],
+    hctx: &HealthcheckContext,
+    installed: &[String],
+    cancelled: Option<&AtomicBool>,
+) -> AgentOverview {
     use agents::IntegrationPresence;
     let mut overview = AgentOverview::default();
     for ag in all {
+        if is_cancelled(cancelled) {
+            return overview;
+        }
         match agents::registry::doctor_presence(ag.as_ref(), &hctx.home, installed, dc.read_only) {
             IntegrationPresence::Installed => {
                 ag.healthcheck(dc, hctx);

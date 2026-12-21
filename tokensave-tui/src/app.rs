@@ -527,6 +527,74 @@ mod tests {
     }
 
     #[test]
+    fn doctor_remains_browsable_in_short_shell_at_36x8() {
+        use crate::doctor::{CheckStatus, DoctorCheck, DoctorSection, DoctorView};
+
+        let nav = Navigation::new(View::Doctor);
+        let mut doctor = DoctorView::default();
+        let mut report = Some(Ok(vec![
+            DoctorSection {
+                title: "Current project".into(),
+                checks: vec![DoctorCheck {
+                    status: CheckStatus::Passed,
+                    message: "Index found".into(),
+                }],
+            },
+            DoctorSection {
+                title: "Agent integrations".into(),
+                checks: vec![DoctorCheck {
+                    status: CheckStatus::Warning,
+                    message: format!(
+                        "Agent settings need attention.\n{}Run tokensave install",
+                        "Configuration detail\n".repeat(12)
+                    ),
+                }],
+            },
+        ]));
+        assert!(doctor.poll(&mut || report.take()));
+
+        let mut terminal = Terminal::new(TestBackend::new(36, 8)).unwrap();
+        let mut render_shell = |doctor: &mut DoctorView| {
+            terminal
+                .draw(|frame| {
+                    let content = nav
+                        .render(frame, Theme::Monochrome)
+                        .expect("Doctor content area");
+                    doctor.render(frame, content, Theme::Monochrome);
+                })
+                .unwrap();
+            terminal
+                .backend()
+                .buffer()
+                .content()
+                .iter()
+                .map(|cell| cell.symbol())
+                .collect::<String>()
+        };
+
+        let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+        let groups = render_shell(&mut doctor);
+        assert!(groups.contains("> Pass Current project"), "{groups}");
+        assert!(groups.contains("Warn Agent integrations"), "{groups}");
+
+        assert!(doctor.handle(key(KeyCode::Down)));
+        assert!(doctor.handle(key(KeyCode::Enter)));
+        let details = render_shell(&mut doctor);
+        assert!(
+            details.contains("Agent settings need attention."),
+            "{details}"
+        );
+
+        assert!(doctor.handle(key(KeyCode::End)));
+        let scrolled = render_shell(&mut doctor);
+        assert!(scrolled.contains("Run tokensave install"), "{scrolled}");
+
+        assert!(doctor.handle(key(KeyCode::Esc)));
+        let back = render_shell(&mut doctor);
+        assert!(back.contains("> Warn Agent integrations"), "{back}");
+    }
+
+    #[test]
     fn monitor_route_is_visible_at_compact_and_wide_dimensions() {
         for (width, height) in [(36, 12), (80, 24), (120, 40), (200, 50)] {
             let navigation = Navigation::new(View::Monitor);

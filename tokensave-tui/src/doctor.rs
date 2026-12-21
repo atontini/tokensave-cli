@@ -140,6 +140,9 @@ impl DoctorView {
     }
 
     pub(crate) fn render(&mut self, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
+        if area.is_empty() {
+            return;
+        }
         let sections = match &self.snapshot {
             Some(Ok(sections)) if !sections.is_empty() => sections,
             Some(Ok(_)) => {
@@ -157,21 +160,34 @@ impl DoctorView {
             }
         };
 
+        let summary_height = if area.height >= 7 {
+            2
+        } else if area.height >= 5 {
+            1
+        } else {
+            0
+        };
+        let keys_height = u16::from(area.height >= 4);
         let [summary, body, keys] = Layout::vertical([
-            Constraint::Length(2),
+            Constraint::Length(summary_height),
             Constraint::Min(0),
-            Constraint::Length(1),
+            Constraint::Length(keys_height),
         ])
         .areas(area);
-        render_summary(frame, summary, theme, sections);
+        if summary_height > 0 {
+            render_summary(frame, summary, theme, sections);
+        }
 
-        let shortcuts = if self.details_focused {
-            "Arrows Scroll Esc Back R Reload"
-        } else {
-            "Arrows Select Enter Open R Reload"
-        };
-        frame.render_widget(Paragraph::new(shortcuts), keys);
+        if keys_height > 0 {
+            let shortcuts = if self.details_focused {
+                "Arrows Scroll Esc Back R Reload"
+            } else {
+                "Arrows Select Enter Open R Reload"
+            };
+            frame.render_widget(Paragraph::new(shortcuts), keys);
+        }
 
+        let show_panel_title = body.height >= 4;
         let (groups, detail) = if body.width >= constants::SIDE_BY_SIDE_WIDTH {
             let [groups, detail] = Layout::horizontal([
                 Constraint::Length(constants::GROUPS_WIDTH),
@@ -193,17 +209,20 @@ impl DoctorView {
                     Span::raw(section.title.as_str()),
                 ])
             });
-            let list = List::new(items)
-                .block(Block::new().title(Line::styled("Diagnostic groups", theme.accent())))
+            let mut list = List::new(items)
                 .highlight_symbol(if self.details_focused { "  " } else { "> " })
                 .highlight_style(theme.selected());
+            if show_panel_title {
+                list = list
+                    .block(Block::new().title(Line::styled("Diagnostic groups", theme.accent())));
+            }
             frame.render_stateful_widget(list, groups, &mut self.groups);
         }
 
         if let Some(detail) = detail
             && let Some(section) = self.groups.selected().and_then(|index| sections.get(index))
         {
-            let paragraph = details(section, theme, self.details_focused);
+            let paragraph = details(section, theme, self.details_focused, show_panel_title);
             let max_offset = paragraph
                 .line_count(detail.width)
                 .saturating_sub(usize::from(detail.height));
@@ -225,20 +244,30 @@ fn render_summary(frame: &mut Frame<'_>, area: Rect, theme: Theme, sections: &[D
             CheckStatus::Info | CheckStatus::Skipped => {}
         }
     }
-    let summary = vec![
-        Line::styled("Installation health (read-only)", theme.accent()),
-        Line::from(vec![
-            Span::styled(format!("{passed} passed"), theme.success()),
-            Span::raw("  "),
-            Span::styled(format!("{warnings} warnings"), theme.warning()),
-            Span::raw("  "),
-            Span::styled(format!("{failed} failed"), theme.error()),
-        ]),
-    ];
+    let counts = Line::from(vec![
+        Span::styled(format!("{passed} passed"), theme.success()),
+        Span::raw("  "),
+        Span::styled(format!("{warnings} warnings"), theme.warning()),
+        Span::raw("  "),
+        Span::styled(format!("{failed} failed"), theme.error()),
+    ]);
+    let summary = if area.height >= 2 {
+        vec![
+            Line::styled("Installation health (read-only)", theme.accent()),
+            counts,
+        ]
+    } else {
+        vec![counts]
+    };
     frame.render_widget(Paragraph::new(summary), area);
 }
 
-fn details(section: &DoctorSection, theme: Theme, focused: bool) -> Paragraph<'_> {
+fn details(
+    section: &DoctorSection,
+    theme: Theme,
+    focused: bool,
+    show_title: bool,
+) -> Paragraph<'_> {
     let mut lines = Vec::new();
     for check in &section.checks {
         let message = check
@@ -256,14 +285,16 @@ fn details(section: &DoctorSection, theme: Theme, focused: bool) -> Paragraph<'_
         }
         lines.extend(message.lines);
     }
-    let title = if focused {
-        Line::styled(format!("> {}", section.title), theme.accent())
-    } else {
-        Line::styled(section.title.as_str(), theme.accent())
-    };
-    Paragraph::new(lines)
-        .block(Block::new().title(title))
-        .wrap(Wrap { trim: true })
+    let mut paragraph = Paragraph::new(lines).wrap(Wrap { trim: true });
+    if show_title {
+        let title = if focused {
+            Line::styled(format!("> {}", section.title), theme.accent())
+        } else {
+            Line::styled(section.title.as_str(), theme.accent())
+        };
+        paragraph = paragraph.block(Block::new().title(title));
+    }
+    paragraph
 }
 
 #[cfg(test)]

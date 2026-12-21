@@ -176,3 +176,141 @@ fn read_only_doctor_does_not_create_missing_user_state() {
     assert!(stderr.contains("tokensave tui doctor --json"), "{stderr}");
     assert_eq!(snapshot(home), before);
 }
+
+#[cfg(all(unix, feature = "tui"))]
+#[tokio::test]
+async fn tui_doctor_quits_promptly_while_git_check_is_in_flight() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::{Duration, Instant};
+
+    let temp = tempfile::tempdir().expect("create fixture");
+    let home = temp.path().join("home");
+    let project = temp.path().join("project");
+    let config_dir = home.join("config");
+    let bin_dir = temp.path().join("bin");
+    let started_marker = temp.path().join("git-started");
+    fs::create_dir_all(&config_dir).expect("create config dir");
+    fs::create_dir_all(&bin_dir).expect("create bin dir");
+
+    // Initialize an index so read-only Doctor enters `check_hook_freshness`,
+    // which invokes `git rev-parse --git-common-dir`.
+    let project_db = get_tokensave_dir(&project).join(constants::PROJECT_DB_FILENAME);
+    let (database, _) = Database::initialize(&project_db)
+        .await
+        .expect("initialize fixture index");
+    drop(database);
+    fs::write(
+        get_tokensave_dir(&project).join(tokensave::config::CONFIG_FILENAME),
+        "{}",
+    )
+    .expect("write project config");
+
+    let fake_git = bin_dir.join("git");
+    fs::write(
+        &fake_git,
+        format!(
+            "#!/bin/sh\nif [ \"$1\" = \"rev-parse\" ]; then\n  : > '{}'\n  sleep 4\nfi\nexit 1\n",
+            started_marker.display()
+        ),
+    )
+    .expect("write fake git");
+    let mut perms = fs::metadata(&fake_git)
+        .expect("stat fake git")
+        .permissions();
+    perms.set_mode(0o755);
+    fs::set_permissions(&fake_git, perms).expect("chmod fake git");
+
+    let inherited_path = std::env::var_os("PATH").unwrap_or_default();
+    let path_env = std::env::join_paths(
+        std::iter::once(bin_dir).chain(std::env::split_paths(&inherited_path)),
+    )
+    .expect("build PATH");
+
+    let driver = r#"
+import fcntl, os, pty, select, struct, subprocess, sys, termios, time
+
+exe, project, home, config_dir, marker = sys.argv[1:6]
+master, slave = pty.openpty()
+fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 8, 36, 0, 0))
+env = os.environ.copy()
+env["HOME"] = home
+env["TOKENSAVE_USER_CONFIG_DIR"] = config_dir
+env["TOKENSAVE_STATE_DIR"] = ""
+env["TOKENSAVE_SKIP_AGENT_MAINTENANCE"] = "1"
+env["TERM"] = "xterm-256color"
+
+proc = subprocess.Popen(
+    [exe, "tui", "doctor"],
+    cwd=project,
+    stdin=slave,
+    stdout=slave,
+    stderr=slave,
+    env=env,
+    close_fds=True,
+)
+os.close(slave)
+
+buf = bytearray()
+deadline = time.monotonic() + 5.0
+while time.monotonic() < deadline:
+    ready, _, _ = select.select([master], [], [], 0.05)
+    if ready:
+        try:
+            chunk = os.read(master, 4096)
+            if chunk:
+                buf.extend(chunk)
+        except OSError:
+            break
+    if os.path.exists(marker) and b"Running read-only diagnostics" in buf:
+        break
+
+assert os.path.exists(marker), f"fake git was never started; screen={buf!r}"
+assert b"Running read-only diagnostics" in buf, f"loading state missing; screen={buf!r}"
+
+quit_started = time.monotonic()
+os.write(master, b"q")
+rc = proc.wait(timeout=1.5)
+elapsed = time.monotonic() - quit_started
+
+while True:
+    ready, _, _ = select.select([master], [], [], 0.05)
+    if not ready:
+        break
+    try:
+        chunk = os.read(master, 4096)
+        if not chunk:
+            break
+        buf.extend(chunk)
+    except OSError:
+        break
+os.close(master)
+
+assert rc == 0, f"unexpected exit status {rc}"
+assert elapsed < 1.5, f"quitting waited for in-flight git check ({elapsed:.2f}s)"
+assert b"\x1b[?1049l" in buf, "terminal alternate screen was not restored"
+"#;
+
+    let started = Instant::now();
+    let output = Command::new("python3")
+        .arg("-c")
+        .arg(driver)
+        .arg(env!("CARGO_BIN_EXE_tokensave"))
+        .arg(&project)
+        .arg(&home)
+        .arg(&config_dir)
+        .arg(&started_marker)
+        .env("PATH", path_env)
+        .output()
+        .expect("run python3 PTY harness");
+    assert!(
+        output.status.success(),
+        "PTY quit test failed: stdout={} stderr={}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(3),
+        "test should finish before the 4s fake git sleep: {:?}",
+        started.elapsed()
+    );
+}
