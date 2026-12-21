@@ -227,7 +227,7 @@ async fn tui_doctor_quits_promptly_while_git_check_is_in_flight() {
     .expect("build PATH");
 
     let driver = r#"
-import fcntl, os, pty, select, struct, subprocess, sys, termios, time
+import fcntl, os, pty, re, select, struct, subprocess, sys, termios, time
 
 exe, project, home, config_dir, marker = sys.argv[1:6]
 master, slave = pty.openpty()
@@ -251,6 +251,9 @@ proc = subprocess.Popen(
 os.close(slave)
 
 buf = bytearray()
+# Ratatui can move the cursor over the spaces between words.
+gap = rb"(?: +|\x1b\[[0-9;]*H)+"
+loading = re.compile(rb"Running" + gap + rb"read-only" + gap + rb"diagnostics")
 deadline = time.monotonic() + 5.0
 while time.monotonic() < deadline:
     ready, _, _ = select.select([master], [], [], 0.05)
@@ -261,11 +264,11 @@ while time.monotonic() < deadline:
                 buf.extend(chunk)
         except OSError:
             break
-    if os.path.exists(marker) and b"Running read-only diagnostics" in buf:
+    if os.path.exists(marker) and loading.search(buf):
         break
 
 assert os.path.exists(marker), f"fake git was never started; screen={buf!r}"
-assert b"Running read-only diagnostics" in buf, f"loading state missing; screen={buf!r}"
+assert loading.search(buf), f"loading state missing; screen={buf!r}"
 
 quit_started = time.monotonic()
 os.write(master, b"q")
