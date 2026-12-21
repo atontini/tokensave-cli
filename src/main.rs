@@ -519,19 +519,30 @@ async fn run(cli: Cli) -> tokensave::errors::Result<()> {
     }
 
     // Verification must bypass config saves, telemetry and agent maintenance.
-    if let Commands::Verify {
-        path,
-        deep,
-        repair,
-        json,
-    } = &command
-    {
+    let verification = match &command {
+        Commands::Verify {
+            path,
+            deep,
+            repair,
+            json,
+        } => Some((path, *deep, *repair, *json)),
+        Commands::Tui {
+            view:
+                Some(cli::TuiView::Verify {
+                    path,
+                    deep,
+                    json: true,
+                }),
+        } => Some((path, *deep, false, true)),
+        _ => None,
+    };
+    if let Some((path, deep, repair, json)) = verification {
         let root = match path {
             Some(path) => std::path::PathBuf::from(path),
             None => tokensave::config::resolve_path_with_discovery(None),
         };
-        let report = tokensave::verify::verify(&root, *deep, *repair).await;
-        if *json {
+        let report = tokensave::verify::verify(&root, deep, repair).await;
+        if json {
             println!("{}", serde_json::to_string(&report)?);
         } else {
             println!(
@@ -2498,6 +2509,9 @@ fn run_tui(view: cli::TuiView) -> io::Result<()> {
         cli::TuiView::Doctor { .. } => (tokensave_tui::View::Doctor, None),
         cli::TuiView::Servers { .. } => (tokensave_tui::View::Servers, None),
         cli::TuiView::Memory { .. } => (tokensave_tui::View::Memory, None),
+        cli::TuiView::Verify { path, deep, .. } => {
+            return tokensave::monitor::run_app_with_verify(path.as_deref(), deep);
+        }
         cli::TuiView::Clean {
             global,
             project,
@@ -2540,6 +2554,7 @@ fn run_tui(view: cli::TuiView) -> io::Result<()> {
         cli::TuiView::Doctor { .. } => "tokensave tui doctor --json",
         cli::TuiView::Servers { .. } => "tokensave tui servers --json",
         cli::TuiView::Memory { .. } => "tokensave tui memory --json",
+        cli::TuiView::Verify { .. } => "tokensave tui verify --json",
         cli::TuiView::Clean { .. } => "tokensave tui clean --json",
         cli::TuiView::Gain { .. } => "tokensave tui gain --json",
         cli::TuiView::Cost { .. } => "tokensave tui cost --json",

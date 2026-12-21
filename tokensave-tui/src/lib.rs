@@ -16,6 +16,7 @@ mod servers;
 mod status;
 mod terminal;
 mod theme;
+mod verify;
 
 pub use app::{AppHost, AppOptions, View, run_app};
 pub use branches::{BranchReport, BranchRow};
@@ -34,6 +35,7 @@ pub use monitor::run;
 pub use projects::{ProjectIndex, ProjectRow};
 pub use servers::ServerRow;
 pub use status::StatusReport;
+pub use verify::{VerifyFinding, VerifyReport};
 
 /// Live activity and accounting supplied by the monitor host.
 pub trait Activity {

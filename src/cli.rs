@@ -74,6 +74,17 @@ pub enum TuiView {
         #[arg(long)]
         json: bool,
     },
+    /// Inspect read-only index integrity findings
+    Verify {
+        /// Project directory (defaults to the current project)
+        path: Option<String>,
+        /// Check SQLite integrity and source content hashes
+        #[arg(long)]
+        deep: bool,
+        /// Print a finite JSON verification report
+        #[arg(long)]
+        json: bool,
+    },
     /// Preview or selectively remove stale project registrations
     Clean {
         /// Search the machine-wide project registry

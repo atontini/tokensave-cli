@@ -12,7 +12,7 @@ use tokensave_tui::{
     HistoryRange, HistoryReport, MemoryReport, ProjectIndex, ProjectRow, ServerRow, SourceCoverage,
     StatusReport, View,
 };
-use tokensave_tui::{CleanOutcome, CleanPreview, CleanRequest, CleanUpdate};
+use tokensave_tui::{CleanOutcome, CleanPreview, CleanRequest, CleanUpdate, VerifyReport};
 use tokio::sync::{mpsc, watch};
 
 use super::constants::ALREADY_RUNNING_MSG;
@@ -70,7 +70,7 @@ pub fn run_app_for_project(view: View, project: Option<&str>) -> io::Result<()> 
             range: crate::gain_report::DEFAULT_RANGE,
         },
         crate::cost_report::DEFAULT_RANGE,
-        CleanScope::default(),
+        ReportOptions::default(),
     )
 }
 
@@ -81,7 +81,7 @@ pub fn run_app_with_gain(view: View, project: Option<&str>, gain: GainFilter) ->
         project,
         gain,
         crate::cost_report::DEFAULT_RANGE,
-        CleanScope::default(),
+        ReportOptions::default(),
     )
 }
 
@@ -95,7 +95,7 @@ pub fn run_app_with_cost(view: View, cost_range: &'static str) -> io::Result<()>
             range: crate::gain_report::DEFAULT_RANGE,
         },
         cost_range,
-        CleanScope::default(),
+        ReportOptions::default(),
     )
 }
 
@@ -104,6 +104,12 @@ struct CleanScope {
     global: bool,
     project: Option<PathBuf>,
     dry_run: bool,
+}
+
+#[derive(Default)]
+struct ReportOptions {
+    clean_scope: CleanScope,
+    verify_deep: bool,
 }
 
 /// Open Clean with the scope provided by the CLI.
@@ -116,10 +122,30 @@ pub fn run_app_with_clean(global: bool, project: Option<PathBuf>, dry_run: bool)
             range: crate::gain_report::DEFAULT_RANGE,
         },
         crate::cost_report::DEFAULT_RANGE,
-        CleanScope {
-            global,
-            project,
-            dry_run,
+        ReportOptions {
+            clean_scope: CleanScope {
+                global,
+                project,
+                dry_run,
+            },
+            ..ReportOptions::default()
+        },
+    )
+}
+
+/// Open Verify for the selected project and initial check depth.
+pub fn run_app_with_verify(project: Option<&str>, deep: bool) -> io::Result<()> {
+    run_app_with_filters(
+        View::Verify,
+        project,
+        GainFilter {
+            all: false,
+            range: crate::gain_report::DEFAULT_RANGE,
+        },
+        crate::cost_report::DEFAULT_RANGE,
+        ReportOptions {
+            verify_deep: deep,
+            ..ReportOptions::default()
         },
     )
 }
@@ -129,7 +155,7 @@ fn run_app_with_filters(
     project: Option<&str>,
     gain: GainFilter,
     cost_range: &'static str,
-    clean_scope: CleanScope,
+    report_options: ReportOptions,
 ) -> io::Result<()> {
     // Report a busy feed on direct entry before entering the alternate screen.
     let initial_activity =
@@ -152,6 +178,7 @@ fn run_app_with_filters(
             ranges: crate::cost_report::RANGES,
             initial_range: cost_range,
         },
+        verify_deep: report_options.verify_deep,
     };
     let mut host = RatatuiHost {
         project: project.map(str::to_owned),
@@ -164,8 +191,9 @@ fn run_app_with_filters(
         doctor_load: None,
         servers_load: tokio::task::JoinSet::new(),
         memory_load: tokio::task::JoinSet::new(),
-        clean_scope,
+        clean_scope: report_options.clean_scope,
         clean_load: tokio::task::JoinSet::new(),
+        verify_load: tokio::task::JoinSet::new(),
         gain_load: tokio::task::JoinSet::new(),
         gain_in_flight: None,
         cost_load: tokio::task::JoinSet::new(),
@@ -190,6 +218,7 @@ struct RatatuiHost {
     memory_load: tokio::task::JoinSet<io::Result<crate::memory_report::MemoryReport>>,
     clean_scope: CleanScope,
     clean_load: tokio::task::JoinSet<crate::errors::Result<CleanUpdate>>,
+    verify_load: tokio::task::JoinSet<io::Result<VerifyReport>>,
     gain_load: tokio::task::JoinSet<crate::errors::Result<crate::gain_report::GainReport>>,
     gain_in_flight: Option<GainFilter>,
     cost_load: tokio::task::JoinSet<crate::errors::Result<crate::cost_report::CostReport>>,
@@ -333,6 +362,17 @@ impl AppHost for RatatuiHost {
         self.clean_load.try_join_next().map(|result| match result {
             Ok(result) => result.map_err(|error| error.to_string()),
             Err(error) => Err(format!("Cleanup task failed: {error}")),
+        })
+    }
+
+    fn poll_verify(&mut self, deep: bool) -> Option<Result<VerifyReport, String>> {
+        if self.verify_load.is_empty() {
+            self.verify_load
+                .spawn(super::verify::collect(self.project.clone(), deep));
+        }
+        self.verify_load.try_join_next().map(|result| match result {
+            Ok(result) => result.map_err(|error| error.to_string()),
+            Err(error) => Err(format!("Verification task failed: {error}")),
         })
     }
 

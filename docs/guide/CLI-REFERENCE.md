@@ -175,6 +175,16 @@ subset, repeat the scope and pass `--select PATH` for each path from the
 preview, with `--yes`. The finite result reports `removed` and `skipped`.
 Eligibility is checked again before removal.
 
+Run `tokensave tui verify [PATH]` to open System → Verify. Use Enter to inspect
+a finding and its suggested action, Escape to return, and `R` to rerun.
+Press `D` or pass `--deep` for full SQLite integrity and source hash checks.
+The view reports incomplete checks and the number of findings beyond the
+display limit. Verification is read-only.
+
+`tokensave tui verify [PATH] --json` returns the same finite report as
+`tokensave verify [PATH] --json` in any build, with the same `--deep` option.
+Exit codes are 0 for no findings, 1 for findings, and 2 for incomplete checks.
+
 Run `tokensave tui gain` to open Usage → Gain. Use `T` to cycle date ranges,
 `P` to switch between the selected project and all projects, `Tab` to switch
 tables, and `R` to reload. The same filters work with the finite

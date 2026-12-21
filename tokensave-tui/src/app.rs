@@ -24,6 +24,7 @@ use crate::servers::{ServerRow, ServersView};
 use crate::status::{StatusReport, StatusView};
 use crate::terminal::TerminalSession;
 use crate::theme::Theme;
+use crate::verify::{VerifyReport, VerifyView};
 
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
 const SECTIONS: [&str; 6] = [
@@ -34,7 +35,7 @@ const SECTIONS: [&str; 6] = [
     "System",
     "Settings",
 ];
-const VIEWS: [View; 11] = [
+const VIEWS: [View; 12] = [
     View::Overview,
     View::Status,
     View::Projects,
@@ -45,6 +46,7 @@ const VIEWS: [View; 11] = [
     View::Doctor,
     View::Servers,
     View::Memory,
+    View::Verify,
     View::Clean,
 ];
 const FOOTER: &str = "0 Dashboard  1-6 Sections  [ ] Views  ^P Commands  ? Help  Q Quit";
@@ -134,6 +136,14 @@ const CLEAN_SHORTCUTS: &[&str] = &[
     "R  Reload eligibility",
 ];
 
+const VERIFY_SHORTCUTS: &[&str] = &[
+    "Up / Down  Browse findings or scroll details",
+    "Enter  Inspect the selected finding",
+    "Esc  Return to findings",
+    "D  Switch between quick and deep verification",
+    "R  Rerun verification",
+];
+
 const GAIN_SHORTCUTS: &[&str] = &[
     "Tab / Shift+Tab  Switch history and tools",
     "Up / Down  Scroll the selected table",
@@ -165,6 +175,7 @@ pub enum View {
     Doctor,
     Servers,
     Memory,
+    Verify,
     Clean,
 }
 
@@ -174,7 +185,7 @@ impl View {
             Self::Overview | Self::Status => 0,
             Self::Projects | Self::Branches => 1,
             Self::Monitor | Self::Gain | Self::Cost => 2,
-            Self::Doctor | Self::Servers | Self::Memory => 4,
+            Self::Doctor | Self::Servers | Self::Memory | Self::Verify => 4,
             Self::Clean => 5,
         }
     }
@@ -191,6 +202,7 @@ impl View {
             Self::Doctor => "Doctor",
             Self::Servers => "Servers",
             Self::Memory => "Memory",
+            Self::Verify => "Verify",
             Self::Clean => "Clean",
         }
     }
@@ -201,6 +213,7 @@ pub struct AppOptions {
     pub initial_view: View,
     pub gain: GainOptions,
     pub cost: CostOptions,
+    pub verify_deep: bool,
 }
 
 /// Non-blocking host callbacks polled by the unified Ratatui shell.
@@ -225,6 +238,8 @@ pub trait AppHost {
     fn poll_memory(&mut self) -> Option<Result<MemoryReport, String>>;
     /// Poll a cleanup preview or a previously confirmed selection.
     fn poll_clean(&mut self, request: CleanRequest<'_>) -> Option<Result<CleanUpdate, String>>;
+    /// Poll a pending index verification.
+    fn poll_verify(&mut self, deep: bool) -> Option<Result<VerifyReport, String>>;
     /// Poll a pending Gain report for the active filter.
     fn poll_gain(&mut self, filter: GainFilter) -> Option<Result<GainReport, String>>;
     /// Poll a pending Cost report for the active time range.
@@ -311,6 +326,7 @@ impl Navigation {
             Some(View::Doctor) => DOCTOR_SHORTCUTS,
             Some(View::Servers) => SERVERS_SHORTCUTS,
             Some(View::Memory) => MEMORY_SHORTCUTS,
+            Some(View::Verify) => VERIFY_SHORTCUTS,
             Some(View::Clean) => CLEAN_SHORTCUTS,
             Some(View::Gain) => GAIN_SHORTCUTS,
             Some(View::Cost) => COST_SHORTCUTS,
@@ -511,6 +527,7 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
             View::Doctor => "tokensave tui doctor --json",
             View::Servers => "tokensave tui servers --json",
             View::Memory => "tokensave tui memory --json",
+            View::Verify => "tokensave tui verify --json",
             View::Clean => "tokensave tui clean --json",
             View::Gain => "tokensave tui gain --json",
             View::Cost => "tokensave tui cost --json",
@@ -536,6 +553,7 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
     let mut servers = ServersView::default();
     let mut memory = MemoryView::default();
     let mut clean = CleanView::default();
+    let mut verify = VerifyView::new(options.verify_deep);
     let mut gain = GainView::new(options.gain);
     let mut cost = CostView::new(options.cost);
     let mut dirty = true;
@@ -561,6 +579,9 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
         }
         if navigation.view() == Some(View::Clean) {
             dirty |= clean.poll(|request| host.poll_clean(request));
+        }
+        if navigation.view() == Some(View::Verify) {
+            dirty |= verify.poll(|deep| host.poll_verify(deep));
         }
         if navigation.view() == Some(View::Gain) {
             dirty |= gain.poll(&mut |filter| host.poll_gain(filter));
@@ -605,6 +626,8 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
                         memory.render(frame, content, theme);
                     } else if navigation.view() == Some(View::Clean) {
                         clean.render(frame, content, theme);
+                    } else if navigation.view() == Some(View::Verify) {
+                        verify.render(frame, content, theme);
                     } else if navigation.view() == Some(View::Gain) {
                         gain.render(frame, content, theme);
                     } else if navigation.view() == Some(View::Cost) {
@@ -721,6 +744,9 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
                 }
                 Input::PassThrough if navigation.view() == Some(View::Clean) => {
                     dirty |= clean.handle(key);
+                }
+                Input::PassThrough if navigation.view() == Some(View::Verify) => {
+                    dirty |= verify.handle(key);
                 }
                 Input::PassThrough if navigation.view() == Some(View::Gain) => {
                     dirty |= gain.handle(key);
