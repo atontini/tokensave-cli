@@ -38,6 +38,7 @@ tokensave dashboard
 tokensave monitor
 tokensave tui status
 tokensave tui doctor
+tokensave tui servers
 tokensave tui gain
 tokensave tui cost
 tokensave tui list
@@ -56,6 +57,10 @@ snapshot.
 Doctor groups read-only installation checks and displays suggested commands
 alongside the findings. Use `tokensave tui doctor --json` for the same checks in
 machine-readable form.
+
+Servers lists live local MCP processes and the project and index each process
+holds. Press `R` to refresh or use `tokensave tui servers --json` for the
+finite inventory.
 
 Gain explores daily UTC history and per-tool breakdowns from the savings ledger,
 with project/all-projects and date-range filters. Use `tokensave tui gain --json`

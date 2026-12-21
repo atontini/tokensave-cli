@@ -9,7 +9,8 @@ use std::sync::Arc;
 use tokensave_tui::{
     AccountingReport, AccountingWindow, Activity, ActivityRow, AppHost, AppOptions, BranchReport,
     CostOptions, CostReport, CoverageState, DoctorSection, GainFilter, GainOptions, GainReport,
-    HistoryRange, HistoryReport, ProjectIndex, ProjectRow, SourceCoverage, StatusReport, View,
+    HistoryRange, HistoryReport, ProjectIndex, ProjectRow, ServerRow, SourceCoverage, StatusReport,
+    View,
 };
 use tokio::sync::{mpsc, watch};
 
@@ -126,6 +127,7 @@ fn run_app_with_filters(
         branches_load: tokio::task::JoinSet::new(),
         branches_project: None,
         doctor_load: None,
+        servers_load: tokio::task::JoinSet::new(),
         gain_load: tokio::task::JoinSet::new(),
         gain_in_flight: None,
         cost_load: tokio::task::JoinSet::new(),
@@ -146,6 +148,7 @@ struct RatatuiHost {
     branches_load: tokio::task::JoinSet<BranchReport>,
     branches_project: Option<PathBuf>,
     doctor_load: Option<DoctorLoad>,
+    servers_load: tokio::task::JoinSet<Vec<ServerRow>>,
     gain_load: tokio::task::JoinSet<crate::errors::Result<crate::gain_report::GainReport>>,
     gain_in_flight: Option<GainFilter>,
     cost_load: tokio::task::JoinSet<crate::errors::Result<crate::cost_report::CostReport>>,
@@ -224,6 +227,26 @@ impl AppHost for RatatuiHost {
 
     fn poll_doctor(&mut self) -> Option<Result<Vec<DoctorSection>, String>> {
         poll_doctor_load(&mut self.doctor_load)
+    }
+
+    fn poll_servers(&mut self) -> Option<Result<Vec<ServerRow>, String>> {
+        if self.servers_load.is_empty() {
+            self.servers_load.spawn(async {
+                crate::servers::list()
+                    .into_iter()
+                    .map(|entry| ServerRow {
+                        pid: entry.pid,
+                        started_at: entry.started_at,
+                        project: entry.project_path,
+                        index: entry.db_path,
+                        version: entry.version,
+                    })
+                    .collect()
+            });
+        }
+        self.servers_load
+            .try_join_next()
+            .map(|result| result.map_err(|error| format!("Server inventory task failed: {error}")))
     }
 
     fn poll_gain(&mut self, filter: GainFilter) -> Option<Result<GainReport, String>> {

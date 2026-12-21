@@ -10,6 +10,7 @@ mod doctor;
 mod gain;
 mod monitor;
 mod projects;
+mod servers;
 mod status;
 mod terminal;
 mod theme;
@@ -27,6 +28,7 @@ pub use monitor::history::{
 };
 pub use monitor::run;
 pub use projects::{ProjectIndex, ProjectRow};
+pub use servers::ServerRow;
 pub use status::StatusReport;
 
 /// Live activity and accounting supplied by the monitor host.

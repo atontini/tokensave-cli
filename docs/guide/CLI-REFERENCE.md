@@ -65,9 +65,10 @@ tokensave wipe --all               # Preview tracked projects and the global dat
 tokensave serve [--idle-timeout-secs N] [--watch]   # Start MCP server (N: exit after N idle seconds; --watch: opt-in filesystem watcher)
 tokensave servers [--json]         # List running servers and the index each one holds
 tokensave dashboard                # Open the unified dashboard at Overview
-tokensave tui [overview|monitor|status|doctor|gain|cost|list|branch]  # Open the Ratatui app or choose a view
+tokensave tui [overview|monitor|status|doctor|servers|gain|cost|list|branch]  # Open the Ratatui app or choose a view
 tokensave tui status [PATH] [--json]     # Inspect an existing index
 tokensave tui doctor [--json]            # Inspect installation health
+tokensave tui servers [--json]           # Inspect local MCP server processes and indexes
 tokensave tui gain [--project PATH | --all] [--range RANGE] [--json]  # Explore recorded savings
 tokensave tui cost [--range RANGE] [--json]  # Explore local session costs and usage
 tokensave tui list [--json]             # Browse registered projects and tracked branch indexes
@@ -144,6 +145,14 @@ view's scope.
 includes issue and warning counts and diagnostic sections whose checks have
 `status` and `message` fields. A completed report exits successfully even when
 the checks find issues.
+
+Run `tokensave tui servers` to open System → Servers. Use the arrow keys to
+select a local MCP server and `Enter` to inspect its PID, version, project, open
+index and start time. Press `Esc` to return to the list and `R` to refresh.
+The inventory checks process identity through the local registry. It does not
+probe server responsiveness. Both entry points prune stale registry entries.
+`tokensave tui servers --json` returns the same finite report as
+`tokensave servers --json` in any build.
 
 Run `tokensave tui gain` to open Usage → Gain. Use `T` to cycle date ranges,
 `P` to switch between the selected project and all projects, `Tab` to switch

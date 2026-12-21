@@ -662,6 +662,13 @@ async fn run(cli: Cli) -> tokensave::errors::Result<()> {
         return tokensave::status_report::write_snapshot(path.clone()).await;
     }
     if let Commands::Tui {
+        view: Some(cli::TuiView::Servers { json: true }),
+    } = &command
+    {
+        commands::handle_servers(true);
+        return Ok(());
+    }
+    if let Commands::Tui {
         view: Some(cli::TuiView::Doctor { json: true }),
     } = &command
     {
@@ -1867,17 +1874,7 @@ async fn run(cli: Cli) -> tokensave::errors::Result<()> {
             tokensave_mcp::serve::run(options, &serve::CliServeHost).await?;
             exit_after_serve();
         }
-        Commands::Servers { json } => {
-            let entries = tokensave::servers::list();
-            if json {
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&entries).unwrap_or_else(|_| "[]".to_string())
-                );
-            } else {
-                print!("{}", tokensave::servers::render(&entries));
-            }
-        }
+        Commands::Servers { json } => commands::handle_servers(json),
         Commands::Upgrade { .. } | Commands::Channel { .. } => {
             unreachable!("upgrade and channel are dispatched before startup maintenance");
         }
@@ -2479,6 +2476,7 @@ fn run_tui(view: cli::TuiView) -> io::Result<()> {
         } => (tokensave_tui::View::Branches, path),
         cli::TuiView::Status { path, .. } => (tokensave_tui::View::Status, path),
         cli::TuiView::Doctor { .. } => (tokensave_tui::View::Doctor, None),
+        cli::TuiView::Servers { .. } => (tokensave_tui::View::Servers, None),
         cli::TuiView::Gain {
             project,
             all,
@@ -2511,6 +2509,7 @@ fn run_tui(view: cli::TuiView) -> io::Result<()> {
         cli::TuiView::Branch { .. } => "tokensave tui branch list --json",
         cli::TuiView::Status { .. } => "tokensave tui status --json",
         cli::TuiView::Doctor { .. } => "tokensave tui doctor --json",
+        cli::TuiView::Servers { .. } => "tokensave tui servers --json",
         cli::TuiView::Gain { .. } => "tokensave tui gain --json",
         cli::TuiView::Cost { .. } => "tokensave tui cost --json",
         _ => "tokensave monitor --json",

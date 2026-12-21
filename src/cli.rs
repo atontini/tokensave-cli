@@ -62,6 +62,12 @@ pub enum TuiView {
         #[arg(long)]
         json: bool,
     },
+    /// Inspect local MCP server processes and indexes
+    Servers {
+        /// Print a finite JSON inventory without opening the dashboard
+        #[arg(long)]
+        json: bool,
+    },
     /// Explore savings recorded in the ledger
     Gain {
         /// Project directory (defaults to the current project)
