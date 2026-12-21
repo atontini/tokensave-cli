@@ -227,11 +227,12 @@ async fn tui_doctor_quits_promptly_while_git_check_is_in_flight() {
     .expect("build PATH");
 
     let driver = r#"
-import fcntl, os, pty, select, struct, subprocess, sys, termios, time
+import fcntl, os, pty, re, select, struct, subprocess, sys, termios, time
 
 exe, project, home, config_dir, marker = sys.argv[1:6]
 master, slave = pty.openpty()
 fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 8, 36, 0, 0))
+original_mode = termios.tcgetattr(slave)
 env = os.environ.copy()
 env["HOME"] = home
 env["TOKENSAVE_USER_CONFIG_DIR"] = config_dir
@@ -248,46 +249,44 @@ proc = subprocess.Popen(
     env=env,
     close_fds=True,
 )
-os.close(slave)
-
 buf = bytearray()
-deadline = time.monotonic() + 5.0
-while time.monotonic() < deadline:
-    ready, _, _ = select.select([master], [], [], 0.05)
-    if ready:
-        try:
+# Ratatui can move the cursor over the spaces between words.
+gap = rb"(?: +|\x1b\[[0-9;]*H)+"
+loading = re.compile(rb"Running" + gap + rb"read-only" + gap + rb"diagnostics")
+exit_screen = b"\x1b[?1049l"
+
+def read_until(deadline, condition):
+    while not condition():
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        ready, _, _ = select.select([master], [], [], min(0.05, remaining))
+        if ready:
             chunk = os.read(master, 4096)
-            if chunk:
-                buf.extend(chunk)
-        except OSError:
-            break
-    if os.path.exists(marker) and b"Running read-only diagnostics" in buf:
-        break
+            if not chunk:
+                break
+            buf.extend(chunk)
 
-assert os.path.exists(marker), f"fake git was never started; screen={buf!r}"
-assert b"Running read-only diagnostics" in buf, f"loading state missing; screen={buf!r}"
+try:
+    read_until(time.monotonic() + 5.0, lambda: os.path.exists(marker) and loading.search(buf))
+    assert os.path.exists(marker), f"fake git was never started; screen={buf!r}"
+    assert loading.search(buf), f"loading state missing; screen={buf!r}"
 
-quit_started = time.monotonic()
-os.write(master, b"q")
-rc = proc.wait(timeout=1.5)
-elapsed = time.monotonic() - quit_started
-
-while True:
-    ready, _, _ = select.select([master], [], [], 0.05)
-    if not ready:
-        break
-    try:
-        chunk = os.read(master, 4096)
-        if not chunk:
-            break
-        buf.extend(chunk)
-    except OSError:
-        break
-os.close(master)
-
-assert rc == 0, f"unexpected exit status {rc}"
-assert elapsed < 1.5, f"quitting waited for in-flight git check ({elapsed:.2f}s)"
-assert b"\x1b[?1049l" in buf, "terminal alternate screen was not restored"
+    quit_deadline = time.monotonic() + 1.5
+    os.write(master, b"q")
+    # Keep the slave open while reading. macOS can discard queued output
+    # when the last slave descriptor closes.
+    read_until(quit_deadline, lambda: exit_screen in buf or proc.poll() not in (None, 0))
+    assert exit_screen in buf, f"terminal alternate screen was not restored; screen={buf!r}"
+    rc = proc.wait(timeout=max(0, quit_deadline - time.monotonic()))
+    assert rc == 0, f"unexpected exit status {rc}"
+    assert termios.tcgetattr(slave) == original_mode, "terminal mode was not restored"
+finally:
+    if proc.poll() is None:
+        proc.kill()
+        proc.wait()
+    os.close(slave)
+    os.close(master)
 "#;
 
     let started = Instant::now();
