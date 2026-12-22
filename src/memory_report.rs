@@ -6,7 +6,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::Serialize;
 use sysinfo::{Pid, ProcessRefreshKind, ProcessStatus, ProcessesToUpdate, System};
 
-use crate::memstats::SlotReader;
+use crate::memstats::{InstanceSlot, SlotReader};
 
 #[derive(Serialize)]
 pub(crate) struct MemoryReport {
@@ -37,7 +37,10 @@ pub(crate) fn collect() -> io::Result<MemoryReport> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
         Err(error) => return Err(error),
     };
+    Ok(sample(slots))
+}
 
+fn sample(slots: Vec<InstanceSlot>) -> MemoryReport {
     // Sample only recorded PIDs, at most the telemetry table's capacity.
     let pids: Vec<Pid> = slots
         .iter()
@@ -94,10 +97,10 @@ pub(crate) fn collect() -> io::Result<MemoryReport> {
         });
     }
     processes.sort_unstable_by_key(|row| row.pid);
-    Ok(MemoryReport {
+    MemoryReport {
         sampled_at,
         processes,
-    })
+    }
 }
 
 fn nonzero(value: u64) -> Option<u64> {
@@ -141,5 +144,39 @@ impl From<MemoryReport> for tokensave_tui::MemoryReport {
                 })
                 .collect(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_reused_pid_keeps_the_recorded_peak_without_live_memory() {
+        let slot = |start_timestamp| InstanceSlot {
+            pid: std::process::id().into(),
+            ppid: 0,
+            start_timestamp,
+            last_update_timestamp: start_timestamp,
+            current_rss: 80,
+            peak_rss: 100,
+            samples: 2,
+            graph_nodes: 0,
+            kind: "serve".to_owned(),
+            project: "fixture".to_owned(),
+            phase: "idle".to_owned(),
+            peak_phase: "sync:extract".to_owned(),
+        };
+        // The test process is alive. It started long after the first slot was
+        // claimed, and before the second one.
+        let report = sample(vec![slot(1), slot(u64::MAX)]);
+        let [reused, current] = report.processes.as_slice() else {
+            panic!("expected one row per slot");
+        };
+        assert_eq!(reused.live_rss_bytes, None);
+        assert_eq!(reused.last_recorded_rss_bytes, Some(80));
+        assert_eq!(reused.peak_recorded_rss_bytes, Some(100));
+        assert_eq!(reused.peak_phase, "sync:extract");
+        assert!(current.live_rss_bytes.is_some());
     }
 }
