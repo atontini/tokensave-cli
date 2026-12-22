@@ -236,10 +236,13 @@ Record the decision in the issue or pull request.
    tools and resources belong in `tokensave-mcp`. Adapters can call shared
    APIs directly. A local command need not start an MCP server. Keep MCP
    independent of the CLI and of individual plugins.
-3. For a new MCP surface, describe the permissions and user choices it
-   requires. Consider a resource for data or deferred discovery for a
-   specialized tool before expanding the default tool list. Keep privileged
-   operations under the user's control.
+3. For a new MCP tool or resource, document who can invoke or read it,
+   what data it can return, what state it can change, and where those limits
+   are enforced. Enforce access when the tool is called or the resource is
+   read, including when discovery is deferred. Describe the user choices
+   required and keep privileged operations under the user's control.
+   Consider a resource for data or deferred discovery for a specialized
+   tool before expanding the default tool list.
 4. Keep functionality in a single adapter only when it is specific to that
    host or unsuitable for MCP. Explain why in the issue or pull request.
    Examples include installing an integration, replacing an executable and
