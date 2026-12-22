@@ -346,3 +346,48 @@ async fn gain_json_without_by_tool_keeps_its_shape() {
     .expect("serialize");
     assert_eq!(out, format!("{expected}\n"));
 }
+
+#[tokio::test]
+async fn tui_gain_json_separates_an_empty_ledger_from_an_unreadable_one() {
+    let home = TempDir::new().unwrap();
+    let run = || {
+        std::process::Command::new(env!("CARGO_BIN_EXE_tokensave"))
+            .args(["tui", "gain", "--all", "--json"])
+            .current_dir(home.path())
+            .env("HOME", home.path())
+            .env("USERPROFILE", home.path())
+            .env("TOKENSAVE_SKIP_AGENT_MAINTENANCE", "1")
+            .stdin(std::process::Stdio::null())
+            .output()
+            .expect("run tokensave tui gain")
+    };
+    let registry = tokensave::config::get_global_tokensave_dir(home.path()).join("global.db");
+    drop(GlobalDb::open_at(&registry).await.unwrap());
+    let empty = run();
+    assert!(
+        empty.status.success(),
+        "{}",
+        String::from_utf8_lossy(&empty.stderr)
+    );
+    let report: serde_json::Value = serde_json::from_slice(&empty.stdout).unwrap();
+    assert_eq!(report["ledger_present"], true);
+    assert_eq!(report["total"]["calls"], 0);
+
+    // Opening the ledger succeeds, but the savings queries need missing columns.
+    let database = libsql::Builder::new_local(&registry).build().await.unwrap();
+    database
+        .connect()
+        .unwrap()
+        .execute_batch(
+            "DROP TABLE savings_ledger;
+             CREATE TABLE savings_ledger (ts INTEGER, project_path TEXT);",
+        )
+        .await
+        .unwrap();
+    drop(database);
+    let unreadable = run();
+    assert!(!unreadable.status.success());
+    assert!(unreadable.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&unreadable.stderr)
+        .contains("Could not read the TokenSave savings ledger"));
+}

@@ -64,9 +64,9 @@ tokensave purge [--dry-run] [--yes] [--local | --project PATH | --all-projects] 
 tokensave wipe --all               # Preview tracked projects and the global database before wiping
 tokensave serve [--idle-timeout-secs N] [--watch]   # Start MCP server (N: exit after N idle seconds; --watch: opt-in filesystem watcher)
 tokensave servers [--json]         # List running servers and the index each one holds
-tokensave dashboard                # Open the unified dashboard at Overview
+tokensave dashboard [--json]       # Open the unified dashboard at Overview
 tokensave tui [overview|monitor|status|doctor|servers|gain|cost|list|branch]  # Open the Ratatui app or choose a view
-tokensave tui status [PATH] [--json]     # Inspect an existing index
+tokensave tui status [PATH] [[--branch NAME] --json]  # Inspect an existing index
 tokensave tui doctor [--json]            # Inspect installation health
 tokensave tui servers [--json]           # Inspect local MCP server processes and indexes
 tokensave tui gain [--project PATH | --all] [--range RANGE] [--json]  # Explore recorded savings
@@ -111,6 +111,11 @@ open Monitor, Projects, Savings, Costs, Health, or Status. Press `R` to reload
 the inventory and `0` to return to the dashboard from any view. View filters
 and selections are retained within the session.
 
+`tokensave dashboard --json` returns the Overview data in any build: the
+`projects`, `indexes`, and `indexes_on_disk` counts, and `destinations` with
+each view's `name`, `description`, and finite `command`. The counts come from
+the same inventory as `tokensave tui list --json`.
+
 Run `tokensave tui monitor` to open Usage → Monitor or
 `tokensave tui status [PATH]` to open Overview → Status directly. Press
 `1` for Overview, `2` for Projects, `3` for Usage, `5` for System, `[` or `]`
@@ -131,7 +136,9 @@ For scripts and agents, use `tokensave tui status [PATH] --json`. It returns
 the graph statistics and distributions plus `project_root`, `checkout_branch`,
 `index_branch`, `branch_warning`, `index_sync_in_progress`, and
 `commits_since_index_update`. Branch and commit values may be null when
-unavailable. The snapshot works without a terminal or the `tui` feature, and a
+unavailable. Add `--branch NAME` to read that tracked branch's index, as
+selecting it in Projects → List does. The checkout stays unchanged, and an
+untracked branch is an error. The snapshot works without a terminal or the `tui` feature, and a
 missing index returns an error on stderr.
 
 Run `tokensave tui doctor` to open System → Doctor. Use the arrow keys to select
@@ -144,7 +151,8 @@ view's scope.
 `tokensave tui doctor --json` returns one report in any build. The report
 includes issue and warning counts and diagnostic sections whose checks have
 `status` and `message` fields. A completed report exits successfully even when
-the checks find issues.
+the checks find issues. If the checks cannot complete, the command prints no
+report and exits with an error.
 
 Run `tokensave tui servers` to open System → Servers. Use the arrow keys to
 select a local MCP server and `Enter` to inspect its PID, version, project, open
@@ -157,7 +165,8 @@ probe server responsiveness. Both entry points prune stale registry entries.
 Run `tokensave tui gain` to open Usage → Gain. Use `T` to cycle date ranges,
 `P` to switch between the selected project and all projects, `Tab` to switch
 tables, and `R` to reload. The same filters work with the finite
-`tokensave tui gain --json` snapshot. [Savings ledger and Gain options](TOKEN-TRACKING.md#savings-ledger)
+`tokensave tui gain --json` snapshot. A ledger that cannot be read is an error,
+not a report of zero savings. [Savings ledger and Gain options](TOKEN-TRACKING.md#savings-ledger)
 
 Run `tokensave tui cost` to open Usage → Cost. Use `T` to cycle UTC time ranges
 (`today`, `7d`, `30d`, `lifetime`), `Tab` to switch between model, agent, and
@@ -187,7 +196,8 @@ project. Switching views leaves Git and the indexes untouched.
 project root, checkout and default branches, project sync state, and tracked
 branches. A branch's `index_bytes` covers its database file. Null means the
 size could not be read. `last_sync_unix_seconds` is the recorded UTC timestamp
-or null when unavailable.
+or null when unavailable. Unreadable branch metadata is an error in the view
+and the snapshot, not an empty branch list.
 
 `tokensave wipe --all` uses the displayed global database to look up tracked
 projects. After you confirm with `go!`, it wipes those project indexes and

@@ -36,6 +36,13 @@ const DESTINATIONS: &[(View, &str, &str)] = &[
     (View::Status, "Status", "Index freshness and distributions"),
 ];
 
+/// Label and description of each Overview destination, in display order.
+pub fn overview_destinations() -> impl Iterator<Item = (&'static str, &'static str)> {
+    DESTINATIONS
+        .iter()
+        .map(|(_, label, description)| (*label, *description))
+}
+
 #[derive(Default)]
 pub(crate) struct Dashboard {
     selected: usize,
