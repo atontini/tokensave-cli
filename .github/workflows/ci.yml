@@ -144,6 +144,8 @@ jobs:
             agent_bench:
               - *ci
               - 'scripts/agent-bench/**'
+              - 'scripts/prepare-release.py'
+              - 'scripts/test_prepare_release.py'
             caveman_bench:
               - *ci
               - 'scripts/caveman_bench/**'
@@ -328,7 +330,7 @@ jobs:
 
   # Synthetic traces only: no model calls, no tokensave binary (#948).
   agent-bench:
-    name: Agent benchmark harness
+    name: Agent benchmark harness and release script
     needs: changes
     if: needs.changes.outputs.agent_bench == 'true'
     runs-on: ubuntu-latest
@@ -338,6 +340,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: python3 -m unittest discover -s scripts/agent-bench -v
+      - run: python3 -B -m unittest discover -s scripts -p 'test_prepare_release.py' -v
 
   # Synthetic provider responses only: no model calls, no tokensave binary
   # (#797). The harness needs POSIX process groups and Python 3.11+.
