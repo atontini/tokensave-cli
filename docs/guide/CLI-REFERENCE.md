@@ -224,6 +224,19 @@ of `--mcp`, `--database`, and `--indexing` to set the report scope.
 `engines`, `window`, and `min_reliable_samples` fields plus `scope` and
 `bottlenecks`. The finite mode works in headless builds.
 
+Run `tokensave tui discover` to open Intelligence → Discover. Browse recorded
+Claude Code navigation turns and the TokenSave queries that could have served
+them. Tab switches between opportunities and Bash exclusions. Use Up/Down to
+select a row, Enter to inspect it, and Esc to return. Press `T` to cycle time
+windows and `R` to reload. Use `--since today|7d|30d|month|all` to set the
+initial window (default `30d`). Today and the calendar month use UTC.
+
+`tokensave tui discover --json` returns the same report fields as
+`tokensave discover --json` and works without Ratatui. Both Discover TUI routes
+use previously recorded turns. Run `tokensave discover` to import new local
+sessions. The report shows how many replaceable turns have recorded tool-result
+sizes and estimates recoverable input tokens from those measured turns.
+
 Run `tokensave tui gain` to open Usage → Gain. Use `T` to cycle date ranges,
 `P` to switch between the selected project and all projects, `Tab` to switch
 tables, and `R` to reload. The same filters work with the finite

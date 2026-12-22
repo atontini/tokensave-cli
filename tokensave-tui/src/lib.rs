@@ -6,6 +6,7 @@ mod branches;
 mod clean;
 mod cost;
 mod dashboard;
+mod discover;
 mod display;
 mod doctor;
 mod gain;
@@ -27,6 +28,7 @@ pub use cost::{
     CostAgentRow, CostBucket, CostCoverageState, CostModelRow, CostOptions, CostReport, CostTaskRow,
 };
 pub use dashboard::overview_destinations;
+pub use discover::{DiscoverExclusion, DiscoverOpportunity, DiscoverReport};
 pub use doctor::{CheckStatus, DoctorCheck, DoctorSection};
 pub use gain::{GainFilter, GainOptions, GainReport, GainRow};
 pub use memory::{MemoryReport, MemoryRow};

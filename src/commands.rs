@@ -1382,50 +1382,9 @@ pub async fn handle_discover(since: &str, json_output: bool) -> tokensave::error
         );
     }
 
-    let since_ts = tokensave::accounting::metrics::parse_range(since);
-    let rows = gdb.nav_turns_since(since_ts).await;
-    let report = discover::analyze(&rows);
-
+    let report = tokensave::discover_report::analyze(&gdb, since).await;
     if json_output {
-        let buckets: Vec<_> = report
-            .buckets
-            .iter()
-            .map(|b| {
-                serde_json::json!({
-                    "bucket": b.bucket.as_str(),
-                    "tool": b.bucket.tool_name(),
-                    "suggestion": b.bucket.suggestion(),
-                    "turns": b.turns,
-                    "turns_with_measured_sizes": b.turns_with_measured_sizes,
-                    "addressable_input_tokens": b.addressable_input_tokens,
-                    "recoverable_input_tokens": b.recoverable_input_tokens(),
-                })
-            })
-            .collect();
-        let exclusions: Vec<_> = report
-            .exclusions
-            .iter()
-            .map(|(reason, turns)| {
-                serde_json::json!({
-                    "reason": reason.as_str(),
-                    "description": reason.description(),
-                    "turns": turns,
-                })
-            })
-            .collect();
-        let out = serde_json::json!({
-            "since": since,
-            "recoverable_fraction": discover::RECOVERABLE_FRACTION,
-            "total_turns": report.total_turns,
-            "replaceable_turns": report.total_replaceable_turns(),
-            "turns_with_measured_sizes": report.total_turns_with_measured_sizes(),
-            "total_addressable_input_tokens": report.total_addressable_input_tokens(),
-            "total_recoverable_input_tokens": report.total_recoverable_input_tokens(),
-            "buckets": buckets,
-            "excluded_bash_searches": exclusions,
-        });
-        println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
-        return Ok(());
+        return tokensave::discover_report::write_report(&report, since);
     }
 
     println!("Missed-opportunity scan (since: {since})");

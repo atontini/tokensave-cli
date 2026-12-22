@@ -15,6 +15,7 @@ use crate::branches::{BranchReport, BranchesView};
 use crate::clean::{CleanRequest, CleanUpdate, CleanView};
 use crate::cost::{CostOptions, CostReport, CostView};
 use crate::dashboard::Dashboard;
+use crate::discover::{self, DiscoverReport, DiscoverView};
 use crate::doctor::{DoctorSection, DoctorView};
 use crate::gain::{GainFilter, GainOptions, GainReport, GainView};
 use crate::memory::{MemoryReport, MemoryView};
@@ -37,7 +38,7 @@ const SECTIONS: [&str; 6] = [
     "System",
     "Settings",
 ];
-const VIEWS: [View; 14] = [
+const VIEWS: [View; 15] = [
     View::Overview,
     View::Status,
     View::Projects,
@@ -45,6 +46,7 @@ const VIEWS: [View; 14] = [
     View::Monitor,
     View::Gain,
     View::Cost,
+    View::Discover,
     View::Doctor,
     View::Servers,
     View::Memory,
@@ -185,6 +187,7 @@ pub enum View {
     Monitor,
     Gain,
     Cost,
+    Discover,
     Doctor,
     Servers,
     Memory,
@@ -200,6 +203,7 @@ impl View {
             Self::Overview | Self::Status => 0,
             Self::Projects | Self::Branches => 1,
             Self::Monitor | Self::Gain | Self::Cost => 2,
+            Self::Discover => 3,
             Self::Doctor | Self::Servers | Self::Memory | Self::ProfileReport | Self::Verify => 4,
             Self::Clean | Self::Tools => 5,
         }
@@ -214,6 +218,7 @@ impl View {
             Self::Monitor => "Monitor",
             Self::Gain => "Gain",
             Self::Cost => "Cost",
+            Self::Discover => "Discover",
             Self::Doctor => "Doctor",
             Self::Servers => "Servers",
             Self::Memory => "Memory",
@@ -231,6 +236,8 @@ pub struct AppOptions {
     pub gain: GainOptions,
     pub cost: CostOptions,
     pub verify_deep: bool,
+    pub discover_ranges: &'static [&'static str],
+    pub discover_since: &'static str,
 }
 
 /// Non-blocking host callbacks polled by the unified Ratatui shell.
@@ -259,6 +266,8 @@ pub trait AppHost {
     fn poll_verify(&mut self, deep: bool) -> Option<Result<VerifyReport, String>>;
     /// Stop a pending index verification.
     fn cancel_verify(&mut self);
+    /// Poll the missed navigation opportunities for the selected range.
+    fn poll_discover(&mut self, since: &'static str) -> Option<Result<DiscoverReport, String>>;
     /// Poll the recorded profiling report.
     fn poll_profile(&mut self) -> Option<Result<ProfileReport, String>>;
     /// Poll the catalog or an explicit tool invocation.
@@ -364,6 +373,7 @@ impl Navigation {
             Some(View::Clean) => CLEAN_SHORTCUTS,
             Some(View::Gain) => GAIN_SHORTCUTS,
             Some(View::Cost) => COST_SHORTCUTS,
+            Some(View::Discover) => discover::SHORTCUTS,
             _ => &[],
         };
         HELP_SHORTCUTS.iter().chain(contextual).copied()
@@ -562,6 +572,7 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
             View::Doctor => "tokensave tui doctor --json",
             View::Servers => "tokensave tui servers --json",
             View::Memory => "tokensave tui memory --json",
+            View::Discover => "tokensave tui discover --json",
             View::ProfileReport => "tokensave tui profile report --json",
             View::Verify => "tokensave tui verify --json",
             View::Tools => "tokensave tui tool --json",
@@ -590,6 +601,7 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
     let mut servers = ServersView::default();
     let mut memory = MemoryView::default();
     let mut profile = ProfileView::default();
+    let mut discover = DiscoverView::new(options.discover_ranges, options.discover_since);
     let mut clean = CleanView::default();
     let mut verify = VerifyView::new(options.verify_deep);
     let mut tools = ToolView::default();
@@ -615,6 +627,9 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
         }
         if navigation.view() == Some(View::Memory) {
             dirty |= memory.poll(Instant::now(), &mut || host.poll_memory());
+        }
+        if navigation.view() == Some(View::Discover) {
+            dirty |= discover.poll(|since| host.poll_discover(since));
         }
         if navigation.view() == Some(View::ProfileReport) {
             dirty |= profile.poll(|| host.poll_profile());
@@ -669,6 +684,8 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
                         servers.render(frame, content, theme);
                     } else if navigation.view() == Some(View::Memory) {
                         memory.render(frame, content, theme);
+                    } else if navigation.view() == Some(View::Discover) {
+                        discover.render(frame, content, theme);
                     } else if navigation.view() == Some(View::ProfileReport) {
                         profile.render(frame, content, theme);
                     } else if navigation.view() == Some(View::Clean) {
@@ -798,6 +815,9 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
                 }
                 Input::PassThrough if navigation.view() == Some(View::Memory) => {
                     dirty |= memory.handle(key);
+                }
+                Input::PassThrough if navigation.view() == Some(View::Discover) => {
+                    dirty |= discover.handle(key);
                 }
                 Input::PassThrough if navigation.view() == Some(View::ProfileReport) => {
                     dirty |= profile.handle(key);
