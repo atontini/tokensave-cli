@@ -736,7 +736,7 @@ fn tui_routes_reject_pipes_without_opening_the_activity_feed() {
             let snapshot = if args.last() == Some(&"monitor") {
                 "tokensave monitor --json"
             } else {
-                "tokensave tui list --json"
+                "tokensave dashboard --json"
             };
             assert!(stderr.contains(snapshot), "{stderr}");
             #[cfg(feature = "tui")]

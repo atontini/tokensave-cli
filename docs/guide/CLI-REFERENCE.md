@@ -64,7 +64,7 @@ tokensave purge [--dry-run] [--yes] [--local | --project PATH | --all-projects] 
 tokensave wipe --all               # Preview tracked projects and the global database before wiping
 tokensave serve [--idle-timeout-secs N] [--watch]   # Start MCP server (N: exit after N idle seconds; --watch: opt-in filesystem watcher)
 tokensave servers [--json]         # List running servers and the index each one holds
-tokensave dashboard                # Open the unified dashboard at Overview
+tokensave dashboard [--json]       # Open the unified dashboard at Overview
 tokensave tui [overview|monitor|status|doctor|gain|cost|list]  # Open the Ratatui app or choose a view
 tokensave tui status [PATH] [[--branch NAME] --json]  # Inspect an existing index
 tokensave tui doctor [--json]            # Inspect installation health
@@ -108,6 +108,11 @@ files are on disk for this build's channel. Use the arrow keys and `Enter` to
 open Monitor, Projects, Savings, Costs, Health, or Status. Press `R` to reload
 the inventory and `0` to return to the dashboard from any view. View filters
 and selections are retained within the session.
+
+`tokensave dashboard --json` returns the Overview data in any build: the
+`projects`, `indexes`, and `indexes_on_disk` counts, and `destinations` with
+each view's `name`, `description`, and finite `command`. The counts come from
+the same inventory as `tokensave tui list --json`.
 
 Run `tokensave tui monitor` to open Usage → Monitor or
 `tokensave tui status [PATH]` to open Overview → Status directly. Press

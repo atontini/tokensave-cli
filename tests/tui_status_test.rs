@@ -216,5 +216,16 @@ async fn tui_list_inventories_each_tracked_branch_and_keeps_stale_entries() {
             {"path": path, "branch": "main", "index_present": true}
         ])
     );
+    let overview = run(project.path(), home.path(), &["dashboard", "--json"]);
+    assert!(overview.status.success(), "{:?}", overview.stderr);
+    let overview: Value = serde_json::from_slice(&overview.stdout).unwrap();
+    assert_eq!(overview["projects"], 2);
+    assert_eq!(overview["indexes"], 3);
+    assert_eq!(overview["indexes_on_disk"], 1);
+    assert_eq!(overview["destinations"].as_array().unwrap().len(), 6);
+    assert_eq!(
+        overview["destinations"][1]["command"],
+        "tokensave tui list --json"
+    );
     assert_eq!(std::fs::read(&registry).unwrap(), registry_before);
 }

@@ -707,7 +707,11 @@ pub enum Commands {
         json: bool,
     },
     /// Open the unified dashboard
-    Dashboard,
+    Dashboard {
+        /// Print the Overview data as JSON without opening the dashboard
+        #[arg(long)]
+        json: bool,
+    },
     /// Open the interactive TokenSave application
     Tui {
         #[command(subcommand)]
