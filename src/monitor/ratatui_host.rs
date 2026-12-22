@@ -180,6 +180,22 @@ struct ReportOptions {
     quality_base: Option<String>,
     quality_target: Option<String>,
     quality_options: crate::quality_diff::QualityOptions,
+    bench: BenchSettings,
+}
+
+#[derive(Clone)]
+struct BenchSettings {
+    queries: Option<String>,
+    max_nodes: usize,
+}
+
+impl Default for BenchSettings {
+    fn default() -> Self {
+        Self {
+            queries: None,
+            max_nodes: crate::bench::BenchOptions::default().max_nodes,
+        }
+    }
 }
 
 /// Open Clean with the scope provided by the CLI.
@@ -314,6 +330,27 @@ pub fn run_app_with_explore(
     )
 }
 
+/// Open Bench. The benchmark starts only when the user asks for it.
+pub fn run_app_with_bench(
+    project: Option<&str>,
+    queries: Option<String>,
+    max_nodes: usize,
+) -> io::Result<()> {
+    run_app_with_filters(
+        View::Bench,
+        project,
+        GainFilter {
+            all: false,
+            range: crate::gain_report::DEFAULT_RANGE,
+        },
+        crate::cost_report::DEFAULT_RANGE,
+        ReportOptions {
+            bench: BenchSettings { queries, max_nodes },
+            ..ReportOptions::default()
+        },
+    )
+}
+
 /// Open Quality Diff. Without a base, the view asks for both branches.
 pub fn run_app_with_quality_diff(
     base: Option<String>,
@@ -413,6 +450,8 @@ fn run_app_with_filters(
         clean_load: tokio::task::JoinSet::new(),
         install_load: tokio::task::JoinSet::new(),
         quality_options: report_options.quality_options,
+        bench_settings: report_options.bench,
+        bench_load: None,
         quality_load: tokio::task::JoinSet::new(),
         verify_load: tokio::task::JoinSet::new(),
         tools_all: report_options.tools_all,
@@ -451,6 +490,8 @@ struct RatatuiHost {
     install_load: tokio::task::JoinSet<crate::errors::Result<InstallUpdate>>,
     quality_options: crate::quality_diff::QualityOptions,
     quality_load: tokio::task::JoinSet<crate::errors::Result<QualityUpdate>>,
+    bench_settings: BenchSettings,
+    bench_load: Option<crate::bench_report::presentation::Load>,
     verify_load: tokio::task::JoinSet<io::Result<VerifyReport>>,
     tools_all: bool,
     profile_options: report_view::Options,
@@ -612,6 +653,48 @@ impl AppHost for RatatuiHost {
             Ok(result) => result.map_err(|error| error.to_string()),
             Err(error) => Err(format!("Cleanup task failed: {error}")),
         })
+    }
+
+    fn poll_bench(
+        &mut self,
+        request: tokensave_tui::BenchRequest<'_>,
+    ) -> Option<tokensave_tui::BenchUpdate> {
+        use crate::bench_report::presentation::{Load, Selection};
+        use tokensave_tui::{BenchRequest, BenchUpdate};
+
+        if self.bench_load.is_none() {
+            let (root, branch) = self.status_index.as_ref().map_or_else(
+                || {
+                    (
+                        crate::config::resolve_path_with_discovery(self.project.clone()),
+                        None,
+                    )
+                },
+                |index| (index.path.clone(), index.branch.clone()),
+            );
+            let selection = Selection {
+                root,
+                branch,
+                queries: self.bench_settings.queries.clone(),
+                max_nodes: self.bench_settings.max_nodes,
+            };
+            self.bench_load = Some(match request {
+                BenchRequest::Plan => Load::plan(selection),
+                BenchRequest::Run(tasks) => Load::run(selection, tasks),
+            });
+        }
+        let update = self.bench_load.as_ref()?.poll();
+        if update
+            .as_ref()
+            .is_some_and(|update| !matches!(update, BenchUpdate::Completed { .. }))
+        {
+            self.bench_load = None;
+        }
+        update
+    }
+
+    fn cancel_bench(&mut self) {
+        self.bench_load = None;
     }
 
     fn poll_quality_diff(

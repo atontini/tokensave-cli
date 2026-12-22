@@ -296,7 +296,12 @@ fn diagnostic_config_root(command: Option<&Commands>) -> std::path::PathBuf {
             | Commands::Bench { path, .. },
         ) => path.clone(),
         Some(Commands::Tui {
-            view: Some(cli::TuiView::Status { path, .. } | cli::TuiView::Gain { project: path, .. }),
+            view:
+                Some(
+                    cli::TuiView::Status { path, .. }
+                    | cli::TuiView::Bench { path, .. }
+                    | cli::TuiView::Gain { project: path, .. },
+                ),
         }) => path.clone(),
         Some(Commands::Explore(options))
         | Some(Commands::Tui {
@@ -757,6 +762,24 @@ async fn run(cli: Cli) -> tokensave::errors::Result<()> {
             options.project.clone(),
             options.branch.as_deref(),
             options.query.as_deref().unwrap_or_default(),
+        )
+        .await;
+    }
+
+    if let Commands::Tui {
+        view:
+            Some(cli::TuiView::Bench {
+                path,
+                queries,
+                max_nodes,
+                json: true,
+            }),
+    } = &command
+    {
+        return tokensave::bench_report::write_snapshot(
+            path.clone(),
+            queries.as_deref(),
+            *max_nodes,
         )
         .await;
     }
@@ -2581,6 +2604,14 @@ fn run_tui(view: cli::TuiView) -> io::Result<()> {
                 (&thresholds).into(),
             );
         }
+        cli::TuiView::Bench {
+            path,
+            queries,
+            max_nodes,
+            ..
+        } => {
+            return tokensave::monitor::run_app_with_bench(path.as_deref(), queries, max_nodes);
+        }
         cli::TuiView::Install { local, .. } => {
             return tokensave::monitor::run_app_with_install(local);
         }
@@ -2645,6 +2676,7 @@ fn run_tui(view: cli::TuiView) -> io::Result<()> {
         cli::TuiView::Profile { .. } => "tokensave tui profile report --json",
         cli::TuiView::Clean { .. } => "tokensave tui clean --json",
         cli::TuiView::Install { .. } => "tokensave tui install --json",
+        cli::TuiView::Bench { .. } => "tokensave tui bench --json",
         cli::TuiView::Gain { .. } => "tokensave tui gain --json",
         cli::TuiView::Cost { .. } => "tokensave tui cost --json",
         _ => "tokensave monitor --json",

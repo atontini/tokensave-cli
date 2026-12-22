@@ -25,6 +25,7 @@ pub mod accounting;
 pub mod agents;
 pub mod auto_init;
 pub mod bench;
+pub mod bench_report;
 pub mod host_services;
 pub use tokensave_core::blame_engine;
 pub use tokensave_core::branch;

@@ -150,6 +150,21 @@ pub enum TuiView {
     },
     /// Browse symbols and relationships in a read-only index
     Explore(ExploreArgs),
+    /// Run the retrieval benchmark on request and compare runs
+    Bench {
+        /// Project path (defaults to discovery from the current directory)
+        #[arg(short, long)]
+        path: Option<String>,
+        /// Path to a TOML query file (defaults to the shipped default set)
+        #[arg(long)]
+        queries: Option<String>,
+        /// Max nodes per query
+        #[arg(long, default_value_t = 20)]
+        max_nodes: usize,
+        /// Run once and print the same report as `tokensave bench --json`
+        #[arg(long)]
+        json: bool,
+    },
     /// Compare code quality at two indexed branch tips
     QualityDiff {
         /// Tracked branch to compare against (choose it in the view if omitted)

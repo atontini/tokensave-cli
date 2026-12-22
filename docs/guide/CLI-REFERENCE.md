@@ -283,6 +283,21 @@ and `B` returns to the branch choice. Escape cancels a running comparison.
 `--allow-stale`, and exit codes.
 [Branch quality regressions](MULTI-BRANCH.md#branch-quality-regressions)
 
+Run `tokensave tui bench [--path PATH] [--queries FILE] [--max-nodes N]` to
+open Intelligence → Bench. It shows the project, query set, and settings, and
+starts only when you press Enter or `S`. Completed queries appear as they
+finish. Escape cancels the run and keeps the finished rows, marked as partial.
+
+`S` runs the same queries again and compares them with the previous complete
+run of the session. Runs are not saved. Rows marked `!` have a caveat in their
+details: the baseline was raised to the context size, or referenced files
+could not be read. The savings are estimates from file sizes. This benchmark
+is a retrieval proxy, not an end-to-end evaluation, and does not measure
+correctness.
+
+`tokensave tui bench --json` runs once and prints the same report as
+`tokensave bench --json`. It needs an existing index, which it opens read-only.
+
 Run `tokensave tui discover` to open Intelligence → Discover. Browse recorded
 Claude Code navigation turns and the TokenSave queries that could have served
 them. Tab switches between opportunities and Bash exclusions. Use Up/Down to

@@ -13,6 +13,7 @@ and this project uses [maintenance-based versioning](TOKENSAVE-VERSIONING.md), n
 - Explore an existing index with `tokensave tui explore` or `tokensave explore`. Browse symbols, callers, callees, impact, and dead-code candidates, or add `--json QUERY` for a finite report. (Refs #1444)
 - Choose agent integrations in Ratatui with `tokensave tui install [--local]` under Settings → Install. Mark installs, reinstalls, and removals, review their paths, and apply them with `Y`. Add `--json` for a read-only inventory. (Refs #1444)
 - Compare code quality between two tracked branches in Ratatui with `tokensave tui quality-diff [--base BRANCH] [--target BRANCH]` under Intelligence → Quality Diff. Filter findings by status, compare their values, and read the limitations. `--json` matches `tokensave quality-diff --json`. (Refs #1444)
+- Run the retrieval benchmark in Ratatui with `tokensave tui bench` under Intelligence → Bench. Start it explicitly, follow or cancel its progress, inspect each query, and compare runs within the session. `--json` prints the `tokensave bench --json` report from a read-only index. (Refs #1444)
 
 ### Changed
 
