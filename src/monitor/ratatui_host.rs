@@ -1,10 +1,13 @@
 //! Bridge the CLI's live activity and accounting to the Ratatui frontend.
 
 use std::io::{self, IsTerminal};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self as std_mpsc, TryRecvError};
+use std::sync::Arc;
 
 use tokensave_tui::{
-    AccountingReport, AccountingWindow, Activity, ActivityRow, CoverageState, HistoryRange,
-    HistoryReport, SourceCoverage, View,
+    AccountingReport, AccountingWindow, Activity, ActivityRow, CoverageState, DoctorSection,
+    HistoryRange, HistoryReport, SourceCoverage, View,
 };
 use tokio::sync::{mpsc, watch};
 
@@ -13,6 +16,40 @@ use super::live::LiveMonitor;
 use super::report::{AccountingWindow as LocalWindow, ActivityRow as LocalRow};
 use super::MonitorAction;
 use crate::accounting::parser::CoverageState as LocalCoverage;
+
+/// Background OS thread running synchronous read-only Doctor checks outside the
+/// Tokio runtime so quitting the TUI never blocks on an in-flight file or Git
+/// check during Tokio runtime shutdown.
+struct DoctorLoad {
+    cancelled: Arc<AtomicBool>,
+    receiver: std_mpsc::Receiver<Vec<DoctorSection>>,
+}
+
+impl DoctorLoad {
+    fn spawn() -> io::Result<Self> {
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let worker_cancelled = Arc::clone(&cancelled);
+        let (sender, receiver) = std_mpsc::sync_channel(1);
+        std::thread::Builder::new()
+            .name("tokensave-tui-doctor".to_owned())
+            .spawn(move || {
+                let report = crate::doctor::collect_read_only_cancellable(&worker_cancelled);
+                if !worker_cancelled.load(Ordering::Relaxed) {
+                    let _ = sender.send(report.into_tui());
+                }
+            })?;
+        Ok(Self {
+            cancelled,
+            receiver,
+        })
+    }
+}
+
+impl Drop for DoctorLoad {
+    fn drop(&mut self) {
+        self.cancelled.store(true, Ordering::Relaxed);
+    }
+}
 
 /// Open the shared shell using the CLI's live monitor feed.
 pub fn run_app(view: View) -> io::Result<()> {
@@ -32,8 +69,10 @@ pub fn run_app_for_project(view: View, project: Option<String>) -> io::Result<()
         } else {
             None
         };
-    // Dropping the set at terminal exit aborts the single pending Status load.
+    // Dropping `status_load` aborts the async Status query; dropping `doctor_load`
+    // flags cancellation on its detached OS thread without blocking shutdown.
     let mut status_load = tokio::task::JoinSet::new();
+    let mut doctor_load: Option<DoctorLoad> = None;
     tokensave_tui::run_app(
         view,
         || match initial_activity.take() {
@@ -50,8 +89,29 @@ pub fn run_app_for_project(view: View, project: Option<String>) -> io::Result<()
                 Err(error) => Err(format!("Project status task failed: {error}")),
             })
         },
+        || poll_doctor_load(&mut doctor_load),
         crate::cancel::is_requested,
     )
+}
+
+fn poll_doctor_load(
+    doctor_load: &mut Option<DoctorLoad>,
+) -> Option<Result<Vec<DoctorSection>, String>> {
+    if doctor_load.is_none() {
+        match DoctorLoad::spawn() {
+            Ok(load) => *doctor_load = Some(load),
+            Err(error) => return Some(Err(format!("Doctor task failed: {error}"))),
+        }
+    }
+    let result = match doctor_load.as_ref()?.receiver.try_recv() {
+        Ok(sections) => Some(Ok(sections)),
+        Err(TryRecvError::Empty) => return None,
+        Err(TryRecvError::Disconnected) => {
+            Some(Err("Doctor task failed: worker disconnected".to_owned()))
+        }
+    };
+    *doctor_load = None;
+    result
 }
 
 struct RatatuiActivity {

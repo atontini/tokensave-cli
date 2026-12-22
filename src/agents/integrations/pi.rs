@@ -224,7 +224,7 @@ impl AgentIntegration for PiIntegration {
     }
 
     fn healthcheck(&self, dc: &mut DoctorCounters, ctx: &HealthcheckContext) {
-        crate::agent_note!("\n\x1b[1mPi integration — static configuration\x1b[0m");
+        dc.agent_heading("Pi integration — static configuration");
         doctor_check_settings(dc, &ctx.home);
         doctor_check_prompt(dc, &ctx.home);
         doctor_check_local_config(dc, &ctx.project_path);
@@ -239,7 +239,7 @@ impl AgentIntegration for PiIntegration {
              this CLI. Restart/reload Pi, inspect its active tools and effective prompt, and \
              test a TokenSave query. Use the names/interfaces actually declared by your host.",
         );
-        crate::agent_note!("\n\x1b[1mGuardrail extension\x1b[0m");
+        dc.agent_heading("Guardrail extension");
         doctor_check_extension(
             dc,
             &pi_config_path(&ctx.home),
@@ -491,7 +491,7 @@ fn doctor_check_local_config(dc: &mut DoctorCounters, project_path: &Path) {
         return;
     }
 
-    crate::agent_note!("\n\x1b[1mLocal config\x1b[0m");
+    dc.agent_heading("Local config");
 
     let mcp_path = pi_local_config_path(project_path);
     if mcp_path.exists() {

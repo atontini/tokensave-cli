@@ -88,7 +88,7 @@ impl AgentIntegration for QwenIntegration {
     }
 
     fn healthcheck(&self, dc: &mut DoctorCounters, ctx: &HealthcheckContext) {
-        crate::agent_note!("\n\x1b[1mQwen Code integration\x1b[0m");
+        dc.agent_heading("Qwen Code integration");
         doctor_check_settings(dc, &ctx.home, permissions_management_enabled(&ctx.home));
         doctor_check_prompt(dc, &ctx.home);
     }

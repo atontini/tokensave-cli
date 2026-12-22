@@ -112,7 +112,7 @@ impl AgentIntegration for VibeIntegration {
     }
 
     fn healthcheck(&self, dc: &mut DoctorCounters, ctx: &HealthcheckContext) {
-        crate::agent_note!("\n\x1b[1mMistral Vibe integration\x1b[0m");
+        dc.agent_heading("Mistral Vibe integration");
         doctor_check_config(dc, &ctx.home);
         doctor_check_prompt(dc, &ctx.home);
     }

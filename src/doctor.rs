@@ -3,9 +3,13 @@
 //! Checks the binary, project index, global DB, user config, agent
 //! integrations, and network connectivity.
 
-use crate::agents::hooks as tokensave_hooks;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, PoisonError};
 
+use serde::Serialize;
+
+use crate::agents::hooks as tokensave_hooks;
 use crate::agents::{self, DoctorCounters, HealthcheckContext};
 use crate::display::{format_bytes, format_token_count};
 use crate::tokensave::TokenSave;
@@ -19,6 +23,113 @@ mod constants {
 pub struct CavemanCheck<'a> {
     /// Explicitly named Claude Code session whose Caveman mode to report.
     pub session_id: Option<&'a str>,
+}
+
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum CheckStatus {
+    Passed,
+    Warning,
+    Failed,
+    Info,
+    Skipped,
+}
+
+#[derive(Serialize)]
+pub(crate) struct DoctorCheck {
+    pub(crate) status: CheckStatus,
+    pub(crate) message: String,
+}
+
+#[derive(Serialize)]
+pub(crate) struct DoctorSection {
+    pub(crate) title: String,
+    pub(crate) checks: Vec<DoctorCheck>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct DoctorReport {
+    issues: u32,
+    warnings: u32,
+    sections: Vec<DoctorSection>,
+}
+
+#[cfg(feature = "tui")]
+impl DoctorReport {
+    pub(crate) fn into_tui(self) -> Vec<tokensave_tui::DoctorSection> {
+        use tokensave_tui::{CheckStatus as Status, DoctorCheck, DoctorSection};
+
+        self.sections
+            .into_iter()
+            .map(|section| DoctorSection {
+                title: section.title,
+                checks: section
+                    .checks
+                    .into_iter()
+                    .map(|check| DoctorCheck {
+                        status: match check.status {
+                            CheckStatus::Passed => Status::Passed,
+                            CheckStatus::Warning => Status::Warning,
+                            CheckStatus::Failed => Status::Failed,
+                            CheckStatus::Info => Status::Info,
+                            CheckStatus::Skipped => Status::Skipped,
+                        },
+                        message: check.message,
+                    })
+                    .collect(),
+            })
+            .collect()
+    }
+}
+
+pub(crate) fn collect_read_only_cancellable(cancelled: &AtomicBool) -> DoctorReport {
+    let dc = run_read_only_checks(
+        None,
+        None,
+        DoctorCounters {
+            read_only: true,
+            sections: Some(Mutex::default()),
+            ..DoctorCounters::default()
+        },
+        Some(cancelled),
+    );
+    DoctorReport {
+        issues: dc.issues,
+        warnings: dc.warnings,
+        sections: dc.sections.map_or_else(Vec::new, |sections| {
+            sections
+                .into_inner()
+                .unwrap_or_else(PoisonError::into_inner)
+        }),
+    }
+}
+
+/// Run the blocking checks off the async runtime. A worker that dies is an
+/// error: an empty report would read as a healthy installation.
+async fn join_report(
+    worker: tokio::task::JoinHandle<DoctorReport>,
+) -> crate::errors::Result<DoctorReport> {
+    worker
+        .await
+        .map_err(|error| crate::errors::TokenSaveError::Config {
+            message: format!("Doctor diagnostics did not complete: {error}"),
+        })
+}
+
+pub(crate) async fn collect_read_only() -> crate::errors::Result<DoctorReport> {
+    join_report(tokio::task::spawn_blocking(|| {
+        collect_read_only_cancellable(&AtomicBool::new(false))
+    }))
+    .await
+}
+
+/// Print one read-only health report as JSON.
+pub async fn write_snapshot() -> crate::errors::Result<()> {
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&collect_read_only().await?)?
+    );
+    Ok(())
 }
 
 /// Runs a comprehensive health check of the tokensave installation.
@@ -47,30 +158,179 @@ pub async fn run_doctor_live(agent_filter: Option<&str>, caveman: Option<Caveman
 /// Inspect the installation without opening databases, running live probes,
 /// or changing settings.
 pub async fn run_doctor_read_only(agent_filter: Option<&str>, caveman: Option<CavemanCheck<'_>>) {
-    run_checks(
+    run_read_only_checks(
         agent_filter,
         caveman,
         DoctorCounters {
             read_only: true,
             ..DoctorCounters::default()
         },
-    )
-    .await;
+        None,
+    );
+}
+
+fn is_cancelled(cancelled: Option<&AtomicBool>) -> bool {
+    cancelled.is_some_and(|flag| flag.load(Ordering::Relaxed))
+}
+
+fn run_read_only_checks(
+    agent_filter: Option<&str>,
+    caveman: Option<CavemanCheck<'_>>,
+    mut dc: DoctorCounters,
+    cancelled: Option<&AtomicBool>,
+) -> DoctorCounters {
+    debug_assert!(dc.read_only, "run_read_only_checks requires read_only");
+    debug_assert!(
+        !env!("CARGO_PKG_VERSION").is_empty(),
+        "CARGO_PKG_VERSION must not be empty"
+    );
+    if dc.sections.is_none() {
+        eprintln!(
+            "\n\x1b[1mtokensave doctor v{}\x1b[0m",
+            env!("CARGO_PKG_VERSION")
+        );
+    }
+
+    check_binary(&mut dc);
+    #[cfg(windows)]
+    if let Some(error) = std::env::current_exe()
+        .ok()
+        .as_deref()
+        .and_then(crate::upgrade::windows_upgrade_failure)
+    {
+        dc.warn(&format!("Previous deferred upgrade failed: {error}"));
+    }
+    if is_cancelled(cancelled) {
+        return dc;
+    }
+
+    let project_path = crate::config::resolve_path_with_discovery(None);
+    check_project_read_only(&mut dc, &project_path);
+    if is_cancelled(cancelled) {
+        return dc;
+    }
+
+    check_global_db(&mut dc);
+    check_index_scope(&mut dc, &project_path);
+    if dc.sections.is_some() {
+        dc.heading("Database maintenance");
+    }
+    dc.skipped("Stale project inspection and cleanup skipped in read-only mode");
+    dc.info("Run `tokensave doctor` for database maintenance and stale project cleanup");
+    let user_config = crate::user_config::UserConfig::read_for_doctor();
+    if is_cancelled(cancelled) {
+        return dc;
+    }
+
+    check_user_config(&mut dc, &user_config);
+    check_state_location(&mut dc, &project_path);
+    if is_cancelled(cancelled) {
+        return dc;
+    }
+
+    check_agent_integrations(
+        &mut dc,
+        agent_filter,
+        &project_path,
+        &user_config.installed_agents,
+        cancelled,
+    );
+    if is_cancelled(cancelled) {
+        return dc;
+    }
+
+    let caveman_reports =
+        caveman.map(|check| check_caveman(&mut dc, agent_filter, check, &project_path));
+
+    if dc.sections.is_some() {
+        dc.heading("Network");
+    }
+    dc.skipped("Network probes skipped in read-only mode");
+    if dc.sections.is_none() {
+        print_summary(&dc);
+    }
+
+    if let Some(reports) = caveman_reports {
+        match serde_json::to_string_pretty(&reports) {
+            Ok(json) => println!("{json}"),
+            Err(e) => eprintln!("Could not serialize the Caveman report: {e}"),
+        }
+    }
+    dc
+}
+
+fn check_agent_integrations(
+    dc: &mut DoctorCounters,
+    agent_filter: Option<&str>,
+    project_path: &Path,
+    installed: &[String],
+    cancelled: Option<&AtomicBool>,
+) {
+    if dc.sections.is_some() {
+        dc.heading("Agent integrations");
+    }
+    if let Some(ref home) = agents::home_dir() {
+        let hctx = HealthcheckContext {
+            home: home.clone(),
+            project_path: project_path.to_path_buf(),
+        };
+        match agent_filter {
+            Some(id) => match agents::get_integration(id) {
+                Ok(ag) => check_requested_agent(dc, ag.as_ref(), &hctx, installed),
+                Err(e) => dc.fail(&format!("{e}")),
+            },
+            None => {
+                check_agents_cancellable(
+                    dc,
+                    &agents::all_integrations(),
+                    &hctx,
+                    installed,
+                    cancelled,
+                );
+            }
+        }
+    } else {
+        dc.fail("Could not determine home directory");
+    }
+}
+
+fn check_project_read_only(dc: &mut DoctorCounters, project_path: &Path) {
+    dc.heading("Current project");
+    if TokenSave::is_initialized(project_path) {
+        dc.pass(&format!(
+            "Index found: {}",
+            crate::config::get_tokensave_dir(project_path).display()
+        ));
+        if let Ok(metadata) = std::fs::metadata(project_db_path(project_path)) {
+            dc.pass(&format!("DB size: {}", format_bytes(metadata.len())));
+        } else {
+            dc.warn("Could not read project database metadata");
+        }
+        dc.skipped("Database open and compaction skipped in read-only mode");
+        check_hook_freshness(dc, project_path);
+    } else {
+        dc.warn(&format!(
+            "No index at {} — run `tokensave init`",
+            crate::config::get_tokensave_dir(project_path).display()
+        ));
+    }
 }
 
 async fn run_checks(
     agent_filter: Option<&str>,
     caveman: Option<CavemanCheck<'_>>,
     mut dc: DoctorCounters,
-) {
+) -> DoctorCounters {
     debug_assert!(
         !env!("CARGO_PKG_VERSION").is_empty(),
         "CARGO_PKG_VERSION must not be empty"
     );
-    eprintln!(
-        "\n\x1b[1mtokensave doctor v{}\x1b[0m\n",
-        env!("CARGO_PKG_VERSION")
-    );
+    if dc.sections.is_none() {
+        eprintln!(
+            "\n\x1b[1mtokensave doctor v{}\x1b[0m",
+            env!("CARGO_PKG_VERSION")
+        );
+    }
 
     check_binary(&mut dc);
     #[cfg(windows)]
@@ -82,35 +342,16 @@ async fn run_checks(
         dc.warn(&format!("Previous deferred upgrade failed: {error}"));
     }
 
-    eprintln!("\n\x1b[1mCurrent project\x1b[0m");
     let project_path = crate::config::resolve_path_with_discovery(None);
-    if TokenSave::is_initialized(&project_path) {
-        dc.pass(&format!(
-            "Index found: {}",
-            crate::config::get_tokensave_dir(&project_path).display()
-        ));
-        if dc.read_only {
-            if let Ok(metadata) = std::fs::metadata(project_db_path(&project_path)) {
-                dc.pass(&format!("DB size: {}", format_bytes(metadata.len())));
-            } else {
-                dc.warn("Could not read project database metadata");
-            }
-            dc.info("Database open and compaction skipped in read-only mode");
-        } else {
-            check_database(&mut dc, &project_path).await;
-        }
-        check_hook_freshness(&mut dc, &project_path);
-    } else {
-        dc.warn(&format!(
-            "No index at {} — run `tokensave init`",
-            crate::config::get_tokensave_dir(&project_path).display()
-        ));
-    }
+    check_project(&mut dc, &project_path).await;
 
     check_global_db(&mut dc);
     check_index_scope(&mut dc, &project_path);
     let user_config = if dc.read_only {
-        dc.info("Stale project inspection and cleanup skipped in read-only mode");
+        if dc.sections.is_some() {
+            dc.heading("Database maintenance");
+        }
+        dc.skipped("Stale project inspection and cleanup skipped in read-only mode");
         dc.info("Run `tokensave doctor` for database maintenance and stale project cleanup");
         crate::user_config::UserConfig::read_for_doctor()
     } else {
@@ -121,40 +362,61 @@ async fn run_checks(
     check_state_location(&mut dc, &project_path);
 
     // Agent-specific health checks
-    if let Some(ref home) = agents::home_dir() {
-        let hctx = HealthcheckContext {
-            home: home.clone(),
-            project_path: project_path.clone(),
-        };
-        let installed = user_config.installed_agents;
-        match agent_filter {
-            Some(id) => match agents::get_integration(id) {
-                Ok(ag) => check_requested_agent(&mut dc, ag.as_ref(), &hctx, &installed),
-                Err(e) => dc.fail(&format!("{e}")),
-            },
-            None => {
-                check_agents(&mut dc, &agents::all_integrations(), &hctx, &installed);
-            }
-        }
-    } else {
-        dc.fail("Could not determine home directory");
-    }
+    check_agent_integrations(
+        &mut dc,
+        agent_filter,
+        &project_path,
+        &user_config.installed_agents,
+        None,
+    );
 
     let caveman_reports =
         caveman.map(|check| check_caveman(&mut dc, agent_filter, check, &project_path));
 
     if dc.read_only {
-        dc.info("Network probes skipped in read-only mode");
+        if dc.sections.is_some() {
+            dc.heading("Network");
+        }
+        dc.skipped("Network probes skipped in read-only mode");
     } else {
         check_network(&mut dc);
     }
-    print_summary(&dc);
+    if dc.sections.is_none() {
+        print_summary(&dc);
+    }
 
     if let Some(reports) = caveman_reports {
         match serde_json::to_string_pretty(&reports) {
             Ok(json) => println!("{json}"),
             Err(e) => eprintln!("Could not serialize the Caveman report: {e}"),
         }
+    }
+    dc
+}
+
+async fn check_project(dc: &mut DoctorCounters, project_path: &Path) {
+    dc.heading("Current project");
+    if TokenSave::is_initialized(project_path) {
+        dc.pass(&format!(
+            "Index found: {}",
+            crate::config::get_tokensave_dir(project_path).display()
+        ));
+        if dc.read_only {
+            if let Ok(metadata) = std::fs::metadata(project_db_path(project_path)) {
+                dc.pass(&format!("DB size: {}", format_bytes(metadata.len())));
+            } else {
+                dc.warn("Could not read project database metadata");
+            }
+            dc.skipped("Database open and compaction skipped in read-only mode");
+        } else {
+            check_database(dc, project_path).await;
+        }
+        check_hook_freshness(dc, project_path);
+    } else {
+        dc.warn(&format!(
+            "No index at {} — run `tokensave init`",
+            crate::config::get_tokensave_dir(project_path).display()
+        ));
     }
 }
 
@@ -177,15 +439,29 @@ struct AgentOverview {
 ///
 /// An agent the user never set up is not applicable: it is listed once with
 /// the command that adds it, and adds nothing to the issue or warning totals.
+#[cfg(test)]
 fn check_agents(
     dc: &mut DoctorCounters,
     all: &[Box<dyn agents::AgentIntegration>],
     hctx: &HealthcheckContext,
     installed: &[String],
 ) -> AgentOverview {
+    check_agents_cancellable(dc, all, hctx, installed, None)
+}
+
+fn check_agents_cancellable(
+    dc: &mut DoctorCounters,
+    all: &[Box<dyn agents::AgentIntegration>],
+    hctx: &HealthcheckContext,
+    installed: &[String],
+    cancelled: Option<&AtomicBool>,
+) -> AgentOverview {
     use agents::IntegrationPresence;
     let mut overview = AgentOverview::default();
     for ag in all {
+        if is_cancelled(cancelled) {
+            return overview;
+        }
         match agents::registry::doctor_presence(ag.as_ref(), &hctx.home, installed, dc.read_only) {
             IntegrationPresence::Installed => {
                 ag.healthcheck(dc, hctx);
@@ -219,7 +495,9 @@ fn check_agents(
 
 /// Print the agent integration summary (#1116).
 fn print_agent_overview(dc: &mut DoctorCounters, overview: &AgentOverview) {
-    eprintln!("\n\x1b[1mAgent integrations\x1b[0m");
+    if dc.sections.is_none() {
+        dc.heading("Agent integrations");
+    }
     if overview.installed.is_empty() && overview.leftover.is_empty() {
         dc.warn("tokensave is not installed in any agent — run `tokensave install`");
     } else if !overview.installed.is_empty() {
@@ -429,7 +707,7 @@ fn check_integrity_schedule(dc: &mut DoctorCounters, ts: &TokenSave) {
 
 /// Check binary location and version.
 fn check_binary(dc: &mut DoctorCounters) {
-    eprintln!("\x1b[1mBinary\x1b[0m");
+    dc.heading("Binary");
     if let Ok(exe) = std::env::current_exe() {
         dc.pass(&format!("Binary: {}", exe.display()));
     } else {
@@ -443,7 +721,7 @@ fn check_binary(dc: &mut DoctorCounters) {
 
 /// Check global database exists.
 fn check_global_db(dc: &mut DoctorCounters) {
-    eprintln!("\n\x1b[1mGlobal database\x1b[0m");
+    dc.heading("Global database");
     if let Some(db_path) = crate::global_db::global_db_path() {
         if db_path.exists() {
             dc.pass(&format!("Global DB: {}", db_path.display()));
@@ -475,7 +753,7 @@ use crate::index_scope::{index_size_bytes, same_directory, OVERSIZED_INDEX_BYTES
 /// remedy is a judgment call the user has to make — so this reports what is
 /// there and leaves the decision alone.
 fn check_index_scope(dc: &mut DoctorCounters, project_path: &Path) {
-    eprintln!("\n\x1b[1mIndex scope\x1b[0m");
+    dc.heading("Index scope");
     check_index_scope_with(dc, project_path, agents::home_dir().as_deref());
 }
 
@@ -573,10 +851,7 @@ async fn check_stale_stores(dc: &mut DoctorCounters) {
 /// moved or deleted here.
 fn check_state_location(dc: &mut DoctorCounters, project_path: &Path) {
     use crate::state_dir::{self, BaseSource};
-    eprintln!(
-        "
-[1mProject state location[0m"
-    );
+    dc.heading("Project state location");
     let setting = state_dir::setting();
     let label = match setting.source {
         BaseSource::Env => state_dir::STATE_DIR_ENV,
@@ -645,7 +920,7 @@ fn check_state_location(dc: &mut DoctorCounters, project_path: &Path) {
 
 /// Check user config file.
 fn check_user_config(dc: &mut DoctorCounters, config: &crate::user_config::UserConfig) {
-    eprintln!("\n\x1b[1mUser config\x1b[0m");
+    dc.heading("User config");
     if let Some(config_path) = crate::user_config::config_path() {
         if config_path.exists() {
             dc.pass(&format!("Config: {}", config_path.display()));
@@ -803,6 +1078,16 @@ fn check_hook_freshness(dc: &mut DoctorCounters, project_path: &std::path::Path)
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn an_incomplete_diagnostics_worker_is_not_a_healthy_report() {
+        let worker = tokio::spawn(std::future::pending::<DoctorReport>());
+        worker.abort();
+        let Err(error) = join_report(worker).await else {
+            panic!("an interrupted worker must not produce a report");
+        };
+        assert!(error.to_string().contains("did not complete"), "{error}");
+    }
 
     #[test]
     fn doctor_reports_each_disabled_tool_area_with_its_tools() {

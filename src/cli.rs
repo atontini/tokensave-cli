@@ -45,6 +45,12 @@ pub enum TuiView {
         #[arg(long)]
         json: bool,
     },
+    /// Inspect installation health
+    Doctor {
+        /// Print a read-only JSON snapshot without opening the dashboard
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Subcommand)]

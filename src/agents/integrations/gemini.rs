@@ -87,7 +87,7 @@ impl AgentIntegration for GeminiIntegration {
     }
 
     fn healthcheck(&self, dc: &mut DoctorCounters, ctx: &HealthcheckContext) {
-        crate::agent_note!("\n\x1b[1mGemini CLI integration\x1b[0m");
+        dc.agent_heading("Gemini CLI integration");
         doctor_check_settings(dc, &ctx.home, permissions_management_enabled(&ctx.home));
         doctor_check_prompt(dc, &ctx.home);
     }

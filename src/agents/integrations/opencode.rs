@@ -175,7 +175,7 @@ impl AgentIntegration for OpenCodeIntegration {
     }
 
     fn healthcheck(&self, dc: &mut DoctorCounters, ctx: &HealthcheckContext) {
-        crate::agent_note!("\n\x1b[1mOpenCode integration\x1b[0m");
+        dc.agent_heading("OpenCode integration");
         self.healthcheck_project(dc, ctx);
         if dc.read_only {
             doctor_check_config(dc, &ctx.home, false);

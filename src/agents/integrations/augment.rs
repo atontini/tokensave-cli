@@ -80,7 +80,7 @@ impl AgentIntegration for AugmentIntegration {
     }
 
     fn healthcheck(&self, dc: &mut DoctorCounters, ctx: &HealthcheckContext) {
-        crate::agent_note!("\n\x1b[1mAugmentCode integration\x1b[0m");
+        dc.agent_heading("AugmentCode integration");
         doctor_check_config(dc, &ctx.home);
         doctor_check_prompt(dc, &ctx.home);
     }

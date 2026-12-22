@@ -36,6 +36,7 @@ Run the interactive dashboard from the CLI.
 ```sh
 tokensave monitor
 tokensave tui status
+tokensave tui doctor
 ```
 
 Press `?` for keyboard shortcuts and `q` or `Ctrl+C` to exit. The CLI owns the
@@ -43,6 +44,10 @@ activity feed, local accounting, and `tokensave monitor --json` output.
 Status reads an existing index and shows its branches, last sync, and language
 and node-kind distributions. Use `tokensave tui status --json` for a finite
 snapshot.
+
+Doctor groups read-only installation checks and displays suggested commands
+alongside the findings. Use `tokensave tui doctor --json` for the same checks in
+machine-readable form.
 
 With TokenSave installed on `PATH`, the `tokensave-tui` executable accepts the
 full TokenSave CLI command line. It forwards commands, arguments, and global

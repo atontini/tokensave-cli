@@ -390,7 +390,7 @@ impl AgentIntegration for KiloIntegration {
     }
 
     fn healthcheck(&self, dc: &mut DoctorCounters, ctx: &HealthcheckContext) {
-        crate::agent_note!("\n\x1b[1mKilo CLI integration\x1b[0m");
+        dc.agent_heading("Kilo CLI integration");
         doctor_check_settings(dc, &ctx.home);
         doctor_check_readiness(dc, &ctx.home);
     }

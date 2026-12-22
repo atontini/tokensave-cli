@@ -123,7 +123,7 @@ impl AgentIntegration for CursorIntegration {
     }
 
     fn healthcheck(&self, dc: &mut DoctorCounters, ctx: &HealthcheckContext) {
-        crate::agent_note!("\n\x1b[1mCursor integration\x1b[0m");
+        dc.agent_heading("Cursor integration");
         doctor_check_settings(dc, &ctx.home);
         doctor_check_hooks(dc, &ctx.home);
     }
