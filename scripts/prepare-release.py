@@ -216,10 +216,18 @@ def main() -> int:
 
     # Case B — merge Unreleased sub-sections into the existing [version].
     ver = blocks[ver_idx]
-    _, unrel_subs = split_subsections(unrel["body"])
+    unrel_leading, unrel_subs = split_subsections(unrel["body"])
     ver_leading, ver_subs = split_subsections(ver["body"])
 
-    merged = 0
+    # A release can start with migration notes or bullets before its first
+    # heading. Keep those after the version's introduction, outside any
+    # category, just as a promotion to a new version would.
+    incoming = trim_trailing_blank(unrel_leading)
+    if incoming:
+        first = next(i for i, line in enumerate(incoming) if line.strip())
+        ver_leading = trim_trailing_blank(ver_leading) + [""] + incoming[first:] + [""]
+
+    merged = sum(1 for line in incoming if BULLET_RE.match(line))
     for us in unrel_subs:
         us_body = trim_trailing_blank(us["body"])
         if not us_body:
@@ -229,12 +237,9 @@ def main() -> int:
         )
         if target:
             existing = trim_trailing_blank(target["body"])
-            sep = (
-                [""]
-                if existing and existing[-1].strip()
-                else []
-            )
-            target["body"] = existing + sep + us_body + [""]
+            if existing and us_body[0].strip():
+                existing.append("")
+            target["body"] = existing + us_body + [""]
         else:
             ver_subs.append(
                 {
