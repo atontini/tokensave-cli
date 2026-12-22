@@ -72,10 +72,7 @@ fn dispatch(action: ProfileAction, scope: &Scope) -> Result<()> {
             } else {
                 report::Section::All
             };
-            let mut merged = storage::load(&scope.profile_dir()?, since_hour(window(&since)?));
-            if let Some(engine) = engine {
-                retain_engine(&mut merged, &engine)?;
-            }
+            let merged = profile::report_view::collect(scope, &since, engine.as_deref())?;
             if json {
                 println!(
                     "{}",
@@ -144,20 +141,6 @@ fn dispatch(action: ProfileAction, scope: &Scope) -> Result<()> {
         }
         ProfileAction::Reset { force } => reset(force, scope),
     }
-}
-
-fn retain_engine(
-    merged: &mut std::collections::BTreeMap<String, profile::Snapshot>,
-    engine: &str,
-) -> Result<()> {
-    if merged.is_empty() || merged.contains_key(engine) {
-        merged.retain(|name, _| name == engine);
-        return Ok(());
-    }
-    let available = merged.keys().cloned().collect::<Vec<_>>().join(", ");
-    Err(config_error(format!(
-        "no profile data for engine '{engine}'; available engines: {available}"
-    )))
 }
 
 fn enable(detailed: bool, duration: Option<&str>, scope: &Scope) -> Result<()> {
@@ -445,28 +428,6 @@ fn render_status(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn engine_filter_names_available_engines() {
-        let mut merged = std::collections::BTreeMap::from([
-            ("libsql".to_string(), profile::Snapshot::new()),
-            ("sqlite".to_string(), profile::Snapshot::new()),
-        ]);
-        let error = retain_engine(&mut merged, "libsq1").unwrap_err();
-        let message = error.to_string();
-        assert!(message.contains("no profile data for engine 'libsq1'"));
-        assert!(message.contains("available engines: libsql, sqlite"));
-    }
-
-    #[test]
-    fn engine_filter_keeps_requested_engine() {
-        let mut merged = std::collections::BTreeMap::from([
-            ("libsql".to_string(), profile::Snapshot::new()),
-            ("sqlite".to_string(), profile::Snapshot::new()),
-        ]);
-        retain_engine(&mut merged, "libsql").unwrap();
-        assert_eq!(merged.keys().collect::<Vec<_>>(), vec!["libsql"]);
-    }
 
     #[test]
     fn expiry_is_a_utc_timestamp_with_time_remaining() {

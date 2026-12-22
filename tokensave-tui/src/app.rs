@@ -19,6 +19,7 @@ use crate::doctor::{DoctorSection, DoctorView};
 use crate::gain::{GainFilter, GainOptions, GainReport, GainView};
 use crate::memory::{MemoryReport, MemoryView};
 use crate::monitor::{self, MonitorView};
+use crate::profile_report::{ProfileReport, ProfileView};
 use crate::projects::{ProjectIndex, ProjectRow, ProjectsView};
 use crate::servers::{ServerRow, ServersView};
 use crate::status::{StatusReport, StatusView};
@@ -36,7 +37,7 @@ const SECTIONS: [&str; 6] = [
     "System",
     "Settings",
 ];
-const VIEWS: [View; 13] = [
+const VIEWS: [View; 14] = [
     View::Overview,
     View::Status,
     View::Projects,
@@ -47,6 +48,7 @@ const VIEWS: [View; 13] = [
     View::Doctor,
     View::Servers,
     View::Memory,
+    View::ProfileReport,
     View::Verify,
     View::Tools,
     View::Clean,
@@ -186,6 +188,7 @@ pub enum View {
     Doctor,
     Servers,
     Memory,
+    ProfileReport,
     Verify,
     Tools,
     Clean,
@@ -197,7 +200,7 @@ impl View {
             Self::Overview | Self::Status => 0,
             Self::Projects | Self::Branches => 1,
             Self::Monitor | Self::Gain | Self::Cost => 2,
-            Self::Doctor | Self::Servers | Self::Memory | Self::Verify => 4,
+            Self::Doctor | Self::Servers | Self::Memory | Self::ProfileReport | Self::Verify => 4,
             Self::Clean | Self::Tools => 5,
         }
     }
@@ -214,6 +217,7 @@ impl View {
             Self::Doctor => "Doctor",
             Self::Servers => "Servers",
             Self::Memory => "Memory",
+            Self::ProfileReport => "Profile Report",
             Self::Verify => "Verify",
             Self::Tools => "Tools",
             Self::Clean => "Clean",
@@ -253,6 +257,8 @@ pub trait AppHost {
     fn poll_clean(&mut self, request: CleanRequest<'_>) -> Option<Result<CleanUpdate, String>>;
     /// Poll a pending index verification.
     fn poll_verify(&mut self, deep: bool) -> Option<Result<VerifyReport, String>>;
+    /// Poll the recorded profiling report.
+    fn poll_profile(&mut self) -> Option<Result<ProfileReport, String>>;
     /// Poll the catalog or an explicit tool invocation.
     fn poll_tools(&mut self, request: ToolRequest<'_>) -> Option<Result<ToolUpdate, String>>;
     /// Cancel an in-flight read-only tool invocation.
@@ -343,6 +349,14 @@ impl Navigation {
             Some(View::Doctor) => DOCTOR_SHORTCUTS,
             Some(View::Servers) => SERVERS_SHORTCUTS,
             Some(View::Memory) => MEMORY_SHORTCUTS,
+            Some(View::ProfileReport) => &[
+                "Tab  Switch cumulative time, slow calls, and bottlenecks",
+                "E  Switch engines when more than one has data",
+                "Enter  Inspect the selected operation or finding",
+                "Up / Down  Browse rows or scroll details",
+                "Esc  Return to the list",
+                "R  Reload profiling data",
+            ],
             Some(View::Verify) => VERIFY_SHORTCUTS,
             Some(View::Tools) => TOOL_SHORTCUTS,
             Some(View::Clean) => CLEAN_SHORTCUTS,
@@ -545,6 +559,7 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
             View::Doctor => "tokensave tui doctor --json",
             View::Servers => "tokensave tui servers --json",
             View::Memory => "tokensave tui memory --json",
+            View::ProfileReport => "tokensave tui profile report --json",
             View::Verify => "tokensave tui verify --json",
             View::Tools => "tokensave tui tool --json",
             View::Clean => "tokensave tui clean --json",
@@ -571,6 +586,7 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
     let mut doctor = DoctorView::default();
     let mut servers = ServersView::default();
     let mut memory = MemoryView::default();
+    let mut profile = ProfileView::default();
     let mut clean = CleanView::default();
     let mut verify = VerifyView::new(options.verify_deep);
     let mut tools = ToolView::default();
@@ -596,6 +612,9 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
         }
         if navigation.view() == Some(View::Memory) {
             dirty |= memory.poll(Instant::now(), &mut || host.poll_memory());
+        }
+        if navigation.view() == Some(View::ProfileReport) {
+            dirty |= profile.poll(|| host.poll_profile());
         }
         if navigation.view() == Some(View::Clean) {
             dirty |= clean.poll(|request| host.poll_clean(request));
@@ -647,6 +666,8 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
                         servers.render(frame, content, theme);
                     } else if navigation.view() == Some(View::Memory) {
                         memory.render(frame, content, theme);
+                    } else if navigation.view() == Some(View::ProfileReport) {
+                        profile.render(frame, content, theme);
                     } else if navigation.view() == Some(View::Clean) {
                         clean.render(frame, content, theme);
                     } else if navigation.view() == Some(View::Verify) {
@@ -774,6 +795,9 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
                 }
                 Input::PassThrough if navigation.view() == Some(View::Memory) => {
                     dirty |= memory.handle(key);
+                }
+                Input::PassThrough if navigation.view() == Some(View::ProfileReport) => {
+                    dirty |= profile.handle(key);
                 }
                 Input::PassThrough if navigation.view() == Some(View::Clean) => {
                     dirty |= clean.handle(key);

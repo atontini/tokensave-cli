@@ -43,6 +43,7 @@ tokensave tui memory
 tokensave tui clean --global
 tokensave tui verify
 tokensave tui tool
+tokensave tui profile report
 tokensave tui gain
 tokensave tui cost
 tokensave tui list
@@ -81,6 +82,10 @@ report.
 Tools searches the MCP catalog and builds input fields from each tool's schema.
 Press F5 to run a read-only tool or review an invocation that may write. Use
 `tokensave tui tool --json` to read the catalog without a terminal.
+
+Profile Report shows cumulative timings, recorded slow counts, latency
+percentiles, and bottleneck evidence. Use `tokensave tui profile report --json`
+for a finite snapshot.
 
 Gain explores daily UTC history and per-tool breakdowns from the savings ledger,
 with project/all-projects and date-range filters. Use `tokensave tui gain --json`

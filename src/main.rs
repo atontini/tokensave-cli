@@ -745,6 +745,16 @@ async fn run(cli: Cli) -> tokensave::errors::Result<()> {
         return tokensave::cost_report::write_snapshot(range).await;
     }
 
+    if let Commands::Tui {
+        view:
+            Some(cli::TuiView::Profile {
+                action: action @ cli::TuiProfileAction::Report { json: true, .. },
+            }),
+    } = &command
+    {
+        return tokensave::profile::report_view::write_snapshot(&action.options());
+    }
+
     let interactive = match &command {
         Commands::Dashboard => Some(("Dashboard", run_tui(cli::TuiView::Overview))),
         Commands::Tui { view } => {
@@ -2536,6 +2546,9 @@ fn run_tui(view: cli::TuiView) -> io::Result<()> {
         cli::TuiView::Tool { project, all, .. } => {
             return tokensave::monitor::run_app_with_tools(project.as_deref(), all);
         }
+        cli::TuiView::Profile { action } => {
+            return tokensave::monitor::run_app_with_profile(action.options());
+        }
         cli::TuiView::Clean {
             global,
             project,
@@ -2580,6 +2593,7 @@ fn run_tui(view: cli::TuiView) -> io::Result<()> {
         cli::TuiView::Memory { .. } => "tokensave tui memory --json",
         cli::TuiView::Verify { .. } => "tokensave tui verify --json",
         cli::TuiView::Tool { .. } => "tokensave tui tool --json",
+        cli::TuiView::Profile { .. } => "tokensave tui profile report --json",
         cli::TuiView::Clean { .. } => "tokensave tui clean --json",
         cli::TuiView::Gain { .. } => "tokensave tui gain --json",
         cli::TuiView::Cost { .. } => "tokensave tui cost --json",

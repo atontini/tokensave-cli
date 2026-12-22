@@ -74,6 +74,11 @@ pub enum TuiView {
         #[arg(long)]
         json: bool,
     },
+    /// Explore recorded performance profiling data
+    Profile {
+        #[command(subcommand)]
+        action: TuiProfileAction,
+    },
     /// Inspect read-only index integrity findings
     Verify {
         /// Project directory (defaults to the current project)
@@ -151,6 +156,64 @@ pub enum TuiView {
         #[arg(long)]
         json: bool,
     },
+}
+
+#[derive(Clone, Subcommand)]
+pub enum TuiProfileAction {
+    /// Inspect recorded latencies and bottlenecks
+    Report {
+        /// Read only the current repository's profiling data
+        #[arg(long)]
+        local: bool,
+        /// Window to include, e.g. 30m, 24h or 7d
+        #[arg(long, default_value = tokensave::profile::report_view::DEFAULT_WINDOW)]
+        since: String,
+        /// Only this engine (e.g. libsql)
+        #[arg(long)]
+        engine: Option<String>,
+        /// Only MCP phases and per-tool invocations
+        #[arg(long, group = "profile_section")]
+        mcp: bool,
+        /// Only database operations
+        #[arg(long, group = "profile_section")]
+        database: bool,
+        /// Only index, sync and run-size series
+        #[arg(long, group = "profile_section")]
+        indexing: bool,
+        /// Print a finite JSON snapshot
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+impl TuiProfileAction {
+    pub fn options(&self) -> tokensave::profile::report_view::Options {
+        use tokensave::profile::report::Section;
+        let Self::Report {
+            local,
+            since,
+            engine,
+            mcp,
+            database,
+            indexing,
+            ..
+        } = self;
+        let section = if *mcp {
+            Section::Mcp
+        } else if *database {
+            Section::Database
+        } else if *indexing {
+            Section::Indexing
+        } else {
+            Section::All
+        };
+        tokensave::profile::report_view::Options {
+            local: *local,
+            since: since.clone(),
+            engine: engine.clone(),
+            section,
+        }
+    }
 }
 
 #[derive(Clone, Subcommand)]

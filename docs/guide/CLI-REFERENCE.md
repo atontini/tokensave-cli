@@ -199,6 +199,18 @@ an invocation that may write. Both modes use `--project` for graph selection.
 The JSON route returns the structured MCP tool result and works in a
 headless build.
 
+Run `tokensave tui profile report` to open System → Profile Report. Use Tab
+to switch between cumulative time, slow calls, and bottlenecks. Press Enter
+to inspect a series or its evidence, `E` to switch engines when available, and
+`R` to reload. The report reads recorded profiling buckets and labels
+percentiles as histogram bounds and flags tails with low sample counts.
+
+Pass `--local`, `--since WINDOW` (default `24h`), `--engine ENGINE`, or one
+of `--mcp`, `--database`, and `--indexing` to set the report scope.
+`tokensave tui profile report --json` returns the existing report's
+`engines`, `window`, and `min_reliable_samples` fields plus `scope` and
+`bottlenecks`. The finite mode works in headless builds.
+
 Run `tokensave tui gain` to open Usage → Gain. Use `T` to cycle date ranges,
 `P` to switch between the selected project and all projects, `Tab` to switch
 tables, and `R` to reload. The same filters work with the finite

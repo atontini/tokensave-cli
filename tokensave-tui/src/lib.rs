@@ -11,6 +11,7 @@ mod doctor;
 mod gain;
 mod memory;
 mod monitor;
+mod profile_report;
 mod projects;
 mod servers;
 mod status;
@@ -33,6 +34,7 @@ pub use monitor::history::{
     HistoricalUsage, HistoryRange, HistoryReport,
 };
 pub use monitor::run;
+pub use profile_report::{ProfileEngine, ProfileFinding, ProfileReport, ProfileRow};
 pub use projects::{ProjectIndex, ProjectRow};
 pub use servers::ServerRow;
 pub use status::StatusReport;

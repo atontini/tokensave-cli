@@ -22,6 +22,7 @@ use super::live::LiveMonitor;
 use super::report::{AccountingWindow as LocalWindow, ActivityRow as LocalRow};
 use super::MonitorAction;
 use crate::accounting::parser::CoverageState as LocalCoverage;
+use crate::profile::report_view;
 
 /// Background OS thread running synchronous read-only Doctor checks outside the
 /// Tokio runtime so quitting the TUI never blocks on an in-flight file or Git
@@ -113,6 +114,7 @@ struct ReportOptions {
     clean_scope: CleanScope,
     verify_deep: bool,
     tools_all: bool,
+    profile: report_view::Options,
 }
 
 /// Open Clean with the scope provided by the CLI.
@@ -170,6 +172,23 @@ pub fn run_app_with_tools(project: Option<&str>, all: bool) -> io::Result<()> {
     )
 }
 
+/// Open the profiling report using the selected scope and filters.
+pub fn run_app_with_profile(profile: report_view::Options) -> io::Result<()> {
+    run_app_with_filters(
+        View::ProfileReport,
+        None,
+        GainFilter {
+            all: false,
+            range: crate::gain_report::DEFAULT_RANGE,
+        },
+        crate::cost_report::DEFAULT_RANGE,
+        ReportOptions {
+            profile,
+            ..ReportOptions::default()
+        },
+    )
+}
+
 fn run_app_with_filters(
     view: View,
     project: Option<&str>,
@@ -215,6 +234,8 @@ fn run_app_with_filters(
         clean_load: tokio::task::JoinSet::new(),
         verify_load: tokio::task::JoinSet::new(),
         tools_all: report_options.tools_all,
+        profile_options: report_options.profile,
+        profile_load: tokio::task::JoinSet::new(),
         tool_load: tokio::task::JoinSet::new(),
         gain_load: tokio::task::JoinSet::new(),
         gain_in_flight: None,
@@ -242,6 +263,8 @@ struct RatatuiHost {
     clean_load: tokio::task::JoinSet<crate::errors::Result<CleanUpdate>>,
     verify_load: tokio::task::JoinSet<io::Result<VerifyReport>>,
     tools_all: bool,
+    profile_options: report_view::Options,
+    profile_load: tokio::task::JoinSet<crate::errors::Result<tokensave_tui::ProfileReport>>,
     tool_load: tokio::task::JoinSet<crate::errors::Result<ToolUpdate>>,
     gain_load: tokio::task::JoinSet<crate::errors::Result<crate::gain_report::GainReport>>,
     gain_in_flight: Option<GainFilter>,
@@ -435,6 +458,20 @@ impl AppHost for RatatuiHost {
 
     fn cancel_tool_read(&mut self) {
         self.tool_load = tokio::task::JoinSet::new();
+    }
+
+    fn poll_profile(&mut self) -> Option<Result<tokensave_tui::ProfileReport, String>> {
+        if self.profile_load.is_empty() {
+            let options = self.profile_options.clone();
+            self.profile_load
+                .spawn_blocking(move || report_view::collect_tui(&options));
+        }
+        self.profile_load
+            .try_join_next()
+            .map(|result| match result {
+                Ok(result) => result.map_err(|error| error.to_string()),
+                Err(error) => Err(format!("Profile report task failed: {error}")),
+            })
     }
 
     fn poll_gain(&mut self, filter: GainFilter) -> Option<Result<GainReport, String>> {
