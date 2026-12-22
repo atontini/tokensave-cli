@@ -106,3 +106,22 @@ class PrepareReleaseTest(unittest.TestCase):
         _, body = self.promote("### Fixed\n\n- Example:\n\n      ```bash", existing)
         self.assertEqual(self.changelog.read_text(encoding="utf-8").count("## [8.0.0]"), 1)
         self.assertIn("- Example:", body)
+
+    def test_deeper_closing_fence_does_not_hide_the_release(self):
+        existing = "## [8.0.0] - 2026-12-18\n\n### Fixed\n\n- Old.\n"
+        entry = "### Fixed\n\n- Run:\n\n  ```bash\n  tokensave status\n    ```"
+        self.promote(entry, existing)
+        self.assertEqual(self.changelog.read_text(encoding="utf-8").count("## [8.0.0]"), 1)
+
+    def test_heading_in_a_comment_does_not_split_it(self):
+        comment = "<!--\n### Migration notes\n-->"
+        existing = "## [8.0.0] - 2026-12-18\n\n### Added\n\n- Old.\n\n### Migration notes\n\n- Reindex.\n"
+        _, body = self.promote(f"### Added\n\n- New.\n\n{comment}", existing)
+        self.assertIn(comment, body)
+        self.assertLess(body.index("-->"), body.index("- Reindex."))
+
+    def test_two_line_link_reference_is_not_content(self):
+        text = "# Changelog\n\n## [Unreleased]\n\n[upgrade]:\n  https://example.com\n"
+        self.changelog.write_text(text, encoding="utf-8")
+        self.run_script()
+        self.assertEqual(self.changelog.read_text(encoding="utf-8"), text)

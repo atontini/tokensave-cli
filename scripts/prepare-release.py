@@ -57,28 +57,40 @@ GITHUB_URL = "https://github.com/tokensave-dev/tokensave-cli"
 
 VERSION_HEADER_RE = re.compile(r"^## \[([^\]]+)\](?:\s+-\s+(.+))?\s*$")
 SUBSECTION_RE = re.compile(r"^### (\S.*?)\s*$")
-LINK_REF_RE = re.compile(r"^\s*\[[^\]]+\]:\s")
+LINK_REF_RE = re.compile(r"^ {0,3}\[[^\]]+\]:[ \t]*\n?[ \t]*\S.*$", re.MULTILINE)
+FENCE_RE = re.compile(r"^( *)(`{3,}|~{3,})(.*)$")
 BULLET_RE = re.compile(r"^\s*([-*]|\d+\.)\s+")
 
 
 def with_fence_state(lines: list[str]):
-    """Yield (line, in_code) so a `#` line in a code block is no heading.
+    """Yield (line, hidden) so a `#` line in code or a comment is no heading.
 
-    A marker indented four or more spaces is code or nested in a list. Neither
-    can hold a heading at the start of a line.
+    An opening marker indented four or more spaces is code or nested in a list.
+    Neither can hold a heading at the start of a line. A closing marker may be
+    up to three spaces deeper than its opening one.
     """
-    fence = ""
+    fence, indent, in_comment = "", 0, False
     for line in lines:
-        m = re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", line)
-        if not m:
-            yield line, bool(fence)
+        if in_comment:
+            in_comment = "-->" not in line
+            yield line, True
             continue
-        marker, rest = m.groups()
-        yield line, True
-        if not fence:
-            fence = marker
-        elif marker.startswith(fence) and not rest.strip():
-            fence = ""
+        m = FENCE_RE.match(line)
+        if fence:
+            yield line, True
+            if (
+                m
+                and len(m.group(1)) <= indent + 3
+                and m.group(2).startswith(fence)
+                and not m.group(3).strip()
+            ):
+                fence = ""
+        elif m and len(m.group(1)) <= 3:
+            indent, fence = len(m.group(1)), m.group(2)
+            yield line, True
+        else:
+            in_comment = line.lstrip().startswith("<!--") and "-->" not in line
+            yield line, in_comment
 
 
 def read_cargo_version() -> str:
@@ -172,9 +184,9 @@ def block_has_content(body: list[str]) -> bool:
     Link references at the end of the file belong to its last block and are
     not content.
     """
+    text = LINK_REF_RE.sub("", "\n".join(body))
     return any(
-        line.strip() and not SUBSECTION_RE.match(line) and not LINK_REF_RE.match(line)
-        for line in body
+        line.strip() and not SUBSECTION_RE.match(line) for line in text.split("\n")
     )
 
 
