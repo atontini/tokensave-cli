@@ -9,6 +9,7 @@ mod dashboard;
 mod discover;
 mod display;
 mod doctor;
+mod explore;
 mod gain;
 mod memory;
 mod monitor;
@@ -31,6 +32,10 @@ pub use cost::{
 pub use dashboard::overview_destinations;
 pub use discover::{DiscoverExclusion, DiscoverOpportunity, DiscoverReport};
 pub use doctor::{CheckStatus, DoctorCheck, DoctorSection};
+pub use explore::{
+    ExploreDetail, ExploreFailure, ExploreIndex, ExplorePoll, ExploreRequest, ExploreRow,
+    ExploreRows, ExploreUpdate,
+};
 pub use gain::{GainFilter, GainOptions, GainReport, GainRow};
 pub use memory::{MemoryReport, MemoryRow};
 pub use monitor::history::{

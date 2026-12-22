@@ -297,6 +297,10 @@ fn diagnostic_config_root(command: Option<&Commands>) -> std::path::PathBuf {
         Some(Commands::Tui {
             view: Some(cli::TuiView::Status { path, .. } | cli::TuiView::Gain { project: path, .. }),
         }) => path.clone(),
+        Some(Commands::Explore(options))
+        | Some(Commands::Tui {
+            view: Some(cli::TuiView::Explore(options)),
+        }) => options.project.clone(),
         Some(Commands::GraphifyExport { project, .. }) => project.clone(),
         _ => None,
     };
@@ -305,6 +309,9 @@ fn diagnostic_config_root(command: Option<&Commands>) -> std::path::PathBuf {
 
 async fn run(cli: Cli) -> tokensave::errors::Result<()> {
     let command = match cli.command {
+        Some(Commands::Explore(options)) => Commands::Tui {
+            view: Some(cli::TuiView::Explore(options)),
+        },
         Some(cmd) => cmd,
         None => return commands::handle_no_command().await,
     };
@@ -764,6 +771,18 @@ async fn run(cli: Cli) -> tokensave::errors::Result<()> {
     } = &command
     {
         return tokensave::discover_report::write_snapshot(since).await;
+    }
+
+    if let Commands::Tui {
+        view: Some(cli::TuiView::Explore(options @ cli::ExploreArgs { json: true, .. })),
+    } = &command
+    {
+        return tokensave::explore_report::write_snapshot(
+            options.project.clone(),
+            options.branch.as_deref(),
+            options.query.as_deref().unwrap_or_default(),
+        )
+        .await;
     }
 
     let interactive = match &command {
@@ -2463,7 +2482,10 @@ async fn run(cli: Cli) -> tokensave::errors::Result<()> {
         } => {
             commands::handle_gain(all, history, by_tool, &range, json).await?;
         }
-        Commands::Dashboard { .. } | Commands::Tui { .. } | Commands::Monitor { .. } => {
+        Commands::Dashboard { .. }
+        | Commands::Explore(_)
+        | Commands::Tui { .. }
+        | Commands::Monitor { .. } => {
             unreachable!(
                 "interactive and snapshot commands are dispatched before startup maintenance"
             )
@@ -2557,6 +2579,13 @@ fn run_tui(view: cli::TuiView) -> io::Result<()> {
         cli::TuiView::Tool { project, all, .. } => {
             return tokensave::monitor::run_app_with_tools(project.as_deref(), all);
         }
+        cli::TuiView::Explore(options) => {
+            return tokensave::monitor::run_app_with_explore(
+                options.project.as_deref(),
+                options.branch,
+                options.query,
+            );
+        }
         cli::TuiView::Discover { since, .. } => {
             return tokensave::monitor::run_app_with_discover(&since);
         }
@@ -2613,6 +2642,7 @@ fn run_tui(view: cli::TuiView) -> io::Result<()> {
         cli::TuiView::Tool { .. } => "tokensave tui tool --json",
         cli::TuiView::Discover { .. } => "tokensave tui discover --json",
         cli::TuiView::VulnReachability { .. } => "tokensave tui vuln-reachability --json",
+        cli::TuiView::Explore(_) => "tokensave tui explore --json QUERY",
         cli::TuiView::Profile { .. } => "tokensave tui profile report --json",
         cli::TuiView::Clean { .. } => "tokensave tui clean --json",
         cli::TuiView::Gain { .. } => "tokensave tui gain --json",

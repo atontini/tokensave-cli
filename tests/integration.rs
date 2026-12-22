@@ -85,6 +85,7 @@ mod edge_provenance_output_test;
 mod edit_containment_test;
 mod elixir_extraction_test;
 mod env_var_namespace_test;
+mod explore_test;
 mod extract_worker_test;
 mod extraction_test;
 mod field_sites_counts_test;

@@ -49,6 +49,7 @@ tokensave cost --by-agent          # Cost grouped by supported agent
 tokensave cost --by-model          # Cost grouped by model
 tokensave cost --by-task           # Cost grouped by task category
 tokensave cost --export json|csv   # Export cost data
+tokensave explore [--project PATH] [--branch NAME] [QUERY] [--json]  # Browse an existing index
 tokensave discover [--since RANGE] [--json]  # Navigation turns a tokensave query could have served (default: 30d)
 tokensave gain [--all] [--range R] [--json]   # Tokens saved by MCP calls (default: this project, 30d)
 tokensave gain --history           # Tokens saved per day
@@ -223,6 +224,25 @@ of `--mcp`, `--database`, and `--indexing` to set the report scope.
 `tokensave tui profile report --json` returns the existing report's
 `engines`, `window`, and `min_reliable_samples` fields plus `scope` and
 `bottlenecks`. The finite mode works in headless builds.
+
+Run `tokensave tui explore [--project PATH] [--branch NAME] [QUERY]` to open
+Intelligence → Explore. `tokensave explore` accepts the same options. Explore
+opens an existing read-only index. It uses the project and branch last
+selected in Projects or Branches when you open it from the shell.
+
+Press `/` to edit the search query and Enter to submit it. Tab cycles through
+Results, Callers, Callees, Impact, and Dead code. Use Up/Down to select a row,
+Enter to open details or follow a relationship, and Esc or Backspace to go
+back. Press `R` to reload. The details show indexed complexity, edge
+provenance, and unresolved call sites that name the symbol as a candidate.
+Source previews require matching indexed content. Dead-code rows are
+candidates because the graph cannot observe all dynamic uses.
+
+Pass `--json QUERY` for a finite report that also works without Ratatui. It
+contains the served index context, up to 50 search matches, and the top
+match's details, direct callers, direct callees, and incoming impact up to
+two hops. Relationship lists show up to 50 rows each and indicate row
+truncation.
 
 Run `tokensave tui discover` to open Intelligence → Discover. Browse recorded
 Claude Code navigation turns and the TokenSave queries that could have served
