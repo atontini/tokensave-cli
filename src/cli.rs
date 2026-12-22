@@ -52,6 +52,9 @@ pub enum TuiView {
     Status {
         /// Project directory (defaults to the current project)
         path: Option<String>,
+        /// Read this tracked branch's index instead of the checkout's
+        #[arg(long, requires = "json")]
+        branch: Option<String>,
         /// Print a read-only JSON snapshot without opening the dashboard
         #[arg(long)]
         json: bool,
@@ -755,7 +758,11 @@ pub enum Commands {
         json: bool,
     },
     /// Open the unified dashboard
-    Dashboard,
+    Dashboard {
+        /// Print the Overview data as JSON without opening the dashboard
+        #[arg(long)]
+        json: bool,
+    },
     /// Open the interactive TokenSave application
     Tui {
         #[command(subcommand)]

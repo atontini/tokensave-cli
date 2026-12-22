@@ -23,6 +23,7 @@ pub use clean::{CleanOutcome, CleanPreview, CleanRequest, CleanUpdate};
 pub use cost::{
     CostAgentRow, CostBucket, CostCoverageState, CostModelRow, CostOptions, CostReport, CostTaskRow,
 };
+pub use dashboard::overview_destinations;
 pub use doctor::{CheckStatus, DoctorCheck, DoctorSection};
 pub use gain::{GainFilter, GainOptions, GainReport, GainRow};
 pub use memory::{MemoryReport, MemoryRow};

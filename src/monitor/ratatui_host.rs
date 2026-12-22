@@ -183,10 +183,10 @@ struct RatatuiHost {
     status_index: Option<ProjectIndex>,
     projects_load:
         tokio::task::JoinSet<crate::errors::Result<Vec<crate::projects_report::ProjectRow>>>,
-    branches_load: tokio::task::JoinSet<BranchReport>,
+    branches_load: tokio::task::JoinSet<crate::errors::Result<BranchReport>>,
     branches_project: Option<PathBuf>,
     doctor_load: Option<DoctorLoad>,
-    servers_load: tokio::task::JoinSet<Vec<ServerRow>>,
+    servers_load: tokio::task::JoinSet<io::Result<Vec<ServerRow>>>,
     memory_load: tokio::task::JoinSet<io::Result<crate::memory_report::MemoryReport>>,
     clean_scope: CleanScope,
     clean_load: tokio::task::JoinSet<crate::errors::Result<CleanUpdate>>,
@@ -258,12 +258,15 @@ impl AppHost for RatatuiHost {
             self.branches_load.spawn(async move {
                 let root =
                     selected.unwrap_or_else(|| crate::config::resolve_path_with_discovery(initial));
-                crate::branches_report::collect_project(&root).into_tui(root)
+                Ok(crate::branches_report::collect_project(&root)?.into_tui(root))
             });
         }
         self.branches_load
             .try_join_next()
-            .map(|result| result.map_err(|error| format!("Branch inventory task failed: {error}")))
+            .map(|result| match result {
+                Ok(result) => result.map_err(|error| error.to_string()),
+                Err(error) => Err(format!("Branch inventory task failed: {error}")),
+            })
     }
 
     fn poll_doctor(&mut self) -> Option<Result<Vec<DoctorSection>, String>> {
@@ -272,8 +275,8 @@ impl AppHost for RatatuiHost {
 
     fn poll_servers(&mut self) -> Option<Result<Vec<ServerRow>, String>> {
         if self.servers_load.is_empty() {
-            self.servers_load.spawn(async {
-                crate::servers::list()
+            self.servers_load.spawn_blocking(|| {
+                Ok(crate::servers_report::collect()?
                     .into_iter()
                     .map(|entry| ServerRow {
                         pid: entry.pid,
@@ -282,12 +285,15 @@ impl AppHost for RatatuiHost {
                         index: entry.db_path,
                         version: entry.version,
                     })
-                    .collect()
+                    .collect())
             });
         }
         self.servers_load
             .try_join_next()
-            .map(|result| result.map_err(|error| format!("Server inventory task failed: {error}")))
+            .map(|result| match result {
+                Ok(result) => result.map_err(|error| error.to_string()),
+                Err(error) => Err(format!("Server inventory task failed: {error}")),
+            })
     }
 
     fn poll_memory(&mut self) -> Option<Result<MemoryReport, String>> {
