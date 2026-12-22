@@ -187,7 +187,8 @@ project. Switching views leaves Git and the indexes untouched.
 project root, checkout and default branches, project sync state, and tracked
 branches. A branch's `index_bytes` covers its database file. Null means the
 size could not be read. `last_sync_unix_seconds` is the recorded UTC timestamp
-or null when unavailable.
+or null when unavailable. Unreadable branch metadata is an error in the view
+and the snapshot, not an empty branch list.
 
 `tokensave wipe --all` uses the displayed global database to look up tracked
 projects. After you confirm with `go!`, it wipes those project indexes and

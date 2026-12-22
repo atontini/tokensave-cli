@@ -131,6 +131,24 @@ async fn status_json_reads_the_requested_branch_instead_of_the_checkout() {
 }
 
 #[test]
+fn branch_list_reports_unusable_metadata() {
+    let project = tempdir().unwrap();
+    let home = tempdir().unwrap();
+    let state = tokensave::config::get_tokensave_dir(project.path());
+    std::fs::create_dir_all(&state).unwrap();
+    std::fs::write(state.join("branch-meta.json"), "{ not json").unwrap();
+    let path = project.path().to_str().unwrap();
+    let output = run(
+        project.path(),
+        home.path(),
+        &["tui", "branch", "list", "--path", path, "--json"],
+    );
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("Could not read the branch metadata"));
+}
+
+#[test]
 fn missing_index_and_noninteractive_entry_leave_the_project_untouched() {
     let project = tempdir().unwrap();
     let home = tempdir().unwrap();
