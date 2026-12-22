@@ -158,9 +158,10 @@ Run `tokensave tui servers` to open System → Servers. Use the arrow keys to
 select a local MCP server and `Enter` to inspect its PID, version, project, open
 index and start time. Press `Esc` to return to the list and `R` to refresh.
 The inventory checks process identity through the local registry. It does not
-probe server responsiveness. Both entry points prune stale registry entries.
-`tokensave tui servers --json` returns the same finite report as
-`tokensave servers --json` in any build.
+probe server responsiveness. `tokensave tui servers --json` returns the same
+finite report as `tokensave servers --json` in any build. The view and its
+snapshot leave stale registry entries in place, and `tokensave servers` prunes
+them.
 
 Run `tokensave tui gain` to open Usage → Gain. Use `T` to cycle date ranges,
 `P` to switch between the selected project and all projects, `Tab` to switch

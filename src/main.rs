@@ -673,8 +673,7 @@ async fn run(cli: Cli) -> tokensave::errors::Result<()> {
         view: Some(cli::TuiView::Servers { json: true }),
     } = &command
     {
-        commands::handle_servers(true);
-        return Ok(());
+        return tokensave::servers_report::write_snapshot();
     }
     if let Commands::Tui {
         view: Some(cli::TuiView::Doctor { json: true }),

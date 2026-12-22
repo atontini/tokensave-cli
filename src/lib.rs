@@ -80,6 +80,7 @@ pub use tokensave_core::resolution;
 pub use tokensave_core::runtime_telemetry;
 pub use tokensave_core::search_fallback;
 pub use tokensave_core::servers;
+pub mod servers_report;
 pub use tokensave_core::state_dir;
 pub mod status_report;
 pub use tokensave_core::sync;
