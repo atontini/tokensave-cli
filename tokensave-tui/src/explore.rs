@@ -177,6 +177,18 @@ impl ExploreView {
         self.invalidate();
     }
 
+    /// Record the open symbol and its list position for Backspace.
+    fn remember(&mut self, panel: Panel, selected: usize) {
+        if self.history.len() == constants::HISTORY_LIMIT {
+            self.history.pop_front();
+        }
+        self.history.push_back(HistoryEntry {
+            id: self.focus.take(),
+            panel,
+            selected,
+        });
+    }
+
     fn request(&self) -> Option<ExploreRequest> {
         if self.failure.is_some() {
             return None;
@@ -281,14 +293,21 @@ impl ExploreView {
             KeyCode::Char('/') => self.edit = Some(self.query.clone()),
             KeyCode::Char('r' | 'R') => self.reload(),
             KeyCode::Tab | KeyCode::BackTab if self.index.is_some() => {
+                let left = (self.panel, self.selected);
                 self.panel = self.panel.cycle(key.code == KeyCode::BackTab);
-                self.selected = if self.panel == Panel::Results {
-                    self.result_selected
-                } else {
-                    0
-                };
+                self.selected = 0;
                 self.detail_scroll = None;
                 self.invalidate();
+                if self.panel == Panel::Results {
+                    self.selected = self.result_selected;
+                    let id = self.row().map(|row| row.id.clone());
+                    // The details must describe the highlighted result.
+                    // Backspace still returns to the symbol that was open.
+                    if id != self.focus {
+                        self.remember(left.0, left.1);
+                        self.set_focus(id);
+                    }
+                }
             }
             KeyCode::Enter if self.panel == Panel::Results && self.focus.is_some() => {
                 self.detail_scroll = Some(0);
@@ -296,14 +315,7 @@ impl ExploreView {
             KeyCode::Enter if self.detail_scroll.is_none() => {
                 let Some(row) = self.row() else { return false };
                 let id = row.id.clone();
-                if self.history.len() == constants::HISTORY_LIMIT {
-                    self.history.pop_front();
-                }
-                self.history.push_back(HistoryEntry {
-                    id: self.focus.take(),
-                    panel: self.panel,
-                    selected: self.selected,
-                });
+                self.remember(self.panel, self.selected);
                 if self.panel == Panel::DeadCode {
                     self.panel = Panel::Callers;
                 }
@@ -715,6 +727,44 @@ mod tests {
         let wide = draw(&mut view, 120);
         assert!(wide.contains("Dynamic use is outside graph coverage"));
         assert!(wide.contains("> unused"));
+    }
+
+    #[test]
+    fn returning_to_results_shows_the_highlighted_result() {
+        let mut view = ExploreView::new(Some("sample".into()));
+        load(
+            &mut view,
+            ExploreRequest::Search("sample".into()),
+            matches(vec![row("sample")]),
+        );
+        load(
+            &mut view,
+            ExploreRequest::Focus("sample".into()),
+            detail("sample"),
+        );
+        key(&mut view, KeyCode::Tab);
+        key(&mut view, KeyCode::Enter);
+        load(
+            &mut view,
+            ExploreRequest::Focus("caller".into()),
+            detail("caller"),
+        );
+        key(&mut view, KeyCode::BackTab);
+        load(
+            &mut view,
+            ExploreRequest::Focus("sample".into()),
+            detail("sample"),
+        );
+        let screen = draw(&mut view, 120);
+        assert!(screen.contains("> sample"));
+        assert!(screen.contains("fn sample()"));
+        key(&mut view, KeyCode::Backspace);
+        load(
+            &mut view,
+            ExploreRequest::Focus("caller".into()),
+            detail("caller"),
+        );
+        assert!(draw(&mut view, 120).contains("fn caller()"));
     }
 
     #[test]

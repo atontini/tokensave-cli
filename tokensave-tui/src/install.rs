@@ -10,6 +10,8 @@ use crate::theme::Theme;
 
 mod constants {
     pub(super) const DETAIL_PANEL_WIDTH: u16 = 92;
+    /// A heading, two lines of the review and the controls.
+    pub(super) const REVIEW_HEIGHT: u16 = 4;
 }
 
 pub(crate) const SHORTCUTS: &[&str] = &[
@@ -149,6 +151,8 @@ enum Step {
         changes: Vec<InstallChange>,
         lines: Vec<String>,
         offset: u16,
+        /// Whether the last frame had room for the review.
+        shown: bool,
     },
     Applying {
         project: Option<String>,
@@ -239,14 +243,14 @@ impl InstallView {
         if key.kind == KeyEventKind::Release {
             return false;
         }
-        if let Step::Confirming { offset, .. } = &mut self.step {
+        if let Step::Confirming { offset, shown, .. } = &mut self.step {
             let plain = !key
                 .modifiers
                 .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
             match key.code {
                 KeyCode::Up => *offset = offset.saturating_sub(1),
                 KeyCode::Down => *offset = offset.saturating_add(1),
-                KeyCode::Char('y' | 'Y') if plain && key.kind == KeyEventKind::Press => {
+                KeyCode::Char('y' | 'Y') if plain && *shown && key.kind == KeyEventKind::Press => {
                     if let Step::Confirming {
                         project, changes, ..
                     } = std::mem::replace(&mut self.step, Step::Browsing)
@@ -340,6 +344,7 @@ impl InstallView {
                 })
                 .collect(),
             offset: 0,
+            shown: false,
         };
         true
     }
@@ -365,12 +370,18 @@ impl InstallView {
                 );
                 frame.render_widget(Paragraph::new(text).wrap(Wrap { trim: true }), body);
             }
+            Step::Confirming { shown, .. } if area.height < constants::REVIEW_HEIGHT => {
+                *shown = false;
+                frame.render_widget(Paragraph::new("Enlarge the terminal to review"), body);
+            }
             Step::Confirming {
                 changes,
                 lines,
                 offset,
+                shown,
                 ..
             } => {
+                *shown = true;
                 heading = Line::styled(
                     format!("Apply these {} changes?", changes.len()),
                     theme.warning(),
@@ -807,6 +818,13 @@ mod tests {
             assert!(review.contains(expected), "{expected}\n{review}");
         }
         assert!(!review.contains("Gamma"));
+
+        // Nothing can be confirmed while the review is not on the screen.
+        assert!(screen(&mut view, 100, 3).contains("Enlarge the terminal"));
+        press(&mut view, KeyCode::Char('y'));
+        assert!(!view.is_applying() && !view.is_modal());
+        press(&mut view, KeyCode::Enter);
+        screen(&mut view, 100, 24);
         press(&mut view, KeyCode::Char('y'));
         assert!(view.is_applying());
         assert!(!press(&mut view, KeyCode::Esc));
@@ -865,6 +883,7 @@ mod tests {
         assert_eq!(view.marks, [None; 3]);
         press(&mut view, KeyCode::Char(' '));
         press(&mut view, KeyCode::Enter);
+        screen(&mut view, 80, 10);
         press(&mut view, KeyCode::Char('Y'));
         assert!(view.poll(|request| {
             assert!(matches!(

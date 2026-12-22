@@ -243,6 +243,13 @@ fn load_omp_profile_registry_from(path: &Path) -> Result<OmpProfileRegistry> {
             agent_dirs: Vec::new(),
         });
     }
+    // Reading a named pipe would block.
+    if !path.is_file() {
+        return Err(omp_registry_error(format!(
+            "at {} is not a regular file",
+            path.display()
+        )));
+    }
     let contents = std::fs::read_to_string(path).map_err(|error| {
         omp_registry_error(format!("could not read {}: {error}", path.display()))
     })?;

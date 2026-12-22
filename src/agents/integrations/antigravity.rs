@@ -558,6 +558,10 @@ enum ConfigReadOutcome {
 }
 
 fn inspect_mcp_config(path: &Path) -> ConfigReadOutcome {
+    // Reading a named pipe would block.
+    if path.exists() && !path.is_file() {
+        return ConfigReadOutcome::ReadError(io::Error::other("not a regular file"));
+    }
     let contents = match std::fs::read_to_string(path) {
         Ok(contents) => contents,
         Err(err) if err.kind() == io::ErrorKind::NotFound => return ConfigReadOutcome::Missing,

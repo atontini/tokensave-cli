@@ -9,7 +9,8 @@ use std::path::{Path, PathBuf};
 /// Use this for **read-only** paths (healthcheck, `has_tokensave`, etc.).
 /// For install/edit paths, use [`load_json_file_strict`] instead.
 pub fn load_json_file(path: &Path) -> serde_json::Value {
-    if path.exists() {
+    // Reading a named pipe would block.
+    if path.is_file() {
         let contents = std::fs::read_to_string(path).unwrap_or_default();
         serde_json::from_str(&contents).unwrap_or_else(|_| serde_json::json!({}))
     } else {
@@ -506,6 +507,10 @@ pub fn parse_jsonc(input: &str) -> serde_json::Value {
 /// Use this for **read-only** paths. For install/edit paths, use
 /// [`load_jsonc_file_strict`] instead.
 pub fn load_jsonc_file(path: &Path) -> serde_json::Value {
+    // Reading a named pipe would block.
+    if !path.is_file() {
+        return serde_json::json!({});
+    }
     let Ok(contents) = std::fs::read_to_string(path) else {
         return serde_json::json!({});
     };
@@ -751,6 +756,12 @@ pub fn copilot_jetbrains_dir(home: &Path) -> PathBuf {
 pub fn load_toml_file(path: &Path) -> crate::errors::Result<toml::Value> {
     if !path.exists() {
         return Ok(toml::Value::Table(toml::map::Map::new()));
+    }
+    // Reading a named pipe would block.
+    if !path.is_file() {
+        return Err(TokenSaveError::Config {
+            message: format!("{} is not a regular file", path.display()),
+        });
     }
     let contents = std::fs::read_to_string(path).map_err(|e| TokenSaveError::Config {
         message: format!("failed to read {}: {e}", path.display()),
