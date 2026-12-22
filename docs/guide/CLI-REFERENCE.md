@@ -136,7 +136,8 @@ the checks find issues.
 Run `tokensave tui gain` to open Usage → Gain. Use `T` to cycle date ranges,
 `P` to switch between the selected project and all projects, `Tab` to switch
 tables, and `R` to reload. The same filters work with the finite
-`tokensave tui gain --json` snapshot. [Savings ledger and Gain options](TOKEN-TRACKING.md#savings-ledger)
+`tokensave tui gain --json` snapshot. A ledger that cannot be read is an error,
+not a report of zero savings. [Savings ledger and Gain options](TOKEN-TRACKING.md#savings-ledger)
 
 `tokensave wipe --all` uses the displayed global database to look up tracked
 projects. After you confirm with `go!`, it wipes those project indexes and
