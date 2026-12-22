@@ -133,7 +133,8 @@ view's scope.
 `tokensave tui doctor --json` returns one report in any build. The report
 includes issue and warning counts and diagnostic sections whose checks have
 `status` and `message` fields. A completed report exits successfully even when
-the checks find issues.
+the checks find issues. If the checks cannot complete, the command prints no
+report and exits with an error.
 
 Run `tokensave tui gain` to open Usage → Gain. Use `T` to cycle date ranges,
 `P` to switch between the selected project and all projects, `Tab` to switch
