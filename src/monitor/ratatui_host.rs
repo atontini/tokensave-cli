@@ -682,6 +682,10 @@ impl AppHost for RatatuiHost {
         request: tokensave_tui::ExploreRequest,
         served_branch: Option<&str>,
     ) -> tokensave_tui::ExplorePoll {
+        if self.explore_generation != generation {
+            // Drop an obsolete read so that it cannot delay this one.
+            self.explore_load = tokio::task::JoinSet::new();
+        }
         if self.explore_load.is_empty() {
             let index = self.status_index.clone();
             let project = self.project.clone();
