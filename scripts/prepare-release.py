@@ -62,6 +62,8 @@ LINK_REF_RE = re.compile(
     r"""^\ {0,3}\[[^\]]+\]:[ \t]*\n?[ \t]*(<[^>\n]*>|\S+)([ \t]+["'(].*)?[ \t]*$""",
     re.MULTILINE,
 )
+# A comment block, up to the end of the text when it is not closed.
+COMMENT_RE = re.compile(r"^ {0,3}<!--.*?(?:-->|\Z)", re.MULTILINE | re.DOTALL)
 COMMENT_START_RE = re.compile(r"^ {0,3}<!--")
 FENCE_RE = re.compile(r"^( *)(`{3,}|~{3,})(.*)$")
 BULLET_RE = re.compile(r"^\s*([-*]|\d+\.)\s+")
@@ -186,10 +188,11 @@ def rebuild_body(leading: list[str], subs: list[dict]) -> list[str]:
 def block_has_content(body: list[str]) -> bool:
     """True when the block has entries or prose, not only empty headings.
 
-    Link references at the end of the file belong to its last block and are
-    not content.
+    A comment, such as a placeholder for new entries, is not content. Link
+    references at the end of the file belong to its last block and are not
+    content either.
     """
-    text = LINK_REF_RE.sub("", "\n".join(body))
+    text = LINK_REF_RE.sub("", COMMENT_RE.sub("", "\n".join(body)))
     return any(
         line.strip() and not SUBSECTION_RE.match(line) for line in text.split("\n")
     )

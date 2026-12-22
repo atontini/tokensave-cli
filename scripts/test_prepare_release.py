@@ -120,6 +120,13 @@ class PrepareReleaseTest(unittest.TestCase):
         self.assertIn(comment, body)
         self.assertLess(body.index("-->"), body.index("- Reindex."))
 
+    def test_comment_is_not_content(self):
+        for body in ("<!-- Add notes here -->", "<!--\nAdd notes\n- here\n-->\n\n### Fixed"):
+            text = f"# Changelog\n\n## [Unreleased]\n\n{body}\n\n## [7.0.0]\n\nOld.\n"
+            self.changelog.write_text(text, encoding="utf-8")
+            self.assertIn("nothing to do", self.run_script())
+            self.assertEqual(self.changelog.read_text(encoding="utf-8"), text)
+
     def test_two_line_link_reference_is_not_content(self):
         text = "# Changelog\n\n## [Unreleased]\n\n[upgrade]:\n  https://example.com\n"
         self.changelog.write_text(text, encoding="utf-8")
