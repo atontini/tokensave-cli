@@ -682,7 +682,7 @@ impl AppHost for RatatuiHost {
             };
             self.bench_load = Some(match request {
                 BenchRequest::Plan => Load::plan(selection),
-                BenchRequest::Run(tasks) => Load::run(selection, tasks),
+                BenchRequest::Run(plan) => Load::run(selection, plan),
             });
         }
         let update = self.bench_load.as_ref()?.poll();

@@ -130,3 +130,23 @@ async fn tui_json_matches_bench_without_changing_the_index() {
     assert!(String::from_utf8_lossy(&missing.stderr).contains("tokensave init"));
     assert!(std::fs::read_dir(&empty).unwrap().next().is_none());
 }
+
+#[cfg(unix)]
+#[test]
+fn a_named_pipe_counts_as_unreadable_instead_of_blocking() {
+    let tmp = TempDir::new().unwrap();
+    let status = std::process::Command::new("mkfifo")
+        .arg(tmp.path().join("a.rs"))
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let measured = measure_baseline(tmp.path(), &["a.rs".to_string()], 1);
+        sender.send(measured.unreadable_files).ok();
+    });
+    let unreadable = receiver
+        .recv_timeout(std::time::Duration::from_secs(20))
+        .expect("the baseline must not wait for a pipe");
+    assert_eq!(unreadable, 1);
+}

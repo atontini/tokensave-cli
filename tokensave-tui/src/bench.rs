@@ -63,8 +63,8 @@ pub struct BenchTotals {
 
 pub enum BenchRequest<'a> {
     Plan,
-    /// Run exactly the tasks that the plan showed.
-    Run(&'a [String]),
+    /// Run exactly what the plan showed.
+    Run(&'a BenchPlan),
 }
 
 pub enum BenchUpdate {
@@ -118,7 +118,7 @@ impl BenchView {
                         state: RunState::Running,
                         ..
                     }),
-                ) => BenchRequest::Run(&plan.tasks),
+                ) => BenchRequest::Run(plan),
                 _ => return changed,
             };
             let Some(update) = load(request) else {
@@ -548,7 +548,9 @@ mod tests {
     fn deliver(view: &mut BenchView, updates: Vec<BenchUpdate>) {
         let mut updates = updates.into_iter();
         assert!(view.poll(|request| {
-            assert!(matches!(request, BenchRequest::Run([a, b]) if a == "find a" && b == "find b"));
+            assert!(
+                matches!(request, BenchRequest::Run(plan) if plan.tasks == ["find a", "find b"])
+            );
             updates.next()
         }));
         assert!(updates.next().is_none());

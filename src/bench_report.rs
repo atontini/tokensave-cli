@@ -47,7 +47,7 @@ pub(crate) mod presentation {
 
     use super::load_queries;
     use crate::bench::{self, AggregateReport, BenchOptions, Query, QueryProgress};
-    use crate::errors::Result;
+    use crate::errors::{Result, TokenSaveError};
     use crate::tokensave::TokenSave;
 
     /// The index and query set selected when the view was opened.
@@ -83,14 +83,16 @@ pub(crate) mod presentation {
         }
 
         /// Run the queries that the view showed.
-        pub(crate) fn run(selection: Selection, tasks: &[String]) -> Self {
-            let queries: Vec<_> = tasks
+        pub(crate) fn run(selection: Selection, plan: &BenchPlan) -> Self {
+            let branch = plan.branch.clone();
+            let queries: Vec<_> = plan
+                .tasks
                 .iter()
                 .map(|task| Query { task: task.clone() })
                 .collect();
             Self::spawn(|updates| async move {
                 let progress = updates.clone();
-                let update = match run(selection, &queries, progress).await {
+                let update = match run(selection, branch.as_deref(), &queries, progress).await {
                     Ok(()) => BenchUpdate::Finished,
                     Err(error) => BenchUpdate::Failed(error.to_string()),
                 };
@@ -128,7 +130,10 @@ pub(crate) mod presentation {
         Ok(BenchPlan {
             project: selection.root.display().to_string(),
             branch: graph.serving_branch().map(str::to_owned),
-            warning: graph.fallback_warning().map(str::to_owned),
+            warning: graph.fallback_warning().map(str::to_owned).or_else(|| {
+                let checkout = crate::branch::current_branch(&selection.root);
+                checkout_warning(selection.branch.as_deref(), checkout.as_deref())
+            }),
             query_set: selection
                 .queries
                 .unwrap_or_else(|| "Built-in default set".to_owned()),
@@ -137,12 +142,30 @@ pub(crate) mod presentation {
         })
     }
 
+    /// The baseline reads the checked-out files, whichever index is selected.
+    fn checkout_warning(selected: Option<&str>, checkout: Option<&str>) -> Option<String> {
+        let selected = selected?;
+        (checkout != Some(selected)).then(|| {
+            format!(
+                "The index is for {selected}, but file sizes come from the checked-out files ({}). \
+                 Savings mix both.",
+                checkout.unwrap_or("no branch")
+            )
+        })
+    }
+
     async fn run(
         selection: Selection,
+        planned_branch: Option<&str>,
         queries: &[Query],
         updates: Sender<BenchUpdate>,
     ) -> Result<()> {
         let graph = TokenSave::open_read_only(&selection.root, selection.branch.as_deref()).await?;
+        if graph.serving_branch() != planned_branch {
+            return Err(TokenSaveError::Config {
+                message: "The served branch changed. Press R to reload.".to_owned(),
+            });
+        }
         let options = BenchOptions {
             max_nodes: selection.max_nodes,
             ..BenchOptions::default()
@@ -179,6 +202,52 @@ pub(crate) mod presentation {
                 context_tokens: aggregate.total_context_tokens,
                 mean_savings_percent: aggregate.mean_savings_pct,
             }
+        }
+    }
+
+    #[cfg(test)]
+    #[allow(clippy::unwrap_used)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn a_selected_index_of_another_branch_is_announced() {
+            assert_eq!(checkout_warning(None, Some("main")), None);
+            assert_eq!(checkout_warning(Some("main"), Some("main")), None);
+            let warning = checkout_warning(Some("feature"), Some("main")).unwrap();
+            assert!(warning.contains("feature") && warning.contains("(main)"));
+            assert!(checkout_warning(Some("feature"), None).is_some());
+        }
+
+        #[tokio::test]
+        async fn a_run_refuses_an_index_other_than_the_planned_one() {
+            let directory = tempfile::tempdir().unwrap();
+            std::fs::write(directory.path().join("a.rs"), "pub fn hello() {}\n").unwrap();
+            let graph = TokenSave::init(directory.path()).await.unwrap();
+            graph.checkpoint().await.unwrap();
+            drop(graph);
+            let selection = Selection {
+                root: directory.path().to_owned(),
+                branch: None,
+                queries: None,
+                max_nodes: 5,
+            };
+            let shown = plan(selection.clone()).await.unwrap();
+            let (sender, updates) = std::sync::mpsc::channel();
+            let error = run(selection.clone(), Some("elsewhere"), &[], sender.clone())
+                .await
+                .unwrap_err();
+            assert!(error.to_string().contains("Press R to reload"));
+            let queries = [Query {
+                task: "find hello".to_owned(),
+            }];
+            run(selection, shown.branch.as_deref(), &queries, sender)
+                .await
+                .unwrap();
+            assert!(matches!(
+                updates.try_recv(),
+                Ok(BenchUpdate::Completed { .. })
+            ));
         }
     }
 }

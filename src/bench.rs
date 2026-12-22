@@ -139,7 +139,9 @@ pub fn measure_baseline(
     };
     for path in referenced_files {
         let full = project_root.join(path);
-        if let Ok(bytes) = std::fs::read(&full) {
+        // Reading a named pipe would block.
+        let bytes = full.is_file().then(|| std::fs::read(&full).ok()).flatten();
+        if let Some(bytes) = bytes {
             baseline.tokens += (bytes.len() / 4) as u64;
         } else {
             baseline.unreadable_files += 1;

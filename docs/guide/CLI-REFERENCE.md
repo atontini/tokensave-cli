@@ -287,7 +287,8 @@ view is open. Escape cancels it.
 Run `tokensave tui bench [--path PATH] [--queries FILE] [--max-nodes N]` to
 open Intelligence → Bench. It shows the project, query set, and settings, and
 starts only when you press Enter or `S`. Completed queries appear as they
-finish. Escape cancels the run and keeps the finished rows, marked as partial.
+finish. The run continues while another view is open. Escape cancels it and
+keeps the finished rows, marked as partial.
 
 `S` runs the same queries again and compares them with the previous complete
 run of the session. Runs are not saved. Rows marked `!` have a caveat in their
@@ -297,7 +298,8 @@ is a retrieval proxy, not an end-to-end evaluation, and does not measure
 correctness.
 
 `tokensave tui bench --json` runs once and prints the same report as
-`tokensave bench --json`. It needs an existing index, which it opens read-only.
+`tokensave bench --json`. It needs an existing index, which it opens
+read-only. Without `--path`, it also finds the project from a subdirectory.
 
 Run `tokensave tui discover` to open Intelligence → Discover. Browse recorded
 Claude Code navigation turns and the TokenSave queries that could have served
