@@ -209,6 +209,20 @@ tokensave-mcp's `AGENTS.md` carries the reverse rule.
   wide rendering, terminal restoration and CLI behavior with and without
   `tui` as applicable to the change.
 
+### Website screenshots
+
+Keep the [Screenshots page](https://tokensave.dev/screenshots/) aligned with
+the current Ratatui CLI. When a CLI change adds, removes, or materially changes
+a Ratatui view, its invocation, or its key interactions, open and link a companion
+pull request in [the website repository](https://github.com/tokensave-dev/tokensave-dev.github.io).
+Add, update, or remove the affected gallery entries, including the captures,
+accessible descriptions, commands, shortcuts, and documentation links.
+
+Capture the actual interface from an identified CLI revision with reproducible,
+sanitized demo data. State the version or preview status and coordinate
+publication with the CLI change. Check the gallery's coverage and version labels
+when a preview becomes part of a stable release.
+
 ## Keeping agent guidance current
 
 Treat `AGENTS.md` on the original repository's `main` branch
