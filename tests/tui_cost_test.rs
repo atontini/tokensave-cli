@@ -242,10 +242,22 @@ async fn tui_cost_separates_estimated_reported_and_credits_across_ranges() {
     assert_eq!(copilot_agent["credits"], constants::COPILOT_NANO_AIU);
     assert_eq!(copilot_agent["credit_unit"], "nano_aiu");
 
-    // Removing the local Augment directory hides its cached subagent spend.
+    let charted_usd = |report: &Value| -> f64 {
+        report["buckets"]
+            .as_array()
+            .expect("buckets")
+            .iter()
+            .filter_map(|bucket| bucket["reported_cost_usd"].as_f64())
+            .sum()
+    };
+    assert_eq!(charted_usd(&lifetime), 2.0);
+
+    // Removing the local Augment directory hides its cached subagent spend,
+    // including from the chart that still holds Pi's reported spend.
     fs::remove_dir_all(home.path().join(".augment")).expect("remove augment dir");
     let after_removal = tui_cost_json(&home, &["--range", "lifetime"]);
     assert_eq!(after_removal["totals"]["reported_cost_usd"], 0.75);
+    assert_eq!(charted_usd(&after_removal), 0.75);
     let augment_agent = after_removal["by_agent"]
         .as_array()
         .expect("by_agent")
