@@ -20,6 +20,7 @@ mod terminal;
 mod theme;
 mod tools;
 mod verify;
+mod vuln_reachability;
 
 pub use app::{AppHost, AppOptions, View, run_app};
 pub use branches::{BranchReport, BranchRow};
@@ -43,6 +44,9 @@ pub use servers::ServerRow;
 pub use status::StatusReport;
 pub use tools::{ToolCatalog, ToolEntry, ToolField, ToolOutput, ToolRequest, ToolUpdate};
 pub use verify::{VerifyFinding, VerifyReport};
+pub use vuln_reachability::{
+    VulnCounts, VulnFinding, VulnReachabilityReport, VulnRequest, VulnVerdict,
+};
 
 /// Live activity and accounting supplied by the monitor host.
 pub trait Activity {

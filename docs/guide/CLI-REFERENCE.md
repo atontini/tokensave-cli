@@ -237,6 +237,22 @@ use previously recorded turns. Run `tokensave discover` to import new local
 sessions. The report shows how many replaceable turns have recorded tool-result
 sizes and estimates recoverable input tokens from those measured turns.
 
+Run `tokensave tui vuln-reachability [PATH]` to open Intelligence →
+Vulnerabilities for an indexed project. The view is offline by default and
+combines cached OSV advisory snapshots with indexed imports and calls. Pass
+`--online` to query OSV on the first load only. Inside the view, press `O` and
+confirm with `Y` to send declared dependency package names and versions to OSV
+(any other key cancels), `R` to reload cached data offline, `F` to cycle
+verdict filters, `/` to filter by advisory or package, Enter to inspect a
+finding, and Esc to cancel a check, leave details, or clear filters. The view
+states that `unknown` is not safe and `not reachable` reflects static evidence
+only, and distinguishes unavailable advisory data from a snapshot with no
+matching advisories.
+
+`tokensave tui vuln-reachability [PATH] [--online] --json` outputs the same JSON
+report as `tokensave vuln-reachability` and works without Ratatui.
+[Dependency advisory reachability](#dependency-advisory-reachability)
+
 Run `tokensave tui gain` to open Usage → Gain. Use `T` to cycle date ranges,
 `P` to switch between the selected project and all projects, `Tab` to switch
 tables, and `R` to reload. The same filters work with the finite

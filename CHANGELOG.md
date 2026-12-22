@@ -7,6 +7,10 @@ and this project uses [maintenance-based versioning](TOKENSAVE-VERSIONING.md), n
 
 ## [Unreleased]
 
+### Added
+
+- Browse dependency advisory reachability in Ratatui with `tokensave tui vuln-reachability [PATH] [--online] [--json]` under Intelligence → Vulnerabilities, with offline-by-default cache loading, explicit `O`/`Y` confirmation before querying OSV, verdict and advisory/package filtering, call-path details, and headless `--json` parity with `tokensave vuln-reachability` (Refs #1444).
+
 ### Fixed
 
 - Claude Code's managed rules and SessionStart hook now use callable TokenSave MCP names. When TokenSave MCP can query the project, the rules direct Claude to start code research with TokenSave and include TokenSave guidance in requested Explore agents. The rules stay within their 1,381-byte limit. To refresh an existing installation, run `tokensave install --agent claude` (add `--local` for a project install) and start a new Claude Code session. (Refs tokensave-dev/tokensave-benchmarks#3)

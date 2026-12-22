@@ -243,6 +243,7 @@ mod tui_cost_test;
 mod tui_profile_test;
 mod tui_status_test;
 mod tui_tool_test;
+mod tui_vuln_reachability_test;
 mod types_test;
 mod typescript_extraction_test;
 mod uninstall_test;

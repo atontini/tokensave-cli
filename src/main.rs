@@ -342,20 +342,17 @@ async fn run(cli: Cli) -> tokensave::errors::Result<()> {
         process::exit(report.exit_code());
     }
 
-    if let Commands::VulnReachability { path, online } = &command {
-        let root = tokensave::config::resolve_path_with_discovery(path.clone());
-        // Preflight initialization before an online run is allowed to open
-        // the writable project cache.
-        let read_only = TokenSave::open_read_only(&root, None).await?;
-        let project = if *online {
-            drop(read_only);
-            TokenSave::open(&root).await?
-        } else {
-            read_only
-        };
-        let report = tokensave::vulnerability::check(&project, *online).await?;
-        println!("{}", serde_json::to_string_pretty(&report)?);
-        return Ok(());
+    if let Commands::VulnReachability { path, online }
+    | Commands::Tui {
+        view:
+            Some(cli::TuiView::VulnReachability {
+                path,
+                online,
+                json: true,
+            }),
+    } = &command
+    {
+        return tokensave::vuln_reachability_report::write_snapshot(path.clone(), *online).await;
     }
 
     if let Commands::Install {
@@ -2563,6 +2560,9 @@ fn run_tui(view: cli::TuiView) -> io::Result<()> {
         cli::TuiView::Discover { since, .. } => {
             return tokensave::monitor::run_app_with_discover(&since);
         }
+        cli::TuiView::VulnReachability { path, online, .. } => {
+            return tokensave::monitor::run_app_with_vuln_reachability(path.as_deref(), online);
+        }
         cli::TuiView::Profile { action } => {
             return tokensave::monitor::run_app_with_profile(action.options());
         }
@@ -2612,6 +2612,7 @@ fn run_tui(view: cli::TuiView) -> io::Result<()> {
         cli::TuiView::Verify { .. } => "tokensave tui verify --json",
         cli::TuiView::Tool { .. } => "tokensave tui tool --json",
         cli::TuiView::Discover { .. } => "tokensave tui discover --json",
+        cli::TuiView::VulnReachability { .. } => "tokensave tui vuln-reachability --json",
         cli::TuiView::Profile { .. } => "tokensave tui profile report --json",
         cli::TuiView::Clean { .. } => "tokensave tui clean --json",
         cli::TuiView::Gain { .. } => "tokensave tui gain --json",

@@ -91,6 +91,17 @@ pub enum TuiView {
         #[arg(long)]
         json: bool,
     },
+    /// Browse dependency advisory reachability findings
+    VulnReachability {
+        /// Project directory (defaults to the current project)
+        path: Option<String>,
+        /// Send declared dependency package names and versions to OSV if the cache needs a refresh
+        #[arg(long)]
+        online: bool,
+        /// Print a finite JSON report without opening the dashboard
+        #[arg(long)]
+        json: bool,
+    },
     /// Inspect read-only index integrity findings
     Verify {
         /// Project directory (defaults to the current project)
