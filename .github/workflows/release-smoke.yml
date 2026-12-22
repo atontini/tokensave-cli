@@ -32,7 +32,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-22.04, ubuntu-22.04-arm, macos-latest, windows-latest, windows-11-arm]
+        runner:
+          - ubuntu-22.04
+          - ubuntu-22.04-arm
+          # Keep Apple Silicon coverage for release validation while using the
+          # Intel runner pool for pull requests.
+          - ${{ github.event_name == 'pull_request' && 'macos-15-intel' || 'macos-latest' }}
+          - windows-latest
+          - windows-11-arm
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 70
     steps:

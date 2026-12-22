@@ -52,7 +52,9 @@ async fn tui_clean_previews_and_removes_only_the_confirmed_subset() {
     let active = normalize_project_key(&active);
     let preview = json(&run(home.path(), &args));
     assert!(preview["project"].is_null());
-    assert_eq!(preview["eligible"], serde_json::json!([first, second]));
+    let mut expected_eligible = [&first, &second];
+    expected_eligible.sort_unstable();
+    assert_eq!(preview["eligible"], serde_json::json!(expected_eligible));
 
     let unconfirmed = run(home.path(), &["--json", "--global", "--select", &first]);
     assert!(!unconfirmed.status.success());
@@ -86,6 +88,9 @@ async fn tui_clean_previews_and_removes_only_the_confirmed_subset() {
         serde_json::json!([second])
     );
     let mut remaining = GlobalDb::read_project_paths(&registry).await.unwrap();
-    remaining.sort();
-    assert_eq!(remaining, [active, second]);
+    remaining.sort_unstable();
+    // On Windows an existing path can canonicalize differently from a missing path.
+    let mut expected_remaining = [active, second];
+    expected_remaining.sort_unstable();
+    assert_eq!(remaining, expected_remaining);
 }
