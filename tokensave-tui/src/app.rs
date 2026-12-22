@@ -489,7 +489,8 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
     if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
         let snapshot = match initial_view {
             View::Status => "tokensave tui status --json",
-            View::Overview | View::Projects => "tokensave tui list --json",
+            View::Overview => "tokensave dashboard --json",
+            View::Projects => "tokensave tui list --json",
             View::Branches => "tokensave tui branch list --json",
             View::Doctor => "tokensave tui doctor --json",
             View::Servers => "tokensave tui servers --json",
