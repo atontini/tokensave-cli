@@ -414,6 +414,7 @@ fn run_app_with_filters(
         install_load: tokio::task::JoinSet::new(),
         quality_options: report_options.quality_options,
         quality_load: tokio::task::JoinSet::new(),
+        install_running: std::sync::Arc::default(),
         verify_load: tokio::task::JoinSet::new(),
         tools_all: report_options.tools_all,
         profile_options: report_options.profile,
@@ -451,6 +452,7 @@ struct RatatuiHost {
     install_load: tokio::task::JoinSet<crate::errors::Result<InstallUpdate>>,
     quality_options: crate::quality_diff::QualityOptions,
     quality_load: tokio::task::JoinSet<crate::errors::Result<QualityUpdate>>,
+    install_running: std::sync::Arc<tokio::sync::Mutex<()>>,
     verify_load: tokio::task::JoinSet<io::Result<VerifyReport>>,
     tools_all: bool,
     profile_options: report_view::Options,
@@ -673,10 +675,12 @@ impl AppHost for RatatuiHost {
                 InstallRequest::Apply { project, changes } => {
                     let project = project.map(str::to_owned);
                     let changes = changes.to_vec();
+                    let running = std::sync::Arc::clone(&self.install_running);
                     self.install_load.spawn(async move {
                         let executable = std::env::current_exe()?;
                         let results =
-                            presentation::apply(&executable, project.as_deref(), changes).await;
+                            presentation::apply(&executable, project.as_deref(), changes, &running)
+                                .await;
                         Ok(InstallUpdate::Applied(results))
                     });
                 }
@@ -757,6 +761,10 @@ impl AppHost for RatatuiHost {
         request: tokensave_tui::ExploreRequest,
         served_branch: Option<&str>,
     ) -> tokensave_tui::ExplorePoll {
+        if self.explore_generation != generation {
+            // Drop an obsolete read so that it cannot delay this one.
+            self.explore_load = tokio::task::JoinSet::new();
+        }
         if self.explore_load.is_empty() {
             let index = self.status_index.clone();
             let project = self.project.clone();

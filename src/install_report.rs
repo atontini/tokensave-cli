@@ -9,6 +9,9 @@ use crate::agents::uninstall::{Finding, UninstallPlan};
 use crate::agents::{self, AgentIntegration, InstallContext, InstallScope};
 use crate::errors::{Result, TokenSaveError};
 
+/// The plan label of an entry that holds only the server registration.
+const MCP_LABEL: &str = "MCP server";
+
 /// Whether `TokenSave` is set up for an agent in the reported scope.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -65,7 +68,12 @@ pub fn collect(home: &Path, scope: &InstallScope) -> Inventory {
         scope: scope.clone(),
         force_permission_style: false,
     };
-    let registered = agents::uninstall::registered_agents(home);
+    // Only the global scope is tracked, so a project does not need the search.
+    let registered = if context.is_local() {
+        Vec::new()
+    } else {
+        agents::uninstall::registered_agents(home)
+    };
     Inventory {
         scope: if context.is_local() {
             "project"
@@ -98,6 +106,10 @@ fn entry(
     let mut mcp = false;
     let supported = !local || agent.supports_local();
     if supported {
+        let base = match &context.scope {
+            InstallScope::Local { project_path } => project_path,
+            InstallScope::Global => &context.home,
+        };
         let mut plan = UninstallPlan::for_scope(&context.scope);
         plan.plan_agent(agent, context);
         let prefix = format!("{} / ", agent.name());
@@ -109,12 +121,18 @@ fn entry(
             // A kept entry without a path is a registration the user has
             // customized, so the integration is present.
             mcp |= label.contains("MCP")
-                && (has_content || (path.is_none() && matches!(finding, Finding::Kept(_))));
+                && match path {
+                    // Some entries cover more than the server, so their
+                    // content alone does not prove a registration.
+                    Some(path) => has_content && (label == MCP_LABEL || holds_server(path)),
+                    None => matches!(finding, Finding::Kept(_)),
+                };
             if let Finding::Kept(reason) | Finding::Failed(reason) = finding {
                 let place = path.map_or_else(String::new, |path| format!(" ({})", path.display()));
                 notes.push(format!("{label}{place}: {reason}"));
             }
             if let Some(path) = path {
+                notes.extend(link_note(path, base));
                 files.push(ManagedFile {
                     label: label.to_owned(),
                     path: path.display().to_string(),
@@ -127,9 +145,14 @@ fn entry(
             }
         }
     }
+    if !local && id == "claude" {
+        if let Ok(directory) = std::env::current_dir() {
+            notes.extend(claude_project_notes(&directory));
+        }
+    }
     let state = if !supported {
         State::Unsupported
-    } else if mcp || (!local && registered.iter().any(|known| known == id)) {
+    } else if mcp || registered.iter().any(|known| known == id) {
         State::Installed
     } else if unreadable {
         State::Unknown
@@ -153,6 +176,65 @@ fn entry(
         files,
         notes,
     }
+}
+
+/// Whether a JSON configuration registers `TokenSave` as an MCP server.
+fn holds_server(path: &Path) -> bool {
+    let mut config = agents::load_jsonc_file(path);
+    [&["mcpServers"][..], &["mcp"], &["mcp", "servers"]]
+        .iter()
+        .any(|keys| agents::uninstall::remove_mcp(&mut config, keys))
+}
+
+/// Name the real file when a link leads out of its usual place, because
+/// installers write through links.
+fn link_note(path: &Path, base: &Path) -> Option<String> {
+    let expected = base
+        .canonicalize()
+        .ok()?
+        .join(path.strip_prefix(base).ok()?);
+    let target = match agents::resolve_symlink_target(path) {
+        Ok(target) => target,
+        Err(error) => return Some(error),
+    };
+    // The file may not exist yet, so resolve its nearest existing directory.
+    let actual = target.ancestors().find_map(|ancestor| {
+        let rest = target.strip_prefix(ancestor).ok()?;
+        let mut actual = ancestor.canonicalize().ok()?;
+        actual.extend(rest);
+        Some(actual)
+    })?;
+    (actual != expected).then(|| {
+        format!(
+            "{} leads to {}. Changes are written there.",
+            path.display(),
+            actual.display()
+        )
+    })
+}
+
+/// A global Claude Code install removes `TokenSave` from the configuration of
+/// the current directory, which no global path mentions.
+fn claude_project_notes(directory: &Path) -> Vec<String> {
+    [
+        directory.join(".mcp.json"),
+        directory.join(".claude").join("settings.local.json"),
+    ]
+    .into_iter()
+    .filter(|path| {
+        let config = agents::load_jsonc_file(path);
+        config.pointer("/mcpServers/tokensave").is_some()
+            || config["enabledMcpjsonServers"]
+                .as_array()
+                .is_some_and(|servers| servers.iter().any(|name| name == "tokensave"))
+    })
+    .map(|path| {
+        format!(
+            "A global install also removes TokenSave from {}, and deletes the file if nothing else is left.",
+            path.display()
+        )
+    })
+    .collect()
 }
 
 fn scope(local: bool) -> Result<InstallScope> {
@@ -185,6 +267,7 @@ pub fn write_snapshot(local: bool) -> Result<()> {
 pub(crate) mod presentation {
     use std::path::Path;
     use std::process::Stdio;
+    use std::sync::Arc;
     use std::time::Duration;
 
     use tokensave_tui::{
@@ -192,6 +275,7 @@ pub(crate) mod presentation {
         InstallResult, InstallState,
     };
     use tokio::process::Command;
+    use tokio::sync::Mutex;
 
     use super::{collect_current, State};
     use crate::errors::Result;
@@ -238,7 +322,8 @@ pub(crate) mod presentation {
     }
 
     /// Apply the reviewed changes in order, one agent at a time. `project`
-    /// selects the project scope; `None` is the global scope.
+    /// selects the project scope; `None` is the global scope. `running` stays
+    /// locked while a command runs, so that a later batch cannot overlap it.
     ///
     /// Each change runs the existing command in a child process with captured
     /// output, so installers cannot draw over the terminal view and a failure
@@ -247,14 +332,23 @@ pub(crate) mod presentation {
         executable: &Path,
         project: Option<&str>,
         changes: Vec<InstallChange>,
+        running: &Arc<Mutex<()>>,
     ) -> Vec<InstallResult> {
-        apply_with_timeout(executable, project, changes, constants::AGENT_TIMEOUT).await
+        apply_with_timeout(
+            executable,
+            project,
+            changes,
+            running,
+            constants::AGENT_TIMEOUT,
+        )
+        .await
     }
 
     async fn apply_with_timeout(
         executable: &Path,
         project: Option<&str>,
         changes: Vec<InstallChange>,
+        running: &Arc<Mutex<()>>,
         timeout: Duration,
     ) -> Vec<InstallResult> {
         let mut results = Vec::with_capacity(changes.len());
@@ -263,7 +357,7 @@ pub(crate) mod presentation {
             let (outcome, output) = if blocked {
                 (InstallOutcome::NotStarted, Vec::new())
             } else {
-                run(executable, project, &change, timeout).await
+                run(executable, project, &change, running, timeout).await
             };
             // A command that is still running may hold or rewrite shared
             // configuration, so nothing else may start next to it.
@@ -281,8 +375,18 @@ pub(crate) mod presentation {
         executable: &Path,
         project: Option<&str>,
         change: &InstallChange,
+        running: &Arc<Mutex<()>>,
         timeout: Duration,
     ) -> (InstallOutcome, Vec<String>) {
+        let Ok(guard) = Arc::clone(running).try_lock_owned() else {
+            return (
+                InstallOutcome::NotStarted,
+                vec![
+                    "An earlier change is still running. Try again when it has finished."
+                        .to_owned(),
+                ],
+            );
+        };
         let mut command = Command::new(executable);
         match change.action {
             InstallAction::Install | InstallAction::Reinstall => {
@@ -298,13 +402,23 @@ pub(crate) mod presentation {
         // Not killed on timeout: stopping an installer halfway through a write
         // could leave the agent's configuration incomplete.
         command.stdin(Stdio::null()).kill_on_drop(false);
-        match tokio::time::timeout(timeout, command.output()).await {
-            Err(_) => (InstallOutcome::StillRunning, Vec::new()),
-            Ok(Err(error)) => (
+        // The task holds the guard until the command ends, even past the limit.
+        let task = tokio::spawn(async move {
+            let output = command.output().await;
+            drop(guard);
+            output
+        });
+        let finished = match tokio::time::timeout(timeout, task).await {
+            Err(_) => return (InstallOutcome::StillRunning, Vec::new()),
+            Ok(Ok(output)) => output,
+            Ok(Err(error)) => Err(std::io::Error::other(error)),
+        };
+        match finished {
+            Err(error) => (
                 InstallOutcome::Failed,
                 vec![format!("could not start the command: {error}")],
             ),
-            Ok(Ok(output)) => {
+            Ok(output) => {
                 let outcome = if output.status.success() {
                     InstallOutcome::Applied
                 } else {
@@ -392,6 +506,7 @@ pub(crate) mod presentation {
                 name: id.to_owned(),
                 action,
             };
+            let running = Arc::default();
             let results = apply_with_timeout(
                 &program,
                 project.to_str(),
@@ -401,6 +516,7 @@ pub(crate) mod presentation {
                     change("stuck", InstallAction::Reinstall),
                     change("later", InstallAction::Install),
                 ],
+                &running,
                 Duration::from_secs(1),
             )
             .await;
@@ -420,6 +536,16 @@ pub(crate) mod presentation {
             assert_eq!(results[0].output[1], "cannot write");
             assert!(results[1].output[0]
                 .ends_with("project: uninstall --agent fine --keep-git-hooks --local"));
+
+            let next = || vec![change("fine", InstallAction::Install)];
+            let limit = Duration::from_secs(1);
+            let overlapping =
+                apply_with_timeout(&program, project.to_str(), next(), &running, limit).await;
+            assert_eq!(overlapping[0].outcome, InstallOutcome::NotStarted);
+            drop(running.lock().await);
+            let afterwards =
+                apply_with_timeout(&program, project.to_str(), next(), &running, limit).await;
+            assert_eq!(afterwards[0].outcome, InstallOutcome::Applied);
         }
     }
 }
