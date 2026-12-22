@@ -35,6 +35,12 @@ fn unavailable() -> TokenSaveError {
     }
 }
 
+fn unreadable(error: impl std::fmt::Display) -> TokenSaveError {
+    TokenSaveError::Config {
+        message: format!("Could not read the TokenSave savings ledger: {error}"),
+    }
+}
+
 pub(crate) async fn collect(project: Option<String>, all: bool, range: &str) -> Result<GainReport> {
     let project = (!all).then(|| {
         crate::config::resolve_path_with_discovery(project)
@@ -46,8 +52,14 @@ pub(crate) async fn collect(project: Option<String>, all: bool, range: &str) -> 
     let ledger_present = path.try_exists()?;
     let (mut history, mut by_tool) = if ledger_present {
         let ledger = GlobalDb::open_at(&path).await.ok_or_else(unavailable)?;
-        let history = ledger.savings_history(project.as_deref(), since).await;
-        let by_tool = ledger.savings_by_tool(project.as_deref(), since).await;
+        let history = ledger
+            .try_savings_history(project.as_deref(), since)
+            .await
+            .map_err(unreadable)?;
+        let by_tool = ledger
+            .try_savings_by_tool(project.as_deref(), since)
+            .await
+            .map_err(unreadable)?;
         (history, by_tool)
     } else {
         (Vec::new(), Vec::new())
