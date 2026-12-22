@@ -71,6 +71,65 @@ async fn status_json_matches_existing_index_statistics() {
     );
 }
 
+#[tokio::test]
+async fn status_json_reads_the_requested_branch_instead_of_the_checkout() {
+    let project = tempdir().unwrap();
+    let home = tempdir().unwrap();
+    let root = project.path();
+    let git = |args: &[&str]| {
+        let output = Command::new("git")
+            .args(args)
+            .current_dir(root)
+            .output()
+            .expect("run git");
+        assert!(output.status.success(), "{args:?}: {output:?}");
+    };
+    git(&["init", "-b", "main"]);
+    std::fs::write(root.join("lib.rs"), "pub fn on_main() {}\n").unwrap();
+    let graph = TokenSave::init(root).await.unwrap();
+    graph.index_all().await.unwrap();
+    let main_db = graph.db_path();
+    drop(graph);
+
+    // Track a copy of the index, then grow only the default branch's index.
+    let state = tokensave::config::get_tokensave_dir(root);
+    std::fs::copy(&main_db, state.join("feature.db")).unwrap();
+    std::fs::write(root.join("extra.rs"), "pub fn extra() {}\n").unwrap();
+    let graph = TokenSave::open(root).await.unwrap();
+    graph.index_all().await.unwrap();
+    drop(graph);
+    let mut meta = BranchMeta::new("main");
+    meta.add_branch("feature", "feature.db", "main");
+    save_branch_meta(&state, &meta).unwrap();
+
+    let status = |args: &[&str]| {
+        let mut command = vec!["tui", "status", "--json"];
+        command.extend(args);
+        run(root, home.path(), &command)
+    };
+    let snapshot = |args: &[&str]| -> Value {
+        let output = status(args);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        serde_json::from_slice(&output.stdout).unwrap()
+    };
+    let checkout = snapshot(&[]);
+    assert_eq!(checkout["index_branch"], "main");
+    assert_eq!(checkout["file_count"], 2);
+    let feature = snapshot(&["--branch", "feature"]);
+    assert_eq!(feature["checkout_branch"], "main");
+    assert_eq!(feature["index_branch"], "feature");
+    assert_eq!(feature["file_count"], 1);
+
+    let untracked = status(&["--branch", "absent"]);
+    assert!(!untracked.status.success());
+    assert!(untracked.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&untracked.stderr).contains("'absent' is not tracked"));
+}
+
 #[test]
 fn missing_index_and_noninteractive_entry_leave_the_project_untouched() {
     let project = tempdir().unwrap();

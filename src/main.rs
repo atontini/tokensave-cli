@@ -647,10 +647,15 @@ async fn run(cli: Cli) -> tokensave::errors::Result<()> {
         return tokensave::projects_report::write_snapshot().await;
     }
     if let Commands::Tui {
-        view: Some(cli::TuiView::Status { path, json: true }),
+        view:
+            Some(cli::TuiView::Status {
+                path,
+                branch,
+                json: true,
+            }),
     } = &command
     {
-        return tokensave::status_report::write_snapshot(path.clone()).await;
+        return tokensave::status_report::write_snapshot(path.clone(), branch.as_deref()).await;
     }
     if let Commands::Tui {
         view: Some(cli::TuiView::Doctor { json: true }),
