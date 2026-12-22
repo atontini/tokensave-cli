@@ -378,6 +378,7 @@ fn run_app_with_filters(
         clean_scope: report_options.clean_scope,
         clean_load: tokio::task::JoinSet::new(),
         install_load: tokio::task::JoinSet::new(),
+        install_running: std::sync::Arc::default(),
         verify_load: tokio::task::JoinSet::new(),
         tools_all: report_options.tools_all,
         profile_options: report_options.profile,
@@ -413,6 +414,7 @@ struct RatatuiHost {
     clean_scope: CleanScope,
     clean_load: tokio::task::JoinSet<crate::errors::Result<CleanUpdate>>,
     install_load: tokio::task::JoinSet<crate::errors::Result<InstallUpdate>>,
+    install_running: std::sync::Arc<tokio::sync::Mutex<()>>,
     verify_load: tokio::task::JoinSet<io::Result<VerifyReport>>,
     tools_all: bool,
     profile_options: report_view::Options,
@@ -594,10 +596,12 @@ impl AppHost for RatatuiHost {
                 InstallRequest::Apply { project, changes } => {
                     let project = project.map(str::to_owned);
                     let changes = changes.to_vec();
+                    let running = std::sync::Arc::clone(&self.install_running);
                     self.install_load.spawn(async move {
                         let executable = std::env::current_exe()?;
                         let results =
-                            presentation::apply(&executable, project.as_deref(), changes).await;
+                            presentation::apply(&executable, project.as_deref(), changes, &running)
+                                .await;
                         Ok(InstallUpdate::Applied(results))
                     });
                 }

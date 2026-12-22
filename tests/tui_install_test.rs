@@ -198,3 +198,109 @@ fn inventory_follows_installs_and_removals_in_each_scope() {
         }
     }
 }
+
+fn notes(entry: &Value) -> String {
+    entry["notes"].to_string()
+}
+
+#[test]
+fn a_global_claude_install_announces_its_project_cleanup() {
+    let fixture = Fixture::new();
+    let config = fixture.project.join(".mcp.json");
+    let before = fixture.inventory(false);
+    assert!(!notes(agent(&before, "claude")).contains("also removes"));
+    std::fs::write(
+        &config,
+        r#"{"mcpServers":{"tokensave":{"command":"tokensave","args":["serve"]}}}"#,
+    )
+    .expect("project configuration");
+    let report = fixture.inventory(false);
+    let noted = notes(agent(&report, "claude"));
+    assert!(
+        noted.contains("also removes TokenSave from") && noted.contains(".mcp.json"),
+        "{noted}"
+    );
+    let output = fixture.run(&["install", "--agent", "claude", "--git-hook", "no"]);
+    assert!(output.status.success());
+    assert!(!config.exists());
+}
+
+#[test]
+fn an_instructions_reference_alone_is_not_an_installed_server() {
+    let fixture = Fixture::new();
+    let output = fixture.run(&[
+        "install",
+        "--agent",
+        "opencode",
+        "--git-hook",
+        "no",
+        "--local",
+    ]);
+    assert!(output.status.success());
+    let config = fixture.project.join("opencode.json");
+    let mut contents: Value =
+        serde_json::from_slice(&std::fs::read(&config).expect("OpenCode configuration"))
+            .expect("OpenCode JSON");
+    assert!(contents["instructions"].is_array(), "{contents}");
+    contents.as_object_mut().expect("object").remove("mcp");
+    std::fs::write(&config, contents.to_string()).expect("configuration without the server");
+    let report = fixture.inventory(true);
+    let entry = agent(&report, "opencode");
+    assert_eq!(entry["state"], "partial", "{entry}");
+}
+
+#[cfg(unix)]
+#[test]
+fn links_out_of_the_project_name_the_file_that_changes() {
+    let fixture = Fixture::new();
+    let outside = fixture.home.join("shared");
+    std::fs::create_dir(&outside).expect("outside directory");
+    let cursor = fixture.project.join(".cursor");
+    // The file does not exist yet, but an install would create it outside.
+    std::os::unix::fs::symlink(&outside, &cursor).expect("directory link");
+    let report = fixture.inventory(true);
+    let noted = notes(agent(&report, "cursor"));
+    assert!(
+        noted.contains("shared/mcp.json. Changes are written there."),
+        "{noted}"
+    );
+
+    std::fs::remove_file(&cursor).expect("remove link");
+    std::fs::create_dir(&cursor).expect("Cursor directory");
+    std::os::unix::fs::symlink(outside.join("missing.json"), cursor.join("mcp.json"))
+        .expect("dangling link");
+    let report = fixture.inventory(true);
+    let noted = notes(agent(&report, "cursor"));
+    assert!(noted.contains("shared/missing.json"), "{noted}");
+}
+
+#[cfg(unix)]
+#[test]
+fn named_pipes_do_not_block_the_inventory() {
+    let fixture = Fixture::new();
+    let report = fixture.inventory(false);
+    let mut paths: Vec<_> = report["agents"]
+        .as_array()
+        .expect("agents")
+        .iter()
+        .flat_map(|agent| agent["files"].as_array().expect("files"))
+        .map(|file| PathBuf::from(file["path"].as_str().expect("path")))
+        .collect();
+    paths.push(fixture.project.join(".mcp.json"));
+    paths.sort();
+    paths.dedup();
+    for path in paths {
+        assert!(path.starts_with(fixture._directory.path()), "{path:?}");
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("directory");
+        let status = Command::new("mkfifo").arg(&path).status().expect("mkfifo");
+        assert!(status.success(), "{path:?}");
+    }
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        sender.send(fixture.inventory(false)).ok();
+    });
+    let report = receiver
+        .recv_timeout(std::time::Duration::from_secs(20))
+        .expect("the inventory must not wait for a pipe");
+    assert_eq!(agent(&report, "claude")["state"], "unknown");
+}
