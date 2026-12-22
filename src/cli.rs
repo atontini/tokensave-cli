@@ -37,10 +37,24 @@ pub enum TuiView {
     Overview,
     /// Open the live activity monitor
     Monitor,
+    /// Browse registered projects and tracked branch indexes
+    List {
+        /// Print a finite JSON inventory without opening the dashboard
+        #[arg(long)]
+        json: bool,
+    },
+    /// Explore tracked branch indexes
+    Branch {
+        #[command(subcommand)]
+        action: TuiBranchAction,
+    },
     /// Inspect project index status
     Status {
         /// Project directory (defaults to the current project)
         path: Option<String>,
+        /// Read this tracked branch's index instead of the checkout's
+        #[arg(long, requires = "json")]
+        branch: Option<String>,
         /// Print a read-only JSON snapshot without opening the dashboard
         #[arg(long)]
         json: bool,
@@ -62,6 +76,28 @@ pub enum TuiView {
         /// Time range for recorded calls
         #[arg(long, value_parser = PossibleValuesParser::new(tokensave::gain_report::RANGES.iter().copied()), default_value = tokensave::gain_report::DEFAULT_RANGE)]
         range: String,
+        /// Print a finite JSON snapshot without opening the dashboard
+        #[arg(long)]
+        json: bool,
+    },
+    /// Explore local session costs and token usage
+    Cost {
+        /// Time range for recorded usage ("all" is an alias for "lifetime")
+        #[arg(long, value_parser = PossibleValuesParser::new(tokensave::cost_report::CLI_RANGES.iter().copied()), default_value = tokensave::cost_report::DEFAULT_RANGE)]
+        range: String,
+        /// Print a finite JSON snapshot without opening the dashboard
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Clone, Subcommand)]
+pub enum TuiBranchAction {
+    /// Inspect tracked branches, index sizes, and recorded sync times
+    List {
+        /// Project directory (defaults to the current project)
+        #[arg(short, long)]
+        path: Option<String>,
         /// Print a finite JSON snapshot without opening the dashboard
         #[arg(long)]
         json: bool,
@@ -685,6 +721,12 @@ pub enum Commands {
         #[arg(long, default_value = "30d")]
         range: String,
         /// Output as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Open the unified dashboard
+    Dashboard {
+        /// Print the Overview data as JSON without opening the dashboard
         #[arg(long)]
         json: bool,
     },

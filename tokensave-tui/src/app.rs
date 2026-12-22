@@ -1,6 +1,7 @@
 //! Persistent navigation and event routing for TokenSave's interactive views.
 
 use std::io::{self, IsTerminal};
+use std::path::Path;
 use std::time::Duration;
 
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
@@ -10,9 +11,13 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph, Wrap};
 
 use crate::Activity;
+use crate::branches::{BranchReport, BranchesView};
+use crate::cost::{CostOptions, CostReport, CostView};
+use crate::dashboard::Dashboard;
 use crate::doctor::{DoctorSection, DoctorView};
 use crate::gain::{GainFilter, GainOptions, GainReport, GainView};
 use crate::monitor::{self, MonitorView};
+use crate::projects::{ProjectIndex, ProjectRow, ProjectsView};
 use crate::status::{StatusReport, StatusView};
 use crate::terminal::TerminalSession;
 use crate::theme::Theme;
@@ -26,21 +31,31 @@ const SECTIONS: [&str; 6] = [
     "System",
     "Settings",
 ];
-const VIEWS: [View; 5] = [
+const VIEWS: [View; 8] = [
     View::Overview,
     View::Status,
+    View::Projects,
+    View::Branches,
     View::Monitor,
     View::Gain,
+    View::Cost,
     View::Doctor,
 ];
-const FOOTER: &str = "1-6 Sections  [ ] Views  Ctrl+P Commands  ? Help  Q Quit";
+const FOOTER: &str = "0 Dashboard  1-6 Sections  [ ] Views  ^P Commands  ? Help  Q Quit";
 const HELP_FOOTER: &str = "Up/Down Scroll  Esc Close";
 const HELP_SHORTCUTS: &[&str] = &[
     "1-6  Switch sections",
+    "0  Open Dashboard",
     "[ / ]  Switch views",
     "Ctrl+P  Open commands",
     "Q  Quit outside overlays",
     "Ctrl+C  Quit",
+];
+const DASHBOARD_SHORTCUTS: &[&str] = &[
+    "Up / Down  Select a view",
+    "Home / End  First or last view",
+    "Enter  Open selected view",
+    "R  Reload the local project inventory",
 ];
 const MONITOR_SHORTCUTS: &[&str] = &[
     "Tab / Shift+Tab  Switch tables",
@@ -62,6 +77,25 @@ const STATUS_SHORTCUTS: &[&str] = &[
     "R  Reload index status",
 ];
 
+const PROJECTS_SHORTCUTS: &[&str] = &[
+    "Up / Down  Select a project or branch index",
+    "Home / End  First or last result",
+    "/  Search project paths and branch names",
+    "Esc  Clear search",
+    "Enter  Inspect the selected index in Status",
+    "B  Browse the selected project's tracked branches",
+    "R  Reload the project registry",
+];
+
+const BRANCHES_SHORTCUTS: &[&str] = &[
+    "Up / Down  Select a branch index",
+    "Home / End  First or last branch",
+    "Enter  Inspect the selected index in Status",
+    "R  Reload branch metadata",
+    "*  Currently checked out branch",
+    "+  Default branch",
+];
+
 const DOCTOR_SHORTCUTS: &[&str] = &[
     "Up / Down  Select a group or scroll its details",
     "Enter  Open selected diagnostics",
@@ -77,14 +111,26 @@ const GAIN_SHORTCUTS: &[&str] = &[
     "R  Reload the savings ledger",
 ];
 
+const COST_SHORTCUTS: &[&str] = &[
+    "Tab / Shift+Tab  Switch models, agents, and tasks",
+    "Up/Down/PgUp/PgDn  Scroll the focused table",
+    "/  Filter the focused table",
+    "Esc  Clear the active table filter",
+    "T  Cycle time range",
+    "R  Reload local session costs",
+];
+
 /// Interactive views currently available in the shared shell.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum View {
     #[default]
     Overview,
     Status,
+    Projects,
+    Branches,
     Monitor,
     Gain,
+    Cost,
     Doctor,
 }
 
@@ -92,7 +138,8 @@ impl View {
     fn section(self) -> usize {
         match self {
             Self::Overview | Self::Status => 0,
-            Self::Monitor | Self::Gain => 2,
+            Self::Projects | Self::Branches => 1,
+            Self::Monitor | Self::Gain | Self::Cost => 2,
             Self::Doctor => 4,
         }
     }
@@ -101,11 +148,45 @@ impl View {
         match self {
             Self::Overview => "Dashboard",
             Self::Status => "Status",
+            Self::Projects => "List",
+            Self::Branches => "Branches",
             Self::Monitor => "Monitor",
             Self::Gain => "Gain",
+            Self::Cost => "Cost",
             Self::Doctor => "Doctor",
         }
     }
+}
+
+/// Initial view and view-specific options for the unified Ratatui shell.
+pub struct AppOptions {
+    pub initial_view: View,
+    pub gain: GainOptions,
+    pub cost: CostOptions,
+}
+
+/// Non-blocking host callbacks polled by the unified Ratatui shell.
+pub trait AppHost {
+    type Activity: Activity;
+
+    /// Open the live monitor feed on first entry to Monitor (`None` if busy).
+    fn init_activity(&mut self) -> io::Result<Option<Self::Activity>>;
+    /// Poll a pending read-only Status snapshot.
+    fn poll_status(&mut self) -> Option<Result<StatusReport, String>>;
+    /// Switch the Status target and discard any obsolete load. Return whether it changed.
+    fn select_status_index(&mut self, index: &ProjectIndex) -> bool;
+    /// Poll the inventory of registered projects and their branch indexes.
+    fn poll_projects(&mut self) -> Option<Result<Vec<ProjectRow>, String>>;
+    /// Poll the branch inventory for the selected project, or the initial scope.
+    fn poll_branches(&mut self, project: Option<&Path>) -> Option<Result<BranchReport, String>>;
+    /// Poll a pending read-only Doctor report.
+    fn poll_doctor(&mut self) -> Option<Result<Vec<DoctorSection>, String>>;
+    /// Poll a pending Gain report for the active filter.
+    fn poll_gain(&mut self, filter: GainFilter) -> Option<Result<GainReport, String>>;
+    /// Poll a pending Cost report for the active time range.
+    fn poll_cost(&mut self, range: &'static str) -> Option<Result<CostReport, String>>;
+    /// Whether external cancellation (`SIGINT`/`SIGTERM`) was requested.
+    fn is_cancelled(&self) -> bool;
 }
 
 #[derive(Default)]
@@ -120,6 +201,7 @@ struct Navigation {
     section: usize,
     section_views: [Option<View>; SECTIONS.len()],
     overlay: Overlay,
+    dashboard: Dashboard,
 }
 
 enum Input {
@@ -136,6 +218,7 @@ impl Navigation {
                 VIEWS.into_iter().find(|view| view.section() == section)
             }),
             overlay: Overlay::None,
+            dashboard: Dashboard::default(),
         };
         navigation.open(view);
         navigation
@@ -176,10 +259,14 @@ impl Navigation {
 
     fn help_shortcuts(&self) -> impl Iterator<Item = &'static str> {
         let contextual = match self.view() {
+            Some(View::Overview) => DASHBOARD_SHORTCUTS,
             Some(View::Monitor) => MONITOR_SHORTCUTS,
             Some(View::Status) => STATUS_SHORTCUTS,
+            Some(View::Projects) => PROJECTS_SHORTCUTS,
+            Some(View::Branches) => BRANCHES_SHORTCUTS,
             Some(View::Doctor) => DOCTOR_SHORTCUTS,
             Some(View::Gain) => GAIN_SHORTCUTS,
+            Some(View::Cost) => COST_SHORTCUTS,
             _ => &[],
         };
         HELP_SHORTCUTS.iter().chain(contextual).copied()
@@ -239,14 +326,18 @@ impl Navigation {
             },
             Overlay::None => match key.code {
                 KeyCode::Char('q' | 'Q') if plain => return Input::Quit,
+                KeyCode::Char('0') if plain => self.open(View::Overview),
                 KeyCode::Char(number @ '1'..='6') if plain => {
                     self.section = (number as u8 - b'1').into();
                 }
                 KeyCode::Char('[') if plain => self.cycle(true),
                 KeyCode::Char(']') if plain => self.cycle(false),
-                KeyCode::Enter if self.view() == Some(View::Overview) => {
-                    self.open(View::Monitor);
+                KeyCode::Enter if plain && self.view() == Some(View::Overview) => {
+                    self.open(self.dashboard.destination());
                 }
+                code if plain
+                    && self.view() == Some(View::Overview)
+                    && self.dashboard.navigate(code) => {}
                 _ => return Input::PassThrough,
             },
         }
@@ -312,17 +403,22 @@ impl Navigation {
         );
         let shortcuts = if matches!(self.overlay, Overlay::Help(_)) {
             HELP_FOOTER
-        } else if area.width >= 54 {
+        } else if usize::from(area.width) >= FOOTER.len() {
             FOOTER
         } else {
-            "^P Commands  ? Help  Q Quit"
+            "0 Home  ^P Commands  ? Help  Q Quit"
         };
         frame.render_widget(Paragraph::new(shortcuts), footer);
 
         match self.overlay {
             Overlay::Commands(selected) => {
-                let mut lines = vec![Line::styled("Commands", theme.accent())];
-                for (index, view) in VIEWS.iter().enumerate() {
+                let height = usize::from(body.height).saturating_sub(2).max(1);
+                let first = selected.saturating_add(1).saturating_sub(height);
+                let mut lines = Vec::new();
+                if body.height > 1 {
+                    lines.push(Line::styled("Commands", theme.accent()));
+                }
+                for (index, view) in VIEWS.iter().enumerate().skip(first).take(height) {
                     let label = format!("{} / {}", SECTIONS[view.section()], view.label());
                     lines.push(if index == selected {
                         Line::styled(format!("> {label}"), theme.selected())
@@ -342,21 +438,12 @@ impl Navigation {
                     .collect();
                 frame.render_widget(Paragraph::new(help).wrap(Wrap { trim: true }), body);
             }
-            Overlay::None => match self.view() {
-                Some(View::Monitor | View::Status | View::Doctor | View::Gain) => {
+            Overlay::None => {
+                if self.view().is_some() {
                     return Some(body);
                 }
-                Some(View::Overview) => frame.render_widget(
-                    Paragraph::new(vec![
-                        Line::styled("Dashboard", theme.accent()),
-                        Line::raw("Enter  Open the live activity monitor"),
-                    ]),
-                    body,
-                ),
-                None => {
-                    frame.render_widget(Paragraph::new("No views available in this section."), body)
-                }
-            },
+                frame.render_widget(Paragraph::new("No views available in this section."), body);
+            }
         }
         None
     }
@@ -367,20 +454,17 @@ impl Navigation {
 /// A busy feed returns `None`.
 /// The report loaders are polled while their view is active and waiting
 /// for a snapshot. They return `None` until the snapshot or error is available.
-pub fn run_app<A: Activity>(
-    initial_view: View,
-    mut init_activity: impl FnMut() -> io::Result<Option<A>>,
-    mut load_status: impl FnMut() -> Option<Result<StatusReport, String>>,
-    mut load_doctor: impl FnMut() -> Option<Result<Vec<DoctorSection>, String>>,
-    gain_options: GainOptions,
-    mut load_gain: impl FnMut(GainFilter) -> Option<Result<GainReport, String>>,
-    is_cancelled: impl Fn() -> bool,
-) -> io::Result<()> {
+pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
+    let initial_view = options.initial_view;
     if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
         let snapshot = match initial_view {
             View::Status => "tokensave tui status --json",
+            View::Overview => "tokensave dashboard --json",
+            View::Projects => "tokensave tui list --json",
+            View::Branches => "tokensave tui branch list --json",
             View::Doctor => "tokensave tui doctor --json",
             View::Gain => "tokensave tui gain --json",
+            View::Cost => "tokensave tui cost --json",
             _ => "tokensave monitor --json",
         };
         return Err(io::Error::new(
@@ -397,23 +481,35 @@ pub fn run_app<A: Activity>(
     let mut activity = None;
     let mut monitor_error = None;
     let mut status = StatusView::default();
+    let mut projects = ProjectsView::default();
+    let mut branches = BranchesView::default();
     let mut doctor = DoctorView::default();
-    let mut gain = GainView::new(gain_options);
+    let mut gain = GainView::new(options.gain);
+    let mut cost = CostView::new(options.cost);
     let mut dirty = true;
 
-    while !is_cancelled() {
+    while !host.is_cancelled() {
         if navigation.view() == Some(View::Status) {
-            dirty |= status.poll(&mut load_status);
+            dirty |= status.poll(&mut || host.poll_status());
+        }
+        if matches!(navigation.view(), Some(View::Overview | View::Projects)) {
+            dirty |= projects.poll(&mut || host.poll_projects());
+        }
+        if navigation.view() == Some(View::Branches) {
+            dirty |= branches.poll(&mut |project| host.poll_branches(project));
         }
         if navigation.view() == Some(View::Doctor) {
-            dirty |= doctor.poll(&mut load_doctor);
+            dirty |= doctor.poll(&mut || host.poll_doctor());
         }
         if navigation.view() == Some(View::Gain) {
-            dirty |= gain.poll(&mut load_gain);
+            dirty |= gain.poll(&mut |filter| host.poll_gain(filter));
+        }
+        if navigation.view() == Some(View::Cost) {
+            dirty |= cost.poll(&mut |range| host.poll_cost(range));
         }
         let on_monitor = navigation.view() == Some(View::Monitor);
         if on_monitor && activity.is_none() && monitor_error.is_none() {
-            match init_activity() {
+            match host.init_activity() {
                 Ok(Some(feed)) => activity = Some(feed),
                 Ok(None) => monitor_error = Some("Monitor already running.".to_owned()),
                 Err(error) => monitor_error = Some(error.to_string()),
@@ -427,12 +523,25 @@ pub fn run_app<A: Activity>(
         if dirty {
             session.terminal.draw(|frame| {
                 if let Some(content) = navigation.render(frame, theme) {
-                    if navigation.view() == Some(View::Status) {
+                    if navigation.view() == Some(View::Overview) {
+                        navigation.dashboard.render(
+                            frame,
+                            content,
+                            projects.inventory_counts(),
+                            theme,
+                        );
+                    } else if navigation.view() == Some(View::Status) {
                         status.render(frame, content, theme);
+                    } else if navigation.view() == Some(View::Projects) {
+                        projects.render(frame, content, theme);
+                    } else if navigation.view() == Some(View::Branches) {
+                        branches.render(frame, content, theme);
                     } else if navigation.view() == Some(View::Doctor) {
                         doctor.render(frame, content, theme);
                     } else if navigation.view() == Some(View::Gain) {
                         gain.render(frame, content, theme);
+                    } else if navigation.view() == Some(View::Cost) {
+                        cost.render(frame, content, theme);
                     } else if let Some(feed) = &activity {
                         monitor.render(frame, content, feed, theme);
                     } else if let Some(error) = &monitor_error {
@@ -459,6 +568,18 @@ pub fn run_app<A: Activity>(
             {
                 dirty |= changed;
             }
+            Event::Key(key)
+                if navigation.view() == Some(View::Projects)
+                    && let Some(changed) = projects.handle_filter_key(key) =>
+            {
+                dirty |= changed;
+            }
+            Event::Key(key)
+                if navigation.view() == Some(View::Cost)
+                    && let Some(changed) = cost.handle_filter_key(key) =>
+            {
+                dirty |= changed;
+            }
             Event::Key(key) => match navigation.handle(key) {
                 Input::Quit => break,
                 Input::Handled => dirty = true,
@@ -473,11 +594,60 @@ pub fn run_app<A: Activity>(
                 Input::PassThrough if navigation.view() == Some(View::Status) => {
                     dirty |= status.handle(key);
                 }
+                Input::PassThrough
+                    if navigation.view() == Some(View::Overview)
+                        && matches!(key.code, KeyCode::Char('r' | 'R'))
+                        && !key
+                            .modifiers
+                            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+                {
+                    dirty |= projects.reload();
+                }
+                Input::PassThrough
+                    if matches!(navigation.view(), Some(View::Projects | View::Branches))
+                        && key.code == KeyCode::Enter
+                        && !key
+                            .modifiers
+                            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+                {
+                    let index = if navigation.view() == Some(View::Branches) {
+                        branches.selected_target()
+                    } else {
+                        projects.selected_target().cloned()
+                    };
+                    if let Some(index) = index {
+                        if host.select_status_index(&index) {
+                            status = StatusView::for_selected_index();
+                        }
+                        navigation.open(View::Status);
+                        dirty = true;
+                    }
+                }
+                Input::PassThrough if navigation.view() == Some(View::Projects) => {
+                    if matches!(key.code, KeyCode::Char('b' | 'B'))
+                        && !key
+                            .modifiers
+                            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+                        && let Some(project) = projects.selected_project()
+                    {
+                        branches.set_project(project);
+                        navigation.open(View::Branches);
+                        dirty = true;
+                    } else {
+                        dirty |= projects.handle(key);
+                    }
+                }
+                Input::PassThrough if navigation.view() == Some(View::Branches) => {
+                    dirty |= branches.handle(key);
+                }
                 Input::PassThrough if navigation.view() == Some(View::Doctor) => {
                     dirty |= doctor.handle(key);
                 }
                 Input::PassThrough if navigation.view() == Some(View::Gain) => {
                     dirty |= gain.handle(key);
+                }
+                Input::PassThrough if navigation.view() == Some(View::Cost) => {
+                    dirty |= cost.handle(key);
                 }
                 Input::PassThrough => {}
             },
@@ -496,6 +666,81 @@ mod tests {
     use ratatui::style::{Color, Modifier};
 
     use super::{HELP_SHORTCUTS, Input, Navigation, Theme, View};
+    use crate::projects::InventoryCounts;
+
+    #[test]
+    fn dashboard_routes_to_shared_views_and_retains_its_selection() {
+        let mut nav = Navigation::new(View::Overview);
+        let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+        for (index, destination) in [
+            View::Monitor,
+            View::Projects,
+            View::Gain,
+            View::Cost,
+            View::Doctor,
+            View::Status,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if index != 0 {
+                nav.handle(key(KeyCode::Down));
+            }
+            nav.handle(key(KeyCode::Enter));
+            assert_eq!(nav.view(), Some(destination));
+            nav.handle(key(KeyCode::Char('0')));
+            assert_eq!(nav.view(), Some(View::Overview));
+            assert_eq!(nav.dashboard.destination(), destination);
+        }
+    }
+
+    #[test]
+    fn dashboard_renders_inventory_and_selected_view_in_compact_and_wide_shells() {
+        let mut nav = Navigation::new(View::Overview);
+        nav.handle(KeyEvent::new(KeyCode::End, KeyModifiers::NONE));
+        for (width, height) in [(36, 8), (100, 25)] {
+            let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+            let mut draw = |inventory| {
+                terminal
+                    .draw(|frame| {
+                        if let Some(area) = nav.render(frame, Theme::Monochrome) {
+                            nav.dashboard
+                                .render(frame, area, inventory, Theme::Monochrome);
+                        }
+                    })
+                    .unwrap();
+                terminal
+                    .backend()
+                    .buffer()
+                    .content()
+                    .iter()
+                    .map(|cell| cell.symbol())
+                    .collect::<String>()
+            };
+            let snapshot = draw(Some(Ok(InventoryCounts {
+                projects: 2,
+                indexes: 4,
+                on_disk: 3,
+            })));
+            assert!(
+                snapshot.contains("Projects 2 | Indexes 3/4 on disk"),
+                "{snapshot}"
+            );
+            assert!(snapshot.contains("> Status"), "{snapshot}");
+            if width == 100 {
+                assert!(
+                    snapshot.contains("Read-only installation diagnostics"),
+                    "{snapshot}"
+                );
+            }
+            let unavailable = draw(Some(Err("fixture error")));
+            assert!(
+                unavailable.contains("Project inventory unavailable"),
+                "{unavailable}"
+            );
+            assert!(unavailable.contains("> Status"), "{unavailable}");
+        }
+    }
 
     #[test]
     fn direct_monitor_entry_and_palette_navigation_keep_keys_in_context() {
@@ -507,6 +752,8 @@ mod tests {
         nav.handle(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL));
         nav.handle(key(KeyCode::Up));
         nav.handle(key(KeyCode::Up));
+        nav.handle(key(KeyCode::Up));
+        nav.handle(key(KeyCode::Up));
         assert!(matches!(
             nav.handle(key(KeyCode::Char('q'))),
             Input::Handled
@@ -516,13 +763,13 @@ mod tests {
         assert_eq!(nav.view(), Some(View::Overview));
 
         nav.handle(key(KeyCode::Char('2')));
-        assert_eq!(nav.view(), None);
+        assert_eq!(nav.view(), Some(View::Projects));
         nav.handle(KeyEvent::new_with_kind(
             KeyCode::Char('3'),
             KeyModifiers::NONE,
             KeyEventKind::Release,
         ));
-        assert_eq!(nav.view(), None);
+        assert_eq!(nav.view(), Some(View::Projects));
         nav.handle(key(KeyCode::Char('3')));
         assert_eq!(nav.view(), Some(View::Monitor));
         assert!(matches!(nav.handle(key(KeyCode::Char('q'))), Input::Quit));
@@ -627,15 +874,19 @@ mod tests {
     }
 
     #[test]
-    fn gain_is_available_from_usage_and_keeps_its_subtab() {
+    fn gain_and_cost_cycle_in_usage_and_keep_their_subtab() {
         let mut nav = Navigation::new(View::Monitor);
         let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
         nav.handle(key(KeyCode::Char(']')));
         assert_eq!(nav.view(), Some(View::Gain));
+        nav.handle(key(KeyCode::Char(']')));
+        assert_eq!(nav.view(), Some(View::Cost));
         assert!(matches!(nav.handle(key(KeyCode::Tab)), Input::PassThrough));
         nav.handle(key(KeyCode::Char('1')));
         nav.handle(key(KeyCode::Char('3')));
-        assert_eq!(nav.view(), Some(View::Gain));
+        assert_eq!(nav.view(), Some(View::Cost));
+        nav.handle(key(KeyCode::Char(']')));
+        assert_eq!(nav.view(), Some(View::Monitor));
     }
 
     #[test]

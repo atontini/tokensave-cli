@@ -712,6 +712,7 @@ fn tui_routes_reject_pipes_without_opening_the_activity_feed() {
 
     let home = TempDir::new().unwrap();
     for args in [
+        &["dashboard"][..],
         &["tui"][..],
         &["tui", "overview"],
         &["tui", "monitor"],
@@ -732,7 +733,12 @@ fn tui_routes_reject_pipes_without_opening_the_activity_feed() {
             assert!(stderr.contains("unknown-view"), "{stderr}");
         } else {
             assert_eq!(output.status.code(), Some(1), "{stderr}");
-            assert!(stderr.contains("tokensave monitor --json"), "{stderr}");
+            let snapshot = if args.last() == Some(&"monitor") {
+                "tokensave monitor --json"
+            } else {
+                "tokensave dashboard --json"
+            };
+            assert!(stderr.contains(snapshot), "{stderr}");
             #[cfg(feature = "tui")]
             assert!(stderr.contains("interactive terminal (TTY)"), "{stderr}");
             #[cfg(not(feature = "tui"))]

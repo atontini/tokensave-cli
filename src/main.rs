@@ -640,11 +640,34 @@ async fn run(cli: Cli) -> tokensave::errors::Result<()> {
         return Ok(());
     }
 
+    if let Commands::Dashboard { json: true } = &command {
+        return tokensave::projects_report::write_overview().await;
+    }
     if let Commands::Tui {
-        view: Some(cli::TuiView::Status { path, json: true }),
+        view: Some(cli::TuiView::List { json: true }),
     } = &command
     {
-        return tokensave::status_report::write_snapshot(path.clone()).await;
+        return tokensave::projects_report::write_snapshot().await;
+    }
+    if let Commands::Tui {
+        view:
+            Some(cli::TuiView::Branch {
+                action: cli::TuiBranchAction::List { path, json: true },
+            }),
+    } = &command
+    {
+        return tokensave::branches_report::write_snapshot(path.clone());
+    }
+    if let Commands::Tui {
+        view:
+            Some(cli::TuiView::Status {
+                path,
+                branch,
+                json: true,
+            }),
+    } = &command
+    {
+        return tokensave::status_report::write_snapshot(path.clone(), branch.as_deref()).await;
     }
     if let Commands::Tui {
         view: Some(cli::TuiView::Doctor { json: true }),
@@ -664,8 +687,15 @@ async fn run(cli: Cli) -> tokensave::errors::Result<()> {
     {
         return tokensave::gain_report::write_snapshot(project.clone(), *all, range).await;
     }
+    if let Commands::Tui {
+        view: Some(cli::TuiView::Cost { range, json: true }),
+    } = &command
+    {
+        return tokensave::cost_report::write_snapshot(range).await;
+    }
 
     let interactive = match &command {
+        Commands::Dashboard { .. } => Some(("Dashboard", run_tui(cli::TuiView::Overview))),
         Commands::Tui { view } => {
             tokensave::cancel::install_signal_handlers();
             Some(("TUI", run_tui(view.clone().unwrap_or_default())))
@@ -2371,7 +2401,7 @@ async fn run(cli: Cli) -> tokensave::errors::Result<()> {
         } => {
             commands::handle_gain(all, history, by_tool, &range, json).await?;
         }
-        Commands::Tui { .. } | Commands::Monitor { .. } => {
+        Commands::Dashboard { .. } | Commands::Tui { .. } | Commands::Monitor { .. } => {
             unreachable!(
                 "interactive and snapshot commands are dispatched before startup maintenance"
             )
@@ -2451,6 +2481,10 @@ fn run_tui(view: cli::TuiView) -> io::Result<()> {
     let (view, project) = match view {
         cli::TuiView::Overview => (tokensave_tui::View::Overview, None),
         cli::TuiView::Monitor => (tokensave_tui::View::Monitor, None),
+        cli::TuiView::List { .. } => (tokensave_tui::View::Projects, None),
+        cli::TuiView::Branch {
+            action: cli::TuiBranchAction::List { path, .. },
+        } => (tokensave_tui::View::Branches, path),
         cli::TuiView::Status { path, .. } => (tokensave_tui::View::Status, path),
         cli::TuiView::Doctor { .. } => (tokensave_tui::View::Doctor, None),
         cli::TuiView::Gain {
@@ -2470,6 +2504,10 @@ fn run_tui(view: cli::TuiView) -> io::Result<()> {
                 tokensave_tui::GainFilter { all, range },
             );
         }
+        cli::TuiView::Cost { range, .. } => {
+            let range = tokensave::cost_report::normalize_range(&range);
+            return tokensave::monitor::run_app_with_cost(tokensave_tui::View::Cost, range);
+        }
     };
     tokensave::monitor::run_app_for_project(view, project.as_deref())
 }
@@ -2477,9 +2515,13 @@ fn run_tui(view: cli::TuiView) -> io::Result<()> {
 #[cfg(not(feature = "tui"))]
 fn run_tui(view: cli::TuiView) -> io::Result<()> {
     let snapshot = match view {
+        cli::TuiView::Overview => "tokensave dashboard --json",
+        cli::TuiView::List { .. } => "tokensave tui list --json",
+        cli::TuiView::Branch { .. } => "tokensave tui branch list --json",
         cli::TuiView::Status { .. } => "tokensave tui status --json",
         cli::TuiView::Doctor { .. } => "tokensave tui doctor --json",
         cli::TuiView::Gain { .. } => "tokensave tui gain --json",
+        cli::TuiView::Cost { .. } => "tokensave tui cost --json",
         _ => "tokensave monitor --json",
     };
     Err(io::Error::new(

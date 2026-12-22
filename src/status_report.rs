@@ -20,15 +20,27 @@ pub(crate) struct StatusReport {
 
 pub(crate) async fn collect(path: Option<String>) -> Result<StatusReport> {
     let root = crate::config::resolve_path_with_discovery(path);
-    let graph = TokenSave::open_read_only(&root, None).await?;
-    let sync_started = sync_in_progress(&root);
+    collect_index(&root, None).await
+}
+
+pub(crate) async fn collect_index(
+    root: &std::path::Path,
+    branch: Option<&str>,
+) -> Result<StatusReport> {
+    let graph = TokenSave::open_read_only(root, branch).await?;
+    let sync_started = sync_in_progress(root);
     let stats = graph.get_stats().await?;
-    let index_sync_in_progress = sync_started || sync_in_progress(&root);
-    let checkout_branch = graph.active_branch().map(str::to_owned);
+    let index_sync_in_progress = sync_started || sync_in_progress(root);
+    let checkout_branch = if branch.is_some() {
+        crate::branch::current_branch(root)
+    } else {
+        graph.active_branch().map(str::to_owned)
+    };
     let cutoff = stats.last_sync_at.max(stats.last_updated);
     let commits_since_index_update = (!index_sync_in_progress
         && !graph.is_fallback()
         && checkout_branch.is_some()
+        && (branch.is_none() || checkout_branch.as_deref() == branch)
         && cutoff > 0)
         .then(|| graph.git_commits_since(i64::try_from(cutoff).unwrap_or(i64::MAX)));
     Ok(StatusReport {
@@ -42,9 +54,17 @@ pub(crate) async fn collect(path: Option<String>) -> Result<StatusReport> {
     })
 }
 
-/// Print one snapshot of an existing project index to stdout.
-pub async fn write_snapshot(path: Option<String>) -> Result<()> {
-    println!("{}", serde_json::to_string_pretty(&collect(path).await?)?);
+/// Print one snapshot of an existing project index to stdout. A `branch` selects
+/// that tracked index, whichever branch is checked out.
+pub async fn write_snapshot(path: Option<String>, branch: Option<&str>) -> Result<()> {
+    let report = match branch {
+        Some(_) => {
+            let root = crate::config::resolve_path_with_discovery(path);
+            collect_index(&root, branch).await?
+        }
+        None => collect(path).await?,
+    };
+    println!("{}", serde_json::to_string_pretty(&report)?);
     Ok(())
 }
 

@@ -1,13 +1,15 @@
 //! Bridge the CLI's live activity and accounting to the Ratatui frontend.
 
 use std::io::{self, IsTerminal};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self as std_mpsc, TryRecvError};
 use std::sync::Arc;
 
 use tokensave_tui::{
-    AccountingReport, AccountingWindow, Activity, ActivityRow, CoverageState, DoctorSection,
-    GainFilter, GainOptions, HistoryRange, HistoryReport, SourceCoverage, View,
+    AccountingReport, AccountingWindow, Activity, ActivityRow, AppHost, AppOptions, BranchReport,
+    CostOptions, CostReport, CoverageState, DoctorSection, GainFilter, GainOptions, GainReport,
+    HistoryRange, HistoryReport, ProjectIndex, ProjectRow, SourceCoverage, StatusReport, View,
 };
 use tokio::sync::{mpsc, watch};
 
@@ -58,20 +60,43 @@ pub fn run_app(view: View) -> io::Result<()> {
 
 /// Open the shared shell with an optional directory for the Status view.
 pub fn run_app_for_project(view: View, project: Option<&str>) -> io::Result<()> {
-    run_app_with_gain(
+    run_app_with_filters(
         view,
         project,
         GainFilter {
             all: false,
             range: crate::gain_report::DEFAULT_RANGE,
         },
+        crate::cost_report::DEFAULT_RANGE,
     )
 }
 
 /// Run the shell with an initial scope and date filter for Gain.
 pub fn run_app_with_gain(view: View, project: Option<&str>, gain: GainFilter) -> io::Result<()> {
+    run_app_with_filters(view, project, gain, crate::cost_report::DEFAULT_RANGE)
+}
+
+/// Run the shell with an initial time range for Cost.
+pub fn run_app_with_cost(view: View, cost_range: &'static str) -> io::Result<()> {
+    run_app_with_filters(
+        view,
+        None,
+        GainFilter {
+            all: false,
+            range: crate::gain_report::DEFAULT_RANGE,
+        },
+        cost_range,
+    )
+}
+
+fn run_app_with_filters(
+    view: View,
+    project: Option<&str>,
+    gain: GainFilter,
+    cost_range: &'static str,
+) -> io::Result<()> {
     // Report a busy feed on direct entry before entering the alternate screen.
-    let mut initial_activity =
+    let initial_activity =
         if view == View::Monitor && io::stdin().is_terminal() && io::stdout().is_terminal() {
             let Some(feed) = RatatuiActivity::open()? else {
                 eprintln!("{ALREADY_RUNNING_MSG}");
@@ -81,53 +106,166 @@ pub fn run_app_with_gain(view: View, project: Option<&str>, gain: GainFilter) ->
         } else {
             None
         };
-    // Dropping `status_load` aborts the async Status query; dropping `doctor_load`
-    // flags cancellation on its detached OS thread without blocking shutdown.
-    let mut status_load = tokio::task::JoinSet::new();
-    let mut doctor_load: Option<DoctorLoad> = None;
-    let mut gain_load = tokio::task::JoinSet::new();
-    let mut in_flight = None;
-    tokensave_tui::run_app(
-        view,
-        || match initial_activity.take() {
-            Some(feed) => Ok(Some(feed)),
-            None => RatatuiActivity::open(),
-        },
-        || {
-            if status_load.is_empty() {
-                status_load.spawn(crate::status_report::collect(project.map(str::to_owned)));
-            }
-            status_load.try_join_next().map(|result| match result {
-                Ok(Ok(report)) => Ok(report.into()),
-                Ok(Err(error)) => Err(error.to_string()),
-                Err(error) => Err(format!("Project status task failed: {error}")),
-            })
-        },
-        || poll_doctor_load(&mut doctor_load),
-        GainOptions {
+    let options = AppOptions {
+        initial_view: view,
+        gain: GainOptions {
             ranges: crate::gain_report::RANGES,
             initial: gain,
         },
-        |filter| {
-            if in_flight != Some(filter) {
-                gain_load = tokio::task::JoinSet::new();
-            }
-            if gain_load.is_empty() {
-                gain_load.spawn(crate::gain_report::collect(
-                    project.map(str::to_owned),
-                    filter.all,
-                    filter.range,
-                ));
-                in_flight = Some(filter);
-            }
-            gain_load.try_join_next().map(|result| match result {
-                Ok(Ok(report)) => Ok(report.into()),
-                Ok(Err(error)) => Err(error.to_string()),
-                Err(error) => Err(format!("Savings report task failed: {error}")),
-            })
+        cost: CostOptions {
+            ranges: crate::cost_report::RANGES,
+            initial_range: cost_range,
         },
-        crate::cancel::is_requested,
-    )
+    };
+    let mut host = RatatuiHost {
+        project: project.map(str::to_owned),
+        initial_activity,
+        status_load: tokio::task::JoinSet::new(),
+        status_index: None,
+        projects_load: tokio::task::JoinSet::new(),
+        branches_load: tokio::task::JoinSet::new(),
+        branches_project: None,
+        doctor_load: None,
+        gain_load: tokio::task::JoinSet::new(),
+        gain_in_flight: None,
+        cost_load: tokio::task::JoinSet::new(),
+        cost_in_flight: None,
+    };
+    tokensave_tui::run_app(options, &mut host)
+}
+
+/// Owns at most one in-flight background task per report view. Dropping the
+/// host aborts the async report tasks and signals the Doctor worker to stop.
+struct RatatuiHost {
+    project: Option<String>,
+    initial_activity: Option<RatatuiActivity>,
+    status_load: tokio::task::JoinSet<crate::errors::Result<crate::status_report::StatusReport>>,
+    status_index: Option<ProjectIndex>,
+    projects_load:
+        tokio::task::JoinSet<crate::errors::Result<Vec<crate::projects_report::ProjectRow>>>,
+    branches_load: tokio::task::JoinSet<crate::errors::Result<BranchReport>>,
+    branches_project: Option<PathBuf>,
+    doctor_load: Option<DoctorLoad>,
+    gain_load: tokio::task::JoinSet<crate::errors::Result<crate::gain_report::GainReport>>,
+    gain_in_flight: Option<GainFilter>,
+    cost_load: tokio::task::JoinSet<crate::errors::Result<crate::cost_report::CostReport>>,
+    cost_in_flight: Option<&'static str>,
+}
+
+impl AppHost for RatatuiHost {
+    type Activity = RatatuiActivity;
+
+    fn init_activity(&mut self) -> io::Result<Option<Self::Activity>> {
+        match self.initial_activity.take() {
+            Some(feed) => Ok(Some(feed)),
+            None => RatatuiActivity::open(),
+        }
+    }
+
+    fn poll_status(&mut self) -> Option<Result<StatusReport, String>> {
+        if self.status_load.is_empty() {
+            let project = self.project.clone();
+            let index = self.status_index.clone();
+            self.status_load.spawn(async move {
+                if let Some(index) = index {
+                    crate::status_report::collect_index(&index.path, index.branch.as_deref()).await
+                } else {
+                    crate::status_report::collect(project).await
+                }
+            });
+        }
+        self.status_load.try_join_next().map(|result| match result {
+            Ok(Ok(report)) => Ok(report.into()),
+            Ok(Err(error)) => Err(error.to_string()),
+            Err(error) => Err(format!("Project status task failed: {error}")),
+        })
+    }
+
+    fn select_status_index(&mut self, index: &ProjectIndex) -> bool {
+        if self.status_index.as_ref() == Some(index) {
+            return false;
+        }
+        self.status_load = tokio::task::JoinSet::new();
+        self.status_index = Some(index.clone());
+        true
+    }
+
+    fn poll_projects(&mut self) -> Option<Result<Vec<ProjectRow>, String>> {
+        if self.projects_load.is_empty() {
+            self.projects_load.spawn(crate::projects_report::collect());
+        }
+        self.projects_load
+            .try_join_next()
+            .map(|result| match result {
+                Ok(Ok(rows)) => Ok(rows.into_iter().map(Into::into).collect()),
+                Ok(Err(error)) => Err(error.to_string()),
+                Err(error) => Err(format!("Projects task failed: {error}")),
+            })
+    }
+
+    fn poll_branches(&mut self, project: Option<&Path>) -> Option<Result<BranchReport, String>> {
+        if self.branches_project.as_deref() != project {
+            self.branches_load = tokio::task::JoinSet::new();
+            self.branches_project = project.map(Path::to_path_buf);
+        }
+        if self.branches_load.is_empty() {
+            let selected = self.branches_project.clone();
+            let initial = self.project.clone();
+            self.branches_load.spawn(async move {
+                let root =
+                    selected.unwrap_or_else(|| crate::config::resolve_path_with_discovery(initial));
+                Ok(crate::branches_report::collect_project(&root)?.into_tui(root))
+            });
+        }
+        self.branches_load
+            .try_join_next()
+            .map(|result| match result {
+                Ok(result) => result.map_err(|error| error.to_string()),
+                Err(error) => Err(format!("Branch inventory task failed: {error}")),
+            })
+    }
+
+    fn poll_doctor(&mut self) -> Option<Result<Vec<DoctorSection>, String>> {
+        poll_doctor_load(&mut self.doctor_load)
+    }
+
+    fn poll_gain(&mut self, filter: GainFilter) -> Option<Result<GainReport, String>> {
+        if self.gain_in_flight != Some(filter) {
+            self.gain_load = tokio::task::JoinSet::new();
+        }
+        if self.gain_load.is_empty() {
+            self.gain_load.spawn(crate::gain_report::collect(
+                self.project.clone(),
+                filter.all,
+                filter.range,
+            ));
+            self.gain_in_flight = Some(filter);
+        }
+        self.gain_load.try_join_next().map(|result| match result {
+            Ok(Ok(report)) => Ok(report.into()),
+            Ok(Err(error)) => Err(error.to_string()),
+            Err(error) => Err(format!("Savings report task failed: {error}")),
+        })
+    }
+
+    fn poll_cost(&mut self, range: &'static str) -> Option<Result<CostReport, String>> {
+        if self.cost_in_flight != Some(range) {
+            self.cost_load = tokio::task::JoinSet::new();
+        }
+        if self.cost_load.is_empty() {
+            self.cost_load.spawn(crate::cost_report::collect(range));
+            self.cost_in_flight = Some(range);
+        }
+        self.cost_load.try_join_next().map(|result| match result {
+            Ok(Ok(report)) => Ok(report.into()),
+            Ok(Err(error)) => Err(error.to_string()),
+            Err(error) => Err(format!("Cost report task failed: {error}")),
+        })
+    }
+
+    fn is_cancelled(&self) -> bool {
+        crate::cancel::is_requested()
+    }
 }
 
 fn poll_doctor_load(

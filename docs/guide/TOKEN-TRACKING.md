@@ -106,6 +106,24 @@ The `tokensave status` header includes a cost row showing today's spend, 7-day t
 
 Task classification categories: Coding, Debugging, Feature Dev, Refactoring, Testing, Exploration, Planning, Delegation, Git Ops, Build/Deploy, Brainstorming, Conversation, General. Classification is deterministic (pattern matching on tool names and Bash commands), requires no LLM calls, and is adapted from [AgentSeal/codeburn](https://github.com/AgentSeal/codeburn).
 
+`tokensave tui cost` opens Usage → Cost with a machine-wide UTC cost and token
+trend chart alongside interactive model, agent/coverage, and task breakdowns.
+The default window is `7d` (7 UTC calendar days including today). Use
+`--range today|7d|30d|lifetime` (`all` is accepted as an alias for `lifetime`),
+or press `T` in the TUI to switch windows, `Tab` to move focus across panels,
+`/` to filter the focused table (`Esc` clears an active filter), and `R` to
+reload local transcripts.
+
+`tokensave tui cost --json` returns the same machine-readable report without a
+terminal or the `tui` build feature. It separates API-equivalent `estimated_cost_usd`
+(Claude, Codex, priced Antigravity turns) from provider-reported `reported_cost_usd`
+(Pi per-message spend and partial Augment subagent USD), preserves Factory Droid
+credits and GitHub Copilot nano-AIU in native units without synthetic `$0.00`
+figures, bounds visible rows to 256 models and 64 task categories with omitted
+counts, and states `billed_spend_available: false` and `task_scope: "claude_turns"`.
+When neither `~/.tokensave/global.db` nor any local session directory exists,
+the snapshot reports `ledger_present: false` without creating files under `$HOME`.
+
 ## Missed opportunities
 
 ```bash

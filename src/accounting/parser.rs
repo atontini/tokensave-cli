@@ -628,6 +628,24 @@ pub async fn ingest_pi_only(gdb: &GlobalDb) -> IngestStats {
     ingest_pi_from_home(gdb, &home).await
 }
 
+/// Whether any supported local agent session directory exists under `home`.
+pub(crate) fn has_local_sources(home: &Path) -> bool {
+    let gemini = home.join(".gemini");
+    [
+        home.join(".claude").join("projects"),
+        home.join(".factory").join("sessions"),
+        home.join(".pi").join("agent").join("sessions"),
+        crate::agents::copilot_cli_dir(home).join("session-state"),
+        crate::agents::codex_home_dir(home).join("sessions"),
+        home.join(".augment").join("sessions"),
+        gemini.join("antigravity-cli").join("brain"),
+        gemini.join("antigravity").join("brain"),
+        gemini.join("antigravity-ide").join("brain"),
+    ]
+    .into_iter()
+    .any(|dir| dir.exists())
+}
+
 /// Ingest all session files from every supported agent into the global DB.
 /// Uses offset tracking to only parse new lines since the last run.
 pub async fn ingest(gdb: &GlobalDb) -> IngestStats {
