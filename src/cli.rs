@@ -992,11 +992,24 @@ pub enum Commands {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Parse with the main thread's 8 MB stack, as the program does. Clap's
+    /// unoptimized command definition does not fit in a test thread's 2 MB.
+    fn parse<const N: usize>(args: [&str; N]) -> Result<Cli, clap::Error> {
+        std::thread::scope(|scope| {
+            std::thread::Builder::new()
+                .stack_size(8 * 1024 * 1024)
+                .spawn_scoped(scope, || Cli::try_parse_from(args))
+                .expect("spawn parser thread")
+                .join()
+                .expect("parser thread panicked")
+        })
+    }
     use clap::Parser;
 
     #[test]
     fn parse_init_skip_folder_before_path() {
-        let cli = Cli::try_parse_from(["tokensave", "init", "--skip-folder", "build", "project"])
+        let cli = parse(["tokensave", "init", "--skip-folder", "build", "project"])
             .expect("parse failed");
 
         match cli.command {
@@ -1012,7 +1025,7 @@ mod tests {
 
     #[test]
     fn parse_sync_repeated_skip_folders_before_path() {
-        let cli = Cli::try_parse_from([
+        let cli = parse([
             "tokensave",
             "sync",
             "--skip-folder",
@@ -1036,8 +1049,7 @@ mod tests {
 
     #[test]
     fn parse_cost_by_agent() {
-        let cli =
-            Cli::try_parse_from(["tokensave", "cost", "30d", "--by-agent"]).expect("parse failed");
+        let cli = parse(["tokensave", "cost", "30d", "--by-agent"]).expect("parse failed");
         match cli.command {
             Some(Commands::Cost {
                 range, by_agent, ..
@@ -1051,12 +1063,12 @@ mod tests {
 
     #[test]
     fn cost_export_rejects_unknown_formats() {
-        let result = Cli::try_parse_from(["tokensave", "cost", "--export", "invalid"]);
+        let result = parse(["tokensave", "cost", "--export", "invalid"]);
         assert!(
             matches!(result, Err(error) if error.kind() == clap::error::ErrorKind::InvalidValue)
         );
         for format in ["csv", "json"] {
-            assert!(Cli::try_parse_from(["tokensave", "cost", "--export", format]).is_ok());
+            assert!(parse(["tokensave", "cost", "--export", format]).is_ok());
         }
     }
 
@@ -1065,7 +1077,7 @@ mod tests {
     /// user typed them. Single-agent and flagless parses must still work.
     #[test]
     fn parse_install_multiple_agents() {
-        let cli = Cli::try_parse_from([
+        let cli = parse([
             "tokensave",
             "install",
             "--agent",
@@ -1095,8 +1107,7 @@ mod tests {
 
     #[test]
     fn parse_install_single_agent() {
-        let cli = Cli::try_parse_from(["tokensave", "install", "--agent", "claude"])
-            .expect("parse failed");
+        let cli = parse(["tokensave", "install", "--agent", "claude"]).expect("parse failed");
         match cli.command {
             Some(Commands::Install { agent, .. }) => {
                 assert_eq!(agent, vec!["claude".to_string()]);
@@ -1107,7 +1118,7 @@ mod tests {
 
     #[test]
     fn parse_install_no_agent_still_parses() {
-        let cli = Cli::try_parse_from(["tokensave", "install"]).expect("parse failed");
+        let cli = parse(["tokensave", "install"]).expect("parse failed");
         match cli.command {
             Some(Commands::Install { agent, .. }) => {
                 assert!(agent.is_empty(), "omitted --agent must yield empty Vec");
@@ -1120,7 +1131,7 @@ mod tests {
     /// falling back to auto-detection.
     #[test]
     fn parse_install_bare_agent_flag_is_rejected() {
-        let err_kind = match Cli::try_parse_from(["tokensave", "install", "--agent"]) {
+        let err_kind = match parse(["tokensave", "install", "--agent"]) {
             Ok(_) => panic!("parse should fail for --agent without a value"),
             Err(e) => e.kind(),
         };
@@ -1138,11 +1149,10 @@ mod tests {
     /// than mid-install.
     #[test]
     fn parse_install_unknown_agent_is_rejected() {
-        let err_kind =
-            match Cli::try_parse_from(["tokensave", "install", "--agent", "not-a-real-agent"]) {
-                Ok(_) => panic!("parse should fail for an unknown agent id"),
-                Err(e) => e.kind(),
-            };
+        let err_kind = match parse(["tokensave", "install", "--agent", "not-a-real-agent"]) {
+            Ok(_) => panic!("parse should fail for an unknown agent id"),
+            Err(e) => e.kind(),
+        };
         assert!(
             err_kind == clap::error::ErrorKind::ValueValidation
                 || err_kind == clap::error::ErrorKind::InvalidValue,
