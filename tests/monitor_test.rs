@@ -747,7 +747,7 @@ fn tui_routes_reject_pipes_without_opening_the_activity_feed() {
                 Some(&"verify") => "tokensave tui verify --json",
                 Some(&"tool") => "tokensave tui tool --json",
                 Some(&"report") => "tokensave tui profile report --json",
-                _ => "tokensave tui list --json",
+                _ => "tokensave dashboard --json",
             };
             assert!(stderr.contains(snapshot), "{stderr}");
             #[cfg(feature = "tui")]
@@ -794,7 +794,19 @@ fn tui_servers_json_matches_the_existing_inventory() {
     let snapshot = run(&["tui", "servers", "--json"]);
     assert_eq!(snapshot[0]["pid"], pid);
     assert_eq!(snapshot[0]["db_path"], index.to_string_lossy().as_ref());
-    assert_eq!(snapshot, run(&["servers", "--json"]));
+
+    // Browsing leaves stale markers alone. `tokensave servers` still reaps them.
+    let stale = registry.join("4000000000.json");
+    let live_marker = std::fs::read_to_string(registry.join(format!("{pid}.json"))).unwrap();
+    let mut marker: serde_json::Value = serde_json::from_str(&live_marker).unwrap();
+    marker["pid"] = 4_000_000_000_u32.into();
+    std::fs::write(&stale, marker.to_string()).unwrap();
+    let broken = registry.join("broken.json");
+    std::fs::write(&broken, "{").unwrap();
+    assert_eq!(run(&["tui", "servers", "--json"]), snapshot);
+    assert!(stale.is_file() && broken.is_file());
+    assert_eq!(run(&["servers", "--json"]), snapshot);
+    assert!(!stale.exists() && !broken.exists());
 }
 
 #[test]

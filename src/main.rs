@@ -651,6 +651,9 @@ async fn run(cli: Cli) -> tokensave::errors::Result<()> {
         return Ok(());
     }
 
+    if let Commands::Dashboard { json: true } = &command {
+        return tokensave::projects_report::write_overview().await;
+    }
     if let Commands::Tui {
         view:
             Some(cli::TuiView::Tool {
@@ -688,17 +691,21 @@ async fn run(cli: Cli) -> tokensave::errors::Result<()> {
         return tokensave::branches_report::write_snapshot(path.clone());
     }
     if let Commands::Tui {
-        view: Some(cli::TuiView::Status { path, json: true }),
+        view:
+            Some(cli::TuiView::Status {
+                path,
+                branch,
+                json: true,
+            }),
     } = &command
     {
-        return tokensave::status_report::write_snapshot(path.clone()).await;
+        return tokensave::status_report::write_snapshot(path.clone(), branch.as_deref()).await;
     }
     if let Commands::Tui {
         view: Some(cli::TuiView::Servers { json: true }),
     } = &command
     {
-        commands::handle_servers(true);
-        return Ok(());
+        return tokensave::servers_report::write_snapshot();
     }
     if let Commands::Tui {
         view:
@@ -756,7 +763,7 @@ async fn run(cli: Cli) -> tokensave::errors::Result<()> {
     }
 
     let interactive = match &command {
-        Commands::Dashboard => Some(("Dashboard", run_tui(cli::TuiView::Overview))),
+        Commands::Dashboard { .. } => Some(("Dashboard", run_tui(cli::TuiView::Overview))),
         Commands::Tui { view } => {
             tokensave::cancel::install_signal_handlers();
             Some(("TUI", run_tui(view.clone().unwrap_or_default())))
@@ -2452,7 +2459,7 @@ async fn run(cli: Cli) -> tokensave::errors::Result<()> {
         } => {
             commands::handle_gain(all, history, by_tool, &range, json).await?;
         }
-        Commands::Dashboard | Commands::Tui { .. } | Commands::Monitor { .. } => {
+        Commands::Dashboard { .. } | Commands::Tui { .. } | Commands::Monitor { .. } => {
             unreachable!(
                 "interactive and snapshot commands are dispatched before startup maintenance"
             )
@@ -2585,7 +2592,8 @@ fn run_tui(view: cli::TuiView) -> io::Result<()> {
 #[cfg(not(feature = "tui"))]
 fn run_tui(view: cli::TuiView) -> io::Result<()> {
     let snapshot = match view {
-        cli::TuiView::Overview | cli::TuiView::List { .. } => "tokensave tui list --json",
+        cli::TuiView::Overview => "tokensave dashboard --json",
+        cli::TuiView::List { .. } => "tokensave tui list --json",
         cli::TuiView::Branch { .. } => "tokensave tui branch list --json",
         cli::TuiView::Status { .. } => "tokensave tui status --json",
         cli::TuiView::Doctor { .. } => "tokensave tui doctor --json",

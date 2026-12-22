@@ -44,6 +44,11 @@ pub struct ToolOutput {
 /// A catalog load or one explicit tool invocation.
 pub enum ToolRequest<'a> {
     Catalog,
+    /// Parse and check arguments without running the tool.
+    Validate {
+        name: &'a str,
+        values: &'a [(String, String)],
+    },
     Run {
         name: &'a str,
         values: &'a [(String, String)],
@@ -54,6 +59,8 @@ pub enum ToolRequest<'a> {
 /// Completed response from the host.
 pub enum ToolUpdate {
     Catalog(ToolCatalog),
+    /// Parsed arguments, formatted as JSON for review.
+    Validated(String),
     Result(ToolOutput),
 }
 
@@ -65,7 +72,11 @@ enum Step {
     Filter,
     Form,
     Edit(String),
-    Confirm(u16),
+    Validate(Vec<(String, String)>),
+    Confirm {
+        arguments: String,
+        offset: u16,
+    },
     Run {
         values: Vec<(String, String)>,
         confirmed: bool,
@@ -90,7 +101,11 @@ impl ToolView {
     pub(crate) fn captures_keys(&self) -> bool {
         matches!(
             &self.step,
-            Step::Filter | Step::Edit(_) | Step::Confirm(_) | Step::Run { .. }
+            Step::Filter
+                | Step::Edit(_)
+                | Step::Validate(_)
+                | Step::Confirm { .. }
+                | Step::Run { .. }
         )
     }
 
@@ -130,6 +145,15 @@ impl ToolView {
     ) -> bool {
         let request = match &self.step {
             Step::Loading => ToolRequest::Catalog,
+            Step::Validate(values) => {
+                let Some(tool) = self.active_tool() else {
+                    return false;
+                };
+                ToolRequest::Validate {
+                    name: &tool.name,
+                    values,
+                }
+            }
             Step::Run { values, confirmed } => {
                 let Some(tool) = self.active_tool() else {
                     return false;
@@ -151,6 +175,12 @@ impl ToolView {
                 self.catalog = Some(catalog);
                 self.row = 0;
                 self.step = Step::Browse;
+            }
+            Ok(ToolUpdate::Validated(arguments)) => {
+                self.step = Step::Confirm {
+                    arguments,
+                    offset: 0,
+                };
             }
             Ok(ToolUpdate::Result(result)) => {
                 self.result = Some(result);
@@ -220,7 +250,7 @@ impl ToolView {
                 }
                 true
             }
-            Step::Confirm(offset) => {
+            Step::Confirm { offset, .. } => {
                 match key.code {
                     KeyCode::Esc | KeyCode::Char('n' | 'N') => self.step = Step::Form,
                     KeyCode::Char('y' | 'Y') if key.kind == KeyEventKind::Press => self.run(true),
@@ -244,7 +274,7 @@ impl ToolView {
                 }
                 true
             }
-            Step::Loading | Step::Run { .. } => false,
+            Step::Loading | Step::Validate(_) | Step::Run { .. } => false,
         }
     }
 
@@ -305,7 +335,7 @@ impl ToolView {
                 } else if tool.read_only {
                     self.run(false);
                 } else {
-                    self.step = Step::Confirm(0);
+                    self.step = Step::Validate(self.set_values());
                 }
             }
             _ => return false,
@@ -314,20 +344,22 @@ impl ToolView {
     }
 
     fn run(&mut self, confirmed: bool) {
-        let Some(tool) = self.active_tool() else {
-            return;
+        self.step = Step::Run {
+            values: self.set_values(),
+            confirmed,
         };
-        let values = tool
-            .fields
-            .iter()
-            .zip(&self.values)
+    }
+
+    fn set_values(&self) -> Vec<(String, String)> {
+        self.active_tool()
+            .into_iter()
+            .flat_map(|tool| tool.fields.iter().zip(&self.values))
             .filter_map(|(field, value)| {
                 value
                     .as_ref()
                     .map(|value| (field.name.clone(), value.clone()))
             })
-            .collect();
-        self.step = Step::Run { values, confirmed };
+            .collect()
     }
 
     pub(crate) fn render(&mut self, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
@@ -354,7 +386,8 @@ impl ToolView {
             ),
             Step::Form => (self.tool_title(), "Enter Edit  Del Unset  F5 Run"),
             Step::Edit(_) => (self.tool_title(), "Enter Save  Esc Cancel"),
-            Step::Confirm(_) => (
+            Step::Validate(_) => ("Checking arguments...".to_owned(), ""),
+            Step::Confirm { .. } => (
                 "Confirm tool with write effects".to_owned(),
                 "Y Run  Esc Cancel  Up/Down",
             ),
@@ -418,19 +451,17 @@ impl ToolView {
                     );
                 }
             }
-            Step::Confirm(offset) => {
+            Step::Confirm { arguments, offset } => {
                 if let Some(tool) = self.active_tool() {
                     let mut lines = vec![Line::raw(tool.name.as_str())];
                     if let Some(catalog) = &self.catalog {
                         lines.push(Line::raw(format!("Project: {}", catalog.project)));
                     }
-                    for (field, value) in tool.fields.iter().zip(&self.values) {
-                        if let Some(value) = value {
-                            lines.push(Line::raw(format!("{} = {value}", field.name)));
-                        }
+                    lines.extend(arguments.lines().map(Line::raw));
+                    let scrolled = scroll_text(frame, body, lines, *offset);
+                    if let Step::Confirm { offset, .. } = &mut self.step {
+                        *offset = scrolled;
                     }
-                    let offset = scroll_text(frame, body, lines, *offset);
-                    self.step = Step::Confirm(offset);
                 }
             }
             Step::Result(offset) => {
@@ -625,6 +656,27 @@ mod tests {
         }
         press(&mut view, KeyCode::Enter);
         press(&mut view, KeyCode::F(5));
+        assert!(!view.handle(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE)));
+        assert!(view.poll(|request| {
+            assert!(matches!(request, ToolRequest::Validate { .. }));
+            Some(Err("Parameter path is invalid".to_owned()))
+        }));
+        assert!(view.error.is_some());
+        assert!(!view.poll(|_| panic!("invalid arguments must not reach confirmation")));
+        let validate = |view: &mut ToolView| {
+            press(view, KeyCode::F(5));
+            assert!(view.poll(|request| {
+                let ToolRequest::Validate { name, values } = request else {
+                    panic!("expected validation before confirmation");
+                };
+                assert_eq!(name, "tokensave_str_replace");
+                assert_eq!(values, [("path".to_owned(), "demo.rs".to_owned())]);
+                Some(Ok(ToolUpdate::Validated(
+                    "{\n  \"path\": \"demo.rs\"\n}".to_owned(),
+                )))
+            }));
+        };
+        validate(&mut view);
         for width in [36, 90] {
             let mut terminal = Terminal::new(TestBackend::new(width, 10)).unwrap();
             terminal
@@ -638,13 +690,13 @@ mod tests {
                 .map(|cell| cell.symbol())
                 .collect();
             assert!(screen.contains("demo-project"));
-            assert!(screen.contains("path = demo.rs"));
+            assert!(screen.contains("\"path\": \"demo.rs\""));
             assert!(screen.contains("Y Run"));
         }
         assert!(!view.poll(|_| panic!("review must not run the tool")));
         press(&mut view, KeyCode::Esc);
         assert!(!view.poll(|_| panic!("cancellation must not run the tool")));
-        press(&mut view, KeyCode::F(5));
+        validate(&mut view);
         press(&mut view, KeyCode::Char('y'));
         assert!(view.is_committing());
         assert!(view.poll(|request| {

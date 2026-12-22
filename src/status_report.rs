@@ -54,9 +54,17 @@ pub(crate) async fn collect_index(
     })
 }
 
-/// Print one snapshot of an existing project index to stdout.
-pub async fn write_snapshot(path: Option<String>) -> Result<()> {
-    println!("{}", serde_json::to_string_pretty(&collect(path).await?)?);
+/// Print one snapshot of an existing project index to stdout. A `branch` selects
+/// that tracked index, whichever branch is checked out.
+pub async fn write_snapshot(path: Option<String>, branch: Option<&str>) -> Result<()> {
+    let report = match branch {
+        Some(_) => {
+            let root = crate::config::resolve_path_with_discovery(path);
+            collect_index(&root, branch).await?
+        }
+        None => collect(path).await?,
+    };
+    println!("{}", serde_json::to_string_pretty(&report)?);
     Ok(())
 }
 
