@@ -125,3 +125,14 @@ class PrepareReleaseTest(unittest.TestCase):
         self.changelog.write_text(text, encoding="utf-8")
         self.run_script()
         self.assertEqual(self.changelog.read_text(encoding="utf-8"), text)
+
+    def test_indented_comment_marker_does_not_hide_the_release(self):
+        existing = "## [8.0.0] - 2026-12-18\n\n### Fixed\n\n- Old.\n"
+        entry = "### Fixed\n\n    <!-- example\n\n- Keep settings."
+        self.promote(entry, existing)
+        self.assertEqual(self.changelog.read_text(encoding="utf-8").count("## [8.0.0]"), 1)
+
+    def test_entry_after_a_shortcut_link_is_content(self):
+        existing = "## [8.0.0] - 2026-12-18\n\n### Fixed\n\n- Old.\n"
+        _, body = self.promote("### Fixed\n\n[Upgrade]:\n- Keep settings.", existing)
+        self.assertIn("- Keep settings.", body)

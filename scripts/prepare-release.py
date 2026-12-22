@@ -57,7 +57,12 @@ GITHUB_URL = "https://github.com/tokensave-dev/tokensave-cli"
 
 VERSION_HEADER_RE = re.compile(r"^## \[([^\]]+)\](?:\s+-\s+(.+))?\s*$")
 SUBSECTION_RE = re.compile(r"^### (\S.*?)\s*$")
-LINK_REF_RE = re.compile(r"^ {0,3}\[[^\]]+\]:[ \t]*\n?[ \t]*\S.*$", re.MULTILINE)
+# The destination may be on the next line. Text after it must be a title.
+LINK_REF_RE = re.compile(
+    r"""^\ {0,3}\[[^\]]+\]:[ \t]*\n?[ \t]*(<[^>\n]*>|\S+)([ \t]+["'(].*)?[ \t]*$""",
+    re.MULTILINE,
+)
+COMMENT_START_RE = re.compile(r"^ {0,3}<!--")
 FENCE_RE = re.compile(r"^( *)(`{3,}|~{3,})(.*)$")
 BULLET_RE = re.compile(r"^\s*([-*]|\d+\.)\s+")
 
@@ -89,7 +94,7 @@ def with_fence_state(lines: list[str]):
             indent, fence = len(m.group(1)), m.group(2)
             yield line, True
         else:
-            in_comment = line.lstrip().startswith("<!--") and "-->" not in line
+            in_comment = bool(COMMENT_START_RE.match(line)) and "-->" not in line
             yield line, in_comment
 
 
