@@ -65,7 +65,7 @@ tokensave wipe --all               # Preview tracked projects and the global dat
 tokensave serve [--idle-timeout-secs N] [--watch]   # Start MCP server (N: exit after N idle seconds; --watch: opt-in filesystem watcher)
 tokensave servers [--json]         # List running servers and the index each one holds
 tokensave tui [overview|monitor|status|doctor|gain|cost|list]  # Open the Ratatui app or choose a view
-tokensave tui status [PATH] [--json]     # Inspect an existing index
+tokensave tui status [PATH] [[--branch NAME] --json]  # Inspect an existing index
 tokensave tui doctor [--json]            # Inspect installation health
 tokensave tui gain [--project PATH | --all] [--range RANGE] [--json]  # Explore recorded savings
 tokensave tui cost [--range RANGE] [--json]  # Explore local session costs and usage
@@ -120,7 +120,9 @@ For scripts and agents, use `tokensave tui status [PATH] --json`. It returns
 the graph statistics and distributions plus `project_root`, `checkout_branch`,
 `index_branch`, `branch_warning`, `index_sync_in_progress`, and
 `commits_since_index_update`. Branch and commit values may be null when
-unavailable. The snapshot works without a terminal or the `tui` feature, and a
+unavailable. Add `--branch NAME` to read that tracked branch's index, as
+selecting it in Projects → List does. The checkout stays unchanged, and an
+untracked branch is an error. The snapshot works without a terminal or the `tui` feature, and a
 missing index returns an error on stderr.
 
 Run `tokensave tui doctor` to open System → Doctor. Use the arrow keys to select
