@@ -1,0 +1,913 @@
+//! Choose agent integrations, review every change, and apply after confirmation.
+
+use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use ratatui::Frame;
+use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::text::Line;
+use ratatui::widgets::{Paragraph, Wrap};
+
+use crate::theme::Theme;
+
+mod constants {
+    pub(super) const DETAIL_PANEL_WIDTH: u16 = 92;
+}
+
+pub(crate) const SHORTCUTS: &[&str] = &[
+    "Up / Down  Select an agent or scroll",
+    "Home / End  First or last agent",
+    "Space  Mark an install, reinstall, or removal",
+    "G  Switch global and project scope and clear marks",
+    "D  Show the selected agent's files and notes",
+    "Enter  Review the marked changes",
+    "Y  Apply the changes in the review",
+    "Esc  Return to the list",
+    "R  Reload and clear marks",
+];
+
+/// Whether TokenSave is set up for an agent in the current scope.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InstallState {
+    Installed,
+    Partial,
+    /// A managed file could not be inspected.
+    Unknown,
+    NotInstalled,
+    /// The agent has no project-scoped configuration.
+    Unsupported,
+}
+
+impl InstallState {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Installed => "Installed",
+            Self::Partial => "Partial",
+            Self::Unknown => "Could not check",
+            Self::NotInstalled => "Not installed",
+            Self::Unsupported => "Global only",
+        }
+    }
+}
+
+/// A file that an integration manages in the current scope.
+pub struct InstallFile {
+    pub label: String,
+    pub path: String,
+    /// `None` when the agent's notes explain why this is not known.
+    pub has_tokensave_content: Option<bool>,
+}
+
+/// One supported agent and its integration in the current scope.
+pub struct InstallAgent {
+    pub id: String,
+    pub name: String,
+    pub detected: bool,
+    pub state: InstallState,
+    pub files: Vec<InstallFile>,
+    pub notes: Vec<String>,
+}
+
+/// Every supported agent in one scope. A project selects the project scope.
+pub struct InstallInventory {
+    pub project: Option<String>,
+    pub executable: Option<String>,
+    pub agents: Vec<InstallAgent>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InstallAction {
+    Install,
+    Reinstall,
+    Remove,
+}
+
+impl InstallAction {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Install => "Install",
+            Self::Reinstall => "Reinstall",
+            Self::Remove => "Remove",
+        }
+    }
+
+    fn mark(self) -> &'static str {
+        match self {
+            Self::Install => "[+]",
+            Self::Reinstall => "[r]",
+            Self::Remove => "[-]",
+        }
+    }
+}
+
+/// One reviewed change.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InstallChange {
+    pub id: String,
+    pub name: String,
+    pub action: InstallAction,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InstallOutcome {
+    Applied,
+    Failed,
+    /// The command exceeded its time limit and was left to finish.
+    StillRunning,
+    NotStarted,
+}
+
+/// What happened to one reviewed change, with the installer's messages.
+pub struct InstallResult {
+    pub change: InstallChange,
+    pub outcome: InstallOutcome,
+    pub output: Vec<String>,
+}
+
+/// A read-only inventory, or changes the user confirmed.
+pub enum InstallRequest<'a> {
+    Inventory {
+        local: bool,
+    },
+    Apply {
+        /// The reviewed project, or `None` for the global scope.
+        project: Option<&'a str>,
+        changes: &'a [InstallChange],
+    },
+}
+
+pub enum InstallUpdate {
+    Inventory(InstallInventory),
+    Applied(Vec<InstallResult>),
+}
+
+enum Step {
+    Loading,
+    Browsing,
+    Detail(u16),
+    /// The changes are fixed here, so what is applied is what was shown.
+    Confirming {
+        project: Option<String>,
+        changes: Vec<InstallChange>,
+        lines: Vec<String>,
+        offset: u16,
+    },
+    Applying {
+        project: Option<String>,
+        changes: Vec<InstallChange>,
+    },
+    Results {
+        results: Vec<InstallResult>,
+        offset: u16,
+    },
+}
+
+pub(crate) struct InstallView {
+    local: bool,
+    step: Step,
+    inventory: Option<InstallInventory>,
+    marks: Vec<Option<InstallAction>>,
+    cursor: usize,
+    error: Option<String>,
+}
+
+impl InstallView {
+    pub(crate) fn new(local: bool) -> Self {
+        Self {
+            local,
+            step: Step::Loading,
+            inventory: None,
+            marks: Vec::new(),
+            cursor: 0,
+            error: None,
+        }
+    }
+
+    /// Whether the review or a running change must receive every key.
+    pub(crate) fn is_modal(&self) -> bool {
+        matches!(self.step, Step::Confirming { .. } | Step::Applying { .. })
+    }
+
+    pub(crate) fn is_applying(&self) -> bool {
+        matches!(self.step, Step::Applying { .. })
+    }
+
+    pub(crate) fn poll(
+        &mut self,
+        load: impl FnOnce(InstallRequest<'_>) -> Option<Result<InstallUpdate, String>>,
+    ) -> bool {
+        let request = match &self.step {
+            Step::Loading => InstallRequest::Inventory { local: self.local },
+            Step::Applying { project, changes } => InstallRequest::Apply {
+                project: project.as_deref(),
+                changes,
+            },
+            _ => return false,
+        };
+        let Some(update) = load(request) else {
+            return false;
+        };
+        match update {
+            Ok(InstallUpdate::Inventory(inventory)) => {
+                self.marks = vec![None; inventory.agents.len()];
+                self.cursor = self.cursor.min(inventory.agents.len().saturating_sub(1));
+                self.inventory = Some(inventory);
+                self.step = Step::Browsing;
+            }
+            Ok(InstallUpdate::Applied(results)) => {
+                self.step = Step::Results { results, offset: 0 };
+            }
+            Err(error) => {
+                self.error = Some(if self.is_applying() {
+                    format!("{error}\nSome changes may have been applied. Reload to check.")
+                } else {
+                    error
+                });
+                self.inventory = None;
+                self.step = Step::Browsing;
+            }
+        }
+        true
+    }
+
+    fn reload(&mut self) {
+        self.step = Step::Loading;
+        self.inventory = None;
+        self.marks.clear();
+        self.error = None;
+    }
+
+    pub(crate) fn handle(&mut self, key: KeyEvent) -> bool {
+        if key.kind == KeyEventKind::Release {
+            return false;
+        }
+        if let Step::Confirming { offset, .. } = &mut self.step {
+            let plain = !key
+                .modifiers
+                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+            match key.code {
+                KeyCode::Up => *offset = offset.saturating_sub(1),
+                KeyCode::Down => *offset = offset.saturating_add(1),
+                KeyCode::Char('y' | 'Y') if plain && key.kind == KeyEventKind::Press => {
+                    if let Step::Confirming {
+                        project, changes, ..
+                    } = std::mem::replace(&mut self.step, Step::Browsing)
+                    {
+                        self.step = Step::Applying { project, changes };
+                    }
+                }
+                _ => self.step = Step::Browsing,
+            }
+            return true;
+        }
+        if key
+            .modifiers
+            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+        {
+            return false;
+        }
+        match &mut self.step {
+            Step::Loading | Step::Applying { .. } | Step::Confirming { .. } => return false,
+            Step::Detail(offset) => match key.code {
+                KeyCode::Esc | KeyCode::Char('d' | 'D') => self.step = Step::Browsing,
+                KeyCode::Up => *offset = offset.saturating_sub(1),
+                KeyCode::Down => *offset = offset.saturating_add(1),
+                _ => return false,
+            },
+            Step::Results { offset, .. } => match key.code {
+                KeyCode::Esc | KeyCode::Enter | KeyCode::Char('r' | 'R') => self.reload(),
+                KeyCode::Up => *offset = offset.saturating_sub(1),
+                KeyCode::Down => *offset = offset.saturating_add(1),
+                _ => return false,
+            },
+            Step::Browsing => return self.browse(key),
+        }
+        true
+    }
+
+    fn browse(&mut self, key: KeyEvent) -> bool {
+        let last = self.marks.len().saturating_sub(1);
+        match key.code {
+            KeyCode::Char('r' | 'R') => self.reload(),
+            KeyCode::Char('g' | 'G') if key.kind == KeyEventKind::Press => {
+                self.local = !self.local;
+                self.reload();
+            }
+            KeyCode::Up => self.cursor = self.cursor.saturating_sub(1),
+            KeyCode::Down => self.cursor = (self.cursor + 1).min(last),
+            KeyCode::Home => self.cursor = 0,
+            KeyCode::End => self.cursor = last,
+            KeyCode::Char('d' | 'D') if self.selected().is_some() => self.step = Step::Detail(0),
+            KeyCode::Char(' ') if key.kind == KeyEventKind::Press => {
+                let Some(state) = self.selected().map(|agent| agent.state) else {
+                    return false;
+                };
+                let Some(mark) = self.marks.get_mut(self.cursor) else {
+                    return false;
+                };
+                *mark = next_mark(state, *mark);
+            }
+            KeyCode::Enter => return self.review(),
+            _ => return false,
+        }
+        true
+    }
+
+    fn selected(&self) -> Option<&InstallAgent> {
+        self.inventory.as_ref()?.agents.get(self.cursor)
+    }
+
+    fn review(&mut self) -> bool {
+        let Some(inventory) = &self.inventory else {
+            return false;
+        };
+        let marked: Vec<_> = inventory
+            .agents
+            .iter()
+            .zip(&self.marks)
+            .filter_map(|(agent, mark)| mark.map(|action| (agent, action)))
+            .collect();
+        if marked.is_empty() {
+            return false;
+        }
+        self.step = Step::Confirming {
+            project: inventory.project.clone(),
+            lines: review_lines(inventory, &marked),
+            changes: marked
+                .iter()
+                .map(|(agent, action)| InstallChange {
+                    id: agent.id.clone(),
+                    name: agent.name.clone(),
+                    action: *action,
+                })
+                .collect(),
+            offset: 0,
+        };
+        true
+    }
+
+    pub(crate) fn render(&mut self, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
+        let [title, body, footer] = Layout::vertical([
+            Constraint::Length(u16::from(area.height > 2)),
+            Constraint::Min(0),
+            Constraint::Length(u16::from(area.height > 1)),
+        ])
+        .areas(area);
+        let wide = area.width >= constants::DETAIL_PANEL_WIDTH;
+        let mut heading = Line::raw("");
+        let mut controls = "";
+        match &mut self.step {
+            Step::Loading => {
+                frame.render_widget(Paragraph::new("Checking agent integrations..."), body);
+            }
+            Step::Applying { changes, .. } => {
+                let text = format!(
+                    "Applying {} reviewed changes, one agent at a time...",
+                    changes.len()
+                );
+                frame.render_widget(Paragraph::new(text).wrap(Wrap { trim: true }), body);
+            }
+            Step::Confirming {
+                changes,
+                lines,
+                offset,
+                ..
+            } => {
+                heading = Line::styled(
+                    format!("Apply these {} changes?", changes.len()),
+                    theme.warning(),
+                );
+                controls = if area.width >= 58 {
+                    "Y Apply  Up/Down Scroll  Any other key cancels"
+                } else {
+                    "Y Apply  Other keys cancel"
+                };
+                let text = lines.iter().map(|line| Line::raw(line.as_str())).collect();
+                *offset = scroll_text(frame, body, text, *offset);
+            }
+            Step::Results { results, offset } => {
+                let applied = results
+                    .iter()
+                    .filter(|result| result.outcome == InstallOutcome::Applied)
+                    .count();
+                let style = if applied == results.len() {
+                    theme.success()
+                } else {
+                    theme.error()
+                };
+                heading = Line::styled(format!("Applied {applied} of {}", results.len()), style);
+                controls = "Enter Back  Up/Down Scroll";
+                *offset = scroll_text(frame, body, result_lines(results, theme), *offset);
+            }
+            Step::Browsing | Step::Detail(_) => {
+                if let Some(error) = &self.error {
+                    let mut lines = vec![Line::styled(
+                        "Agent integrations unavailable",
+                        theme.warning(),
+                    )];
+                    lines.extend(error.lines().map(Line::raw));
+                    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), body);
+                    controls = "R Reload  G Scope";
+                } else if let Some(inventory) = &self.inventory {
+                    let marked = self.marks.iter().flatten().count();
+                    let scope = inventory
+                        .project
+                        .as_ref()
+                        .map_or_else(|| "Global".to_owned(), |path| format!("Project {path}"));
+                    heading = Line::raw(format!("{marked} marked | Scope: {scope}"));
+                    let agent = inventory.agents.get(self.cursor);
+                    if let Step::Detail(offset) = &mut self.step {
+                        controls = "Up/Down Scroll  Esc Back";
+                        if let Some(agent) = agent {
+                            let lines = detail_lines(agent, theme);
+                            *offset = scroll_text(frame, body, lines, *offset);
+                        }
+                    } else {
+                        controls = if area.width >= 58 {
+                            "Space Mark  Enter Review  G Scope  D Details  R Reload"
+                        } else {
+                            "Space Mark  Enter Review  G Scope"
+                        };
+                        let [list, _, detail] = Layout::horizontal([
+                            Constraint::Fill(1),
+                            Constraint::Length(if wide { 2 } else { 0 }),
+                            Constraint::Fill(u16::from(wide)),
+                        ])
+                        .areas(body);
+                        render_list(frame, list, inventory, &self.marks, self.cursor, theme);
+                        if wide && let Some(agent) = agent {
+                            frame.render_widget(
+                                Paragraph::new(detail_lines(agent, theme))
+                                    .wrap(Wrap { trim: false }),
+                                detail,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        frame.render_widget(Paragraph::new(heading), title);
+        frame.render_widget(Paragraph::new(controls), footer);
+    }
+}
+
+/// The change after `mark` for an agent in `state`, ending with no change.
+fn next_mark(state: InstallState, mark: Option<InstallAction>) -> Option<InstallAction> {
+    use InstallAction::{Install, Reinstall, Remove};
+    let choices: &[InstallAction] = match state {
+        InstallState::Installed => &[Reinstall, Remove],
+        InstallState::Partial | InstallState::Unknown => &[Install, Remove],
+        InstallState::NotInstalled => &[Install],
+        InstallState::Unsupported => &[],
+    };
+    match mark {
+        None => choices.first(),
+        Some(current) => choices.iter().skip_while(|item| **item != current).nth(1),
+    }
+    .copied()
+}
+
+fn render_list(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    inventory: &InstallInventory,
+    marks: &[Option<InstallAction>],
+    cursor: usize,
+    theme: Theme,
+) {
+    let height = usize::from(area.height);
+    let first = cursor.saturating_sub(height.saturating_sub(1));
+    let lines: Vec<_> = inventory
+        .agents
+        .iter()
+        .zip(marks)
+        .enumerate()
+        .skip(first)
+        .take(height)
+        .map(|(index, (agent, mark))| {
+            let mark = match (mark, agent.state) {
+                (Some(action), _) => action.mark(),
+                (None, InstallState::Unsupported) => "   ",
+                (None, _) => "[ ]",
+            };
+            let status = match (agent.detected, agent.state) {
+                (true, state) => state.label().to_owned(),
+                (false, InstallState::NotInstalled) => "Not detected".to_owned(),
+                (false, state) => format!("{} | Not detected", state.label()),
+            };
+            let pointer = if index == cursor { ">" } else { " " };
+            let text = format!("{pointer} {mark} {}  {status}", agent.name);
+            if index == cursor {
+                Line::styled(text, theme.selected())
+            } else {
+                Line::raw(text)
+            }
+        })
+        .collect();
+    frame.render_widget(Paragraph::new(lines), area);
+}
+
+fn detail_lines(agent: &InstallAgent, theme: Theme) -> Vec<Line<'_>> {
+    let mut lines = vec![
+        Line::styled(agent.name.as_str(), theme.accent()),
+        Line::raw(format!("State: {}", agent.state.label())),
+        Line::raw(if agent.detected {
+            "Agent detected on this machine"
+        } else {
+            "Agent not detected on this machine"
+        }),
+    ];
+    if agent.state == InstallState::Unsupported {
+        lines.push(Line::raw(
+            "This agent has no project-scoped configuration. Press G for the global scope.",
+        ));
+        return lines;
+    }
+    lines.push(Line::raw(""));
+    lines.push(Line::styled("Managed files", theme.accent()));
+    if agent.files.is_empty() {
+        lines.push(Line::raw("Not reported by this integration"));
+    }
+    for file in &agent.files {
+        let content = match file.has_tokensave_content {
+            Some(true) => "has TokenSave content",
+            Some(false) => "no TokenSave content",
+            None => "see notes",
+        };
+        lines.push(Line::raw(format!("{} ({content})", file.label)));
+        lines.push(Line::raw(format!("  {}", file.path)));
+    }
+    if !agent.notes.is_empty() {
+        lines.push(Line::raw(""));
+        lines.push(Line::styled("Notes", theme.accent()));
+        lines.extend(agent.notes.iter().map(|note| Line::raw(note.as_str())));
+    }
+    lines
+}
+
+fn review_lines(
+    inventory: &InstallInventory,
+    marked: &[(&InstallAgent, InstallAction)],
+) -> Vec<String> {
+    let mut lines = vec![inventory.project.as_ref().map_or_else(
+        || "Scope: Global (your user configuration)".to_owned(),
+        |path| format!("Scope: Project {path}"),
+    )];
+    for (agent, action) in marked {
+        lines.push(String::new());
+        lines.push(format!(
+            "{} {} {}",
+            action.mark(),
+            action.label(),
+            agent.name
+        ));
+        if !agent.detected && *action != InstallAction::Remove {
+            lines.push("  This agent was not detected on this machine.".to_owned());
+        }
+        let removing = *action == InstallAction::Remove;
+        let paths: Vec<_> = agent
+            .files
+            .iter()
+            .filter(|file| !removing || file.has_tokensave_content == Some(true))
+            .map(|file| format!("    {} ({})", file.path, file.label))
+            .collect();
+        lines.push(
+            match (removing, paths.is_empty()) {
+                (true, false) => "  Removes TokenSave content from:",
+                (true, true) => "  No removable content was found in the managed files.",
+                (false, false) => "  Can create or update these files, among others:",
+                (false, true) => "  The integration does not report its paths.",
+            }
+            .to_owned(),
+        );
+        lines.extend(paths);
+        lines.extend(agent.notes.iter().map(|note| format!("  Note: {note}")));
+    }
+    lines.push(String::new());
+    if marked
+        .iter()
+        .any(|(_, action)| *action != InstallAction::Remove)
+    {
+        lines.push(inventory.executable.as_ref().map_or_else(
+            || "The tokensave executable was not found, so installs will fail.".to_owned(),
+            |path| format!("Registers: {path}"),
+        ));
+        lines.push(
+            "Tool permissions: the defaults of `tokensave install`. Existing approvals are kept."
+                .to_owned(),
+        );
+        if inventory.project.is_none() {
+            lines.push(
+                "Installing also stops tracking agents that are no longer on this machine."
+                    .to_owned(),
+            );
+        }
+    }
+    lines.push("Git hooks are not changed.".to_owned());
+    lines
+}
+
+fn result_lines(results: &[InstallResult], theme: Theme) -> Vec<Line<'_>> {
+    let mut lines = Vec::new();
+    for result in results {
+        let (label, style) = match result.outcome {
+            InstallOutcome::Applied => ("Applied", theme.success()),
+            InstallOutcome::Failed => ("Failed", theme.error()),
+            InstallOutcome::StillRunning => (
+                "Still running past the time limit, left to finish",
+                theme.warning(),
+            ),
+            InstallOutcome::NotStarted => ("Not started", theme.warning()),
+        };
+        lines.push(Line::styled(
+            format!(
+                "{label}: {} {}",
+                result.change.action.label(),
+                result.change.name
+            ),
+            style,
+        ));
+    }
+    // Outcomes come first so that one agent's messages cannot hide another's
+    // failure. Failures also come before the messages of applied changes.
+    let (applied, unfinished): (Vec<_>, Vec<_>) = results
+        .iter()
+        .filter(|result| !result.output.is_empty())
+        .partition(|result| result.outcome == InstallOutcome::Applied);
+    for result in unfinished.into_iter().chain(applied) {
+        lines.push(Line::raw(""));
+        lines.push(Line::styled(
+            format!("Messages: {}", result.change.name),
+            theme.accent(),
+        ));
+        lines.extend(
+            result
+                .output
+                .iter()
+                .map(|line| Line::raw(format!("  {line}"))),
+        );
+    }
+    lines
+}
+
+fn scroll_text(frame: &mut Frame<'_>, area: Rect, lines: Vec<Line<'_>>, offset: u16) -> u16 {
+    let text = Paragraph::new(lines).wrap(Wrap { trim: false });
+    let last = text
+        .line_count(area.width)
+        .saturating_sub(usize::from(area.height));
+    let offset = offset.min(u16::try_from(last).unwrap_or(u16::MAX));
+    frame.render_widget(text.scroll((offset, 0)), area);
+    offset
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+
+    fn agent(name: &str, state: InstallState) -> InstallAgent {
+        InstallAgent {
+            id: name.to_lowercase(),
+            name: name.to_owned(),
+            detected: name != "Gamma",
+            state,
+            files: vec![InstallFile {
+                label: "MCP server".to_owned(),
+                path: format!("/demo/{name}.json"),
+                has_tokensave_content: Some(state == InstallState::Installed),
+            }],
+            notes: Vec::new(),
+        }
+    }
+
+    fn inventory(local: bool) -> InstallUpdate {
+        InstallUpdate::Inventory(InstallInventory {
+            project: local.then(|| "/demo/project".to_owned()),
+            executable: Some("/demo/bin/tokensave".to_owned()),
+            agents: vec![
+                agent("Alpha", InstallState::Installed),
+                agent("Beta", InstallState::NotInstalled),
+                agent(
+                    "Gamma",
+                    if local {
+                        InstallState::Unsupported
+                    } else {
+                        InstallState::Partial
+                    },
+                ),
+            ],
+        })
+    }
+
+    fn loaded(local: bool) -> InstallView {
+        let mut view = InstallView::new(local);
+        assert!(view.poll(|request| {
+            assert!(
+                matches!(request, InstallRequest::Inventory { local: scope } if scope == local)
+            );
+            Some(Ok(inventory(local)))
+        }));
+        view
+    }
+
+    fn press(view: &mut InstallView, code: KeyCode) -> bool {
+        view.handle(KeyEvent::new(code, KeyModifiers::NONE))
+    }
+
+    fn screen(view: &mut InstallView, width: u16, height: u16) -> String {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal
+            .draw(|frame| view.render(frame, frame.area(), Theme::Monochrome))
+            .unwrap();
+        terminal
+            .backend()
+            .buffer()
+            .content()
+            .chunks(usize::from(width))
+            .map(|row| row.iter().map(|cell| cell.symbol()).collect::<String>() + "\n")
+            .collect()
+    }
+
+    fn change(name: &str, action: InstallAction) -> InstallChange {
+        InstallChange {
+            id: name.to_lowercase(),
+            name: name.to_owned(),
+            action,
+        }
+    }
+
+    #[test]
+    fn nothing_is_marked_and_space_offers_only_valid_changes() {
+        let mut view = loaded(false);
+        assert_eq!(view.marks, [None; 3]);
+        assert!(!press(&mut view, KeyCode::Enter));
+        for expected in [
+            Some(InstallAction::Reinstall),
+            Some(InstallAction::Remove),
+            None,
+        ] {
+            assert!(press(&mut view, KeyCode::Char(' ')));
+            assert_eq!(view.marks[0], expected);
+        }
+        press(&mut view, KeyCode::Down);
+        press(&mut view, KeyCode::Char(' '));
+        assert_eq!(view.marks[1], Some(InstallAction::Install));
+        press(&mut view, KeyCode::Char(' '));
+        assert_eq!(view.marks[1], None);
+
+        let mut view = loaded(true);
+        press(&mut view, KeyCode::End);
+        press(&mut view, KeyCode::Char(' '));
+        assert_eq!(view.marks[2], None);
+        assert!(screen(&mut view, 100, 12).contains("no project-scoped configuration"));
+    }
+
+    #[test]
+    fn only_y_applies_exactly_the_reviewed_changes() {
+        let mut view = loaded(false);
+        press(&mut view, KeyCode::Char(' '));
+        press(&mut view, KeyCode::Char(' '));
+        press(&mut view, KeyCode::Down);
+        press(&mut view, KeyCode::Char(' '));
+        for cancel in [
+            KeyCode::Esc,
+            KeyCode::Enter,
+            KeyCode::Char('n'),
+            KeyCode::Char('q'),
+            KeyCode::Char(' '),
+        ] {
+            assert!(press(&mut view, KeyCode::Enter));
+            assert!(view.is_modal());
+            assert!(!view.poll(|_| panic!("the review must not start work")));
+            assert!(press(&mut view, cancel));
+            assert!(!view.is_modal());
+            assert!(!view.poll(|_| panic!("cancelling must not start work")));
+        }
+        press(&mut view, KeyCode::Enter);
+        view.handle(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::CONTROL));
+        assert!(!view.is_applying());
+
+        press(&mut view, KeyCode::Enter);
+        let repeat =
+            KeyEvent::new_with_kind(KeyCode::Char('y'), KeyModifiers::NONE, KeyEventKind::Repeat);
+        view.handle(repeat);
+        assert!(!view.is_applying());
+
+        press(&mut view, KeyCode::Enter);
+        let review = screen(&mut view, 100, 24);
+        for expected in [
+            "Apply these 2 changes?",
+            "Scope: Global",
+            "[-] Remove Alpha",
+            "/demo/Alpha.json",
+            "[+] Install Beta",
+            "/demo/Beta.json",
+            "Registers: /demo/bin/tokensave",
+            "Git hooks are not changed.",
+        ] {
+            assert!(review.contains(expected), "{expected}\n{review}");
+        }
+        assert!(!review.contains("Gamma"));
+        press(&mut view, KeyCode::Char('y'));
+        assert!(view.is_applying());
+        assert!(!press(&mut view, KeyCode::Esc));
+        assert!(!view.poll(|_| None));
+        assert!(view.poll(|request| {
+            let InstallRequest::Apply { project, changes } = request else {
+                panic!("expected the reviewed changes");
+            };
+            assert_eq!(project, None);
+            let expected = [
+                change("Alpha", InstallAction::Remove),
+                change("Beta", InstallAction::Install),
+            ];
+            assert_eq!(changes, expected);
+            let result = |index: usize, outcome, output: &str| InstallResult {
+                change: expected[index].clone(),
+                outcome,
+                output: vec![output.to_owned()],
+            };
+            Some(Ok(InstallUpdate::Applied(vec![
+                result(0, InstallOutcome::Applied, "removed content"),
+                result(1, InstallOutcome::Failed, "cannot write file"),
+            ])))
+        }));
+        let results = screen(&mut view, 44, 14);
+        for expected in [
+            "Applied 1 of 2",
+            "Applied: Remove Alpha",
+            "Failed: Install Beta",
+            "cannot write file",
+        ] {
+            assert!(results.contains(expected), "{expected}\n{results}");
+        }
+        assert!(results.find("cannot write file") < results.find("removed content"));
+        press(&mut view, KeyCode::Enter);
+        assert!(view.poll(|request| {
+            assert!(matches!(
+                request,
+                InstallRequest::Inventory { local: false }
+            ));
+            Some(Ok(inventory(false)))
+        }));
+        assert_eq!(view.marks, [None; 3]);
+    }
+
+    #[test]
+    fn changing_scope_reloads_and_drops_marks() {
+        let mut view = loaded(false);
+        press(&mut view, KeyCode::Char(' '));
+        press(&mut view, KeyCode::Char('g'));
+        assert!(!press(&mut view, KeyCode::Enter));
+        assert!(view.poll(|request| {
+            assert!(matches!(request, InstallRequest::Inventory { local: true }));
+            Some(Ok(inventory(true)))
+        }));
+        assert_eq!(view.marks, [None; 3]);
+        press(&mut view, KeyCode::Char(' '));
+        press(&mut view, KeyCode::Enter);
+        press(&mut view, KeyCode::Char('Y'));
+        assert!(view.poll(|request| {
+            assert!(matches!(
+                request,
+                InstallRequest::Apply {
+                    project: Some("/demo/project"),
+                    changes: [InstallChange {
+                        action: InstallAction::Reinstall,
+                        ..
+                    }]
+                }
+            ));
+            Some(Err("task failed".to_owned()))
+        }));
+        let error = screen(&mut view, 80, 10);
+        assert!(error.contains("task failed"), "{error}");
+        assert!(error.contains("may have been applied"), "{error}");
+    }
+
+    #[test]
+    fn wide_and_narrow_layouts_show_state_and_details_without_color() {
+        let mut view = loaded(false);
+        let wide = screen(&mut view, 120, 14);
+        assert!(wide.contains("> [ ] Alpha  Installed"), "{wide}");
+        assert!(wide.contains("Gamma  Partial | Not detected"), "{wide}");
+        assert!(wide.contains("/demo/Alpha.json"), "{wide}");
+        let narrow = screen(&mut view, 40, 10);
+        assert!(!narrow.contains("/demo/Alpha.json"), "{narrow}");
+        press(&mut view, KeyCode::Char('d'));
+        let details = screen(&mut view, 40, 10);
+        assert!(details.contains("/demo/Alpha.json"), "{details}");
+        press(&mut view, KeyCode::Esc);
+        press(&mut view, KeyCode::Char(' '));
+        press(&mut view, KeyCode::Enter);
+        assert!(screen(&mut view, 36, 10).contains("Y Apply  Other keys cancel"));
+        // Every review line stays reachable on a small screen.
+        for _ in 0..60 {
+            press(&mut view, KeyCode::Down);
+            screen(&mut view, 40, 6);
+        }
+        assert!(screen(&mut view, 40, 6).contains("Git hooks are not changed."));
+        for size in [(1, 1), (10, 2), (36, 3)] {
+            screen(&mut view, size.0, size.1);
+        }
+    }
+}

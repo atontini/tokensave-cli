@@ -11,6 +11,7 @@ and this project uses [maintenance-based versioning](TOKENSAVE-VERSIONING.md), n
 
 - Browse dependency advisory reachability in Ratatui with `tokensave tui vuln-reachability [PATH] [--online] [--json]` under Intelligence → Vulnerabilities, with offline-by-default cache loading, explicit `O`/`Y` confirmation before querying OSV, verdict and advisory/package filtering, call-path details, and headless `--json` parity with `tokensave vuln-reachability` (Refs #1444).
 - Explore an existing index with `tokensave tui explore` or `tokensave explore`. Browse symbols, callers, callees, impact, and dead-code candidates, or add `--json QUERY` for a finite report. (Refs #1444)
+- Choose agent integrations in Ratatui with `tokensave tui install [--local]` under Settings → Install. Mark installs, reinstalls, and removals, review their paths, and apply them with `Y`. Add `--json` for a read-only inventory. (Refs #1444)
 
 ### Changed
 

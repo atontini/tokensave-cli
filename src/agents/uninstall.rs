@@ -15,6 +15,7 @@ use toml_edit::{DocumentMut, Item};
 const MAX_CONFIG_BYTES: u64 = 16 * 1024 * 1024;
 const MCP_SERVER_NAME: &str = "tokensave";
 const INSTALLED_AGENTS: &str = "installed_agents";
+const NO_OWNED_CONTENT: &str = "no TokenSave-owned content";
 
 #[derive(Default)]
 pub struct UninstallPlan {
@@ -41,6 +42,17 @@ enum Change {
         canonical: PathBuf,
         removal: Removal,
     },
+}
+
+/// What the read-only inventory found at one place an integration manages.
+pub(crate) enum Finding<'a> {
+    /// The file does not exist, or holds nothing that `TokenSave` owns.
+    Clear,
+    /// Content that a removal would delete.
+    Owned,
+    /// Content or a file that a removal leaves alone, with the reason.
+    Kept(&'a str),
+    Failed(&'a str),
 }
 
 pub(crate) enum Removal {
@@ -169,7 +181,7 @@ impl UninstallPlan {
                         canonical,
                         removal,
                     },
-                    Ok(None) => Change::Skipped("no TokenSave-owned content"),
+                    Ok(None) => Change::Skipped(NO_OWNED_CONTENT),
                     Err(error) => Change::Failed(error),
                 },
                 Err(error) => Change::Failed(error.to_string()),
@@ -345,6 +357,19 @@ impl UninstallPlan {
         self.entries
             .iter()
             .any(|entry| matches!(entry.change, Change::Edit { .. } | Change::Failed(_)))
+    }
+
+    /// Every inspected place in plan order, for callers that present the plan.
+    pub(crate) fn findings(&self) -> impl Iterator<Item = (&str, Option<&Path>, Finding<'_>)> {
+        self.entries.iter().map(|entry| {
+            let finding = match &entry.change {
+                Change::Absent | Change::Skipped(NO_OWNED_CONTENT) => Finding::Clear,
+                Change::Skipped(reason) => Finding::Kept(reason),
+                Change::Failed(error) => Finding::Failed(error),
+                Change::Edit { .. } => Finding::Owned,
+            };
+            (entry.label.as_str(), entry.path.as_deref(), finding)
+        })
     }
 
     pub fn print(&self, output: UninstallOutput) {

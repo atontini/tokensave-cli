@@ -187,6 +187,29 @@ Eligibility is checked again before removal. If the registry rejects a
 removal, the result also has `failed` and `error`, and the command exits with
 an error. Request a new preview to see what remains.
 
+Run `tokensave tui install` to open Settings → Install. It lists every
+supported agent, whether it was detected, and whether TokenSave is set up for
+it. The view starts in the global scope. Pass `--local` or press `G` to work
+on the current directory's project configuration instead.
+
+Nothing is marked at first. Space marks an install, reinstall, or removal, and
+`D` shows the files that the integration manages. Enter opens a review of
+every marked change with its scope and known paths. Only `Y` applies it. Any
+key other than Up/Down cancels.
+
+Each change runs `tokensave install` or `tokensave uninstall` for that agent
+with its default tool permissions, and reports its own result and messages. A
+failure does not stop the remaining agents. Git hooks are not changed. If a
+command takes longer than two minutes, the view leaves it running and does not
+start the remaining changes.
+
+`tokensave tui install [--local] --json` prints a read-only inventory that
+also works without Ratatui. Each entry in `agents` has `id`, `name`,
+`detected`, `installed`, `state`, `supports_local`, `files`, and `notes`.
+`state` is `installed`, `partial`, `unknown`, `not_installed`, or
+`unsupported`. A file's `has_tokensave_content` is null when `notes` explains
+why it could not be determined.
+
 Run `tokensave tui verify [PATH]` to open System → Verify. Use Enter to inspect
 a finding and its suggested action, Escape to return, and `R` to rerun.
 Escape also cancels a running check.

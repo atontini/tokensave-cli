@@ -241,6 +241,7 @@ mod ts_js_specifier_647_test;
 mod ts_phantom_call_edges_test;
 mod tui_clean_test;
 mod tui_cost_test;
+mod tui_install_test;
 mod tui_profile_test;
 mod tui_status_test;
 mod tui_tool_test;

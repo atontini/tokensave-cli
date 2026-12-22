@@ -48,6 +48,7 @@ pub use tokensave_core::diagnostics;
 pub mod discover_report;
 pub mod display;
 pub mod explore_report;
+pub mod install_report;
 pub use tokensave_core::docs;
 pub mod doctor;
 pub use tokensave_core::dotnet;

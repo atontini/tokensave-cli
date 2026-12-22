@@ -173,6 +173,15 @@ pub enum TuiView {
         #[arg(long, requires_all = ["json", "select"])]
         yes: bool,
     },
+    /// Choose, review and apply agent integrations
+    Install {
+        /// Start with the current project's configuration instead of your global one
+        #[arg(long)]
+        local: bool,
+        /// Print a finite read-only inventory without changing anything
+        #[arg(long)]
+        json: bool,
+    },
     /// Explore savings recorded in the ledger
     Gain {
         /// Project directory (defaults to the current project)

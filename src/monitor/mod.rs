@@ -31,8 +31,8 @@ pub use state::{LogRow, LogRowKind, MonitorAction, MonitorState, RecencyRank};
 #[cfg(feature = "tui")]
 pub use ratatui_host::{
     run_app, run_app_for_project, run_app_with_clean, run_app_with_cost, run_app_with_discover,
-    run_app_with_explore, run_app_with_gain, run_app_with_profile, run_app_with_tools,
-    run_app_with_verify, run_app_with_vuln_reachability,
+    run_app_with_explore, run_app_with_gain, run_app_with_install, run_app_with_profile,
+    run_app_with_tools, run_app_with_verify, run_app_with_vuln_reachability,
 };
 
 /// Run the monitor using the frontend selected at compile time.

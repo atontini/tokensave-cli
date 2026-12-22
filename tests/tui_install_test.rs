@@ -1,0 +1,200 @@
+//! Check the Install inventory against real installs in disposable homes.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+
+use serde_json::Value;
+use tempfile::TempDir;
+
+struct Fixture {
+    _directory: TempDir,
+    home: PathBuf,
+    project: PathBuf,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let directory = TempDir::new().expect("fixture directory");
+        let home = directory.path().join("home");
+        let project = directory.path().join("project");
+        std::fs::create_dir(&home).expect("isolated home");
+        std::fs::create_dir(&project).expect("isolated project");
+        Self {
+            _directory: directory,
+            home,
+            project,
+        }
+    }
+
+    fn run(&self, args: &[&str]) -> Output {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_tokensave"));
+        for variable in [
+            "APPDATA",
+            "CLAUDE_CONFIG_DIR",
+            "CODEX_HOME",
+            "COPILOT_HOME",
+            "GROK_HOME",
+            "KIMI_CONFIG_DIR",
+            "OPENCODE_CONFIG",
+            "PI_CODING_AGENT_DIR",
+            "TOKENSAVE_USER_CONFIG_DIR",
+            "VIBE_HOME",
+            "XDG_CONFIG_HOME",
+        ] {
+            command.env_remove(variable);
+        }
+        command
+            .args(args)
+            .current_dir(&self.project)
+            .env("HOME", &self.home)
+            .env("USERPROFILE", &self.home)
+            // No agent executable from this machine may be started.
+            .env("PATH", self.home.join("bin"))
+            .env("TOKENSAVE_TELEMETRY", "0")
+            .env("TOKENSAVE_UPDATE_CHECK", "0")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .stdin(Stdio::null())
+            .output()
+            .expect("run tokensave")
+    }
+
+    fn inventory(&self, local: bool) -> Value {
+        let mut args = vec!["tui", "install", "--json"];
+        if local {
+            args.push("--local");
+        }
+        let output = self.run(&args);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        serde_json::from_slice(&output.stdout).expect("inventory JSON")
+    }
+
+    fn files(&self) -> BTreeMap<PathBuf, Vec<u8>> {
+        let mut files = BTreeMap::new();
+        for root in [&self.home, &self.project] {
+            read_files(root, &mut files);
+        }
+        files
+    }
+}
+
+fn read_files(directory: &Path, files: &mut BTreeMap<PathBuf, Vec<u8>>) {
+    for entry in std::fs::read_dir(directory).expect("read directory") {
+        let path = entry.expect("directory entry").path();
+        if path.is_dir() {
+            read_files(&path, files);
+        } else {
+            let contents = std::fs::read(&path).expect("read file");
+            files.insert(path, contents);
+        }
+    }
+}
+
+fn agent<'a>(inventory: &'a Value, id: &str) -> &'a Value {
+    inventory["agents"]
+        .as_array()
+        .expect("agents")
+        .iter()
+        .find(|agent| agent["id"] == id)
+        .expect("listed agent")
+}
+
+#[test]
+fn inventory_is_read_only_and_lists_every_agent_in_both_scopes() {
+    let fixture = Fixture::new();
+    let state = fixture.home.join(".tokensave");
+    std::fs::create_dir(&state).expect("state directory");
+    // Loading this through UserConfig would move it aside.
+    std::fs::write(state.join("config.toml"), "[unterminated").expect("damaged config");
+    let before = fixture.files();
+    for (local, scope) in [(false, "global"), (true, "project")] {
+        let report = fixture.inventory(local);
+        assert_eq!(report["scope"], scope);
+        assert_eq!(report["project"].is_string(), local);
+        let ids: Vec<_> = report["agents"]
+            .as_array()
+            .expect("agents")
+            .iter()
+            .map(|agent| agent["id"].as_str().expect("agent id"))
+            .collect();
+        assert_eq!(ids, tokensave::agents::available_integrations());
+        for entry in report["agents"].as_array().expect("agents") {
+            assert_eq!(entry["installed"], false, "{entry}");
+            let unsupported = local && entry["supports_local"] == false;
+            let expected = if unsupported {
+                "unsupported"
+            } else {
+                "not_installed"
+            };
+            assert_eq!(entry["state"], expected, "{entry}");
+        }
+    }
+    assert_eq!(fixture.files(), before);
+}
+
+#[test]
+fn unreadable_configuration_is_not_reported_as_absent() {
+    let fixture = Fixture::new();
+    let cursor = fixture.home.join(".cursor");
+    std::fs::create_dir(&cursor).expect("Cursor directory");
+    std::fs::write(cursor.join("mcp.json"), "{broken").expect("damaged config");
+    let report = fixture.inventory(false);
+    let entry = agent(&report, "cursor");
+    assert_eq!(entry["state"], "unknown", "{entry}");
+    assert_eq!(entry["detected"], true, "{entry}");
+    assert!(entry["files"][0]["has_tokensave_content"].is_null());
+    assert!(entry["notes"][0]
+        .as_str()
+        .expect("note")
+        .contains("invalid JSON"));
+}
+
+#[test]
+fn inventory_follows_installs_and_removals_in_each_scope() {
+    for local in [false, true] {
+        for integration in tokensave::agents::all_integrations() {
+            let id = integration.id();
+            if local && !integration.supports_local() {
+                continue;
+            }
+            let fixture = Fixture::new();
+            let scope = if local { &["--local"][..] } else { &[] };
+            let mut install = vec!["install", "--agent", id, "--git-hook", "no"];
+            install.extend(scope);
+            let output = fixture.run(&install);
+            if !output.status.success() {
+                // OMP needs its own executable.
+                assert_eq!(id, "omp", "{}", String::from_utf8_lossy(&output.stderr));
+                continue;
+            }
+            let report = fixture.inventory(local);
+            let entry = agent(&report, id);
+            assert_eq!(entry["installed"], true, "local={local} {entry}");
+            assert!(
+                entry["files"]
+                    .as_array()
+                    .expect("files")
+                    .iter()
+                    .any(|file| file["has_tokensave_content"] == true
+                        && Path::new(file["path"].as_str().expect("path")).is_file()),
+                "local={local} {entry}"
+            );
+
+            let mut uninstall = vec!["uninstall", "--agent", id, "--keep-git-hooks"];
+            uninstall.extend(scope);
+            let output = fixture.run(&uninstall);
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let report = fixture.inventory(local);
+            let entry = agent(&report, id);
+            assert_eq!(entry["state"], "not_installed", "local={local} {entry}");
+        }
+    }
+}
