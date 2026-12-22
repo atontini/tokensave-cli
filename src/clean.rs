@@ -17,13 +17,29 @@ pub(crate) fn stale_registration(root: &Path) -> bool {
     root.is_absolute() && missing(&crate::config::get_tokensave_dir(root))
 }
 
-pub(crate) async fn remove_registrations(db: &GlobalDb, paths: &[String]) -> usize {
+/// Remove the paths that are still stale. A registry write failure is recorded
+/// in the result with the progress made before it.
+pub(crate) async fn remove_registrations(db: &GlobalDb, paths: &[String]) -> CleanResult {
     let eligible = paths
         .iter()
         .filter(|path| stale_registration(Path::new(path)))
         .cloned()
         .collect::<Vec<_>>();
-    db.delete_projects(&eligible).await
+    match db.try_delete_projects(&eligible).await {
+        Ok(removed) => CleanResult {
+            removed,
+            skipped: paths.len().saturating_sub(removed),
+            failure: None,
+        },
+        Err(error) => CleanResult {
+            removed: error.deleted,
+            skipped: paths.len().saturating_sub(eligible.len()),
+            failure: Some(CleanFailure {
+                failed: eligible.len().saturating_sub(error.deleted),
+                error: error.source.to_string(),
+            }),
+        },
+    }
 }
 
 fn fail(message: impl Into<String>) -> TokenSaveError {
@@ -117,7 +133,29 @@ pub(crate) struct CleanPreview {
 #[derive(Serialize)]
 pub(crate) struct CleanResult {
     pub(crate) removed: usize,
+    /// Registrations that were no longer eligible.
     pub(crate) skipped: usize,
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    failure: Option<CleanFailure>,
+}
+
+/// Eligible registrations left in place by a failed registry write.
+#[derive(Serialize)]
+struct CleanFailure {
+    failed: usize,
+    error: String,
+}
+
+impl CleanResult {
+    pub(crate) fn into_result(self) -> Result<Self> {
+        match &self.failure {
+            None => Ok(self),
+            Some(CleanFailure { failed, error }) => Err(fail(format!(
+                "Could not remove {failed} registration(s): {error}. Removed {}, skipped {}.",
+                self.removed, self.skipped
+            ))),
+        }
+    }
 }
 
 fn registry_path() -> Result<std::path::PathBuf> {
@@ -148,18 +186,17 @@ pub(crate) async fn preview(global: bool, project: Option<&Path>) -> Result<Clea
 }
 
 async fn apply_at(db_path: &Path, selected: &[String]) -> Result<CleanResult> {
-    let removed = if selected.is_empty() || missing(db_path) {
-        0
-    } else {
-        let db = GlobalDb::open_at(db_path)
-            .await
-            .ok_or_else(|| fail("Could not open the global project registry for cleanup."))?;
-        remove_registrations(&db, selected).await
-    };
-    Ok(CleanResult {
-        removed,
-        skipped: selected.len().saturating_sub(removed),
-    })
+    if selected.is_empty() || missing(db_path) {
+        return Ok(CleanResult {
+            removed: 0,
+            skipped: selected.len(),
+            failure: None,
+        });
+    }
+    let db = GlobalDb::open_at(db_path)
+        .await
+        .ok_or_else(|| fail("Could not open the global project registry for cleanup."))?;
+    Ok(remove_registrations(&db, selected).await)
 }
 
 #[cfg(feature = "tui")]
@@ -195,6 +232,7 @@ pub async fn write_snapshot(
     if apply {
         let result = apply_at(&db_path, &selected).await?;
         println!("{}", serde_json::to_string_pretty(&result)?);
+        result.into_result()?;
     } else {
         println!(
             "{}",
@@ -229,7 +267,9 @@ pub async fn run(global: bool, project: Option<&Path>, dry_run: bool, yes: bool)
             "Use --dry-run to preview or --yes to confirm unattended cleanup.",
         ));
     };
-    let CleanResult { removed, skipped } = apply_at(&db_path, &selected).await?;
+    let CleanResult {
+        removed, skipped, ..
+    } = apply_at(&db_path, &selected).await?.into_result()?;
     println!(
         "Removed {removed}, preserved {}, skipped {skipped}.",
         total - selected.len()

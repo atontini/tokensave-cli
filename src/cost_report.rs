@@ -316,18 +316,20 @@ pub(crate) async fn collect(range: &str) -> Result<CostReport> {
     let copilot_present = source_present(&ingest_stats.coverage, "copilot");
     let augment_present = source_present(&ingest_stats.coverage, "augment");
 
-    let mut history = gdb
-        .usage_history(usage_range, now, constants::MAX_QUERY_MODELS)
+    // Cached turns outlive their local session directory. Leave them out before
+    // bucketing so the chart, model rows and totals cover the same providers.
+    let absent: Vec<&str> = [
+        ("droid", droid_present),
+        ("copilot", copilot_present),
+        ("augment", augment_present),
+    ]
+    .into_iter()
+    .filter_map(|(provider, present)| (!present).then_some(provider))
+    .collect();
+    let history = gdb
+        .usage_history_excluding(usage_range, now, constants::MAX_QUERY_MODELS, &absent)
         .await
         .map_err(|error| unavailable(&error.to_string()))?;
-
-    // If Augment's local session directory was removed, strip cached Augment
-    // reported USD from buckets when Pi has no reported spend in range.
-    if !augment_present && !history.providers.iter().any(|p| p.provider == "pi") {
-        for bucket in &mut history.buckets {
-            bucket.usage.reported_cost_usd = None;
-        }
-    }
 
     let since = if usage_range == UsageRange::Lifetime {
         0
@@ -360,12 +362,7 @@ pub(crate) async fn collect(range: &str) -> Result<CostReport> {
     let mut by_model: Vec<CostModelSummary> = history
         .models
         .into_iter()
-        .filter(|row| match row.provider.as_str() {
-            "droid" => droid_present && !crate::accounting::is_credits_only("droid"),
-            "copilot" => copilot_present && !crate::accounting::is_credits_only("copilot"),
-            "augment" => augment_present,
-            _ => true,
-        })
+        .filter(|row| !crate::accounting::is_credits_only(&row.provider))
         .map(|row| CostModelSummary {
             provider: row.provider,
             model: row.model,

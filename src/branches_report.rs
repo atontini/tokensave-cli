@@ -7,8 +7,10 @@ use serde::Serialize;
 use crate::branch::{current_branch, resolve_branch_db_path};
 use crate::branch_meta::load_branch_meta;
 use crate::config::{get_tokensave_dir, resolve_path_with_discovery};
-use crate::errors::Result;
+use crate::errors::{Result, TokenSaveError};
 use crate::tokensave::sync_in_progress;
+
+const BRANCH_META_FILENAME: &str = "branch-meta.json";
 
 #[derive(Serialize)]
 pub(crate) struct BranchReport {
@@ -27,14 +29,26 @@ struct BranchRow {
     last_sync_unix_seconds: Option<u64>,
 }
 
-pub(crate) fn collect(path: Option<String>) -> BranchReport {
+pub(crate) fn collect(path: Option<String>) -> Result<BranchReport> {
     collect_project(&resolve_path_with_discovery(path))
 }
 
-pub(crate) fn collect_project(root: &Path) -> BranchReport {
+pub(crate) fn collect_project(root: &Path) -> Result<BranchReport> {
     let state = get_tokensave_dir(root);
     let sync_started = sync_in_progress(root);
+    let metadata_path = state.join(BRANCH_META_FILENAME);
+    // Core returns no metadata for both a missing and an unusable file. Only a
+    // missing one means that the project tracks no branches.
+    let metadata_present = metadata_path.try_exists()?;
     let metadata = load_branch_meta(&state);
+    if metadata_present && metadata.is_none() {
+        return Err(TokenSaveError::Config {
+            message: format!(
+                "Could not read the branch metadata at '{}'",
+                metadata_path.display()
+            ),
+        });
+    }
     let mut branches = Vec::new();
     if let Some(meta) = &metadata {
         branches.reserve(meta.branches.len());
@@ -53,18 +67,18 @@ pub(crate) fn collect_project(root: &Path) -> BranchReport {
         branches.sort_unstable_by(|a, b| a.name.cmp(&b.name));
     }
 
-    BranchReport {
+    Ok(BranchReport {
         project_root: root.to_string_lossy().into_owned(),
         checkout_branch: current_branch(root),
         default_branch: metadata.map(|meta| meta.default_branch),
         project_sync_in_progress: sync_started || sync_in_progress(root),
         branches,
-    }
+    })
 }
 
 /// Print a finite inventory of the project's tracked branch indexes.
 pub fn write_snapshot(path: Option<String>) -> Result<()> {
-    println!("{}", serde_json::to_string_pretty(&collect(path))?);
+    println!("{}", serde_json::to_string_pretty(&collect(path)?)?);
     Ok(())
 }
 

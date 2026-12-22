@@ -27,6 +27,47 @@ fn json(output: &Output) -> Value {
 }
 
 #[tokio::test]
+async fn tui_clean_reports_registry_write_failures() {
+    let home = tempfile::tempdir().unwrap();
+    let registry = tokensave::config::get_global_tokensave_dir(home.path()).join("global.db");
+    let stale = home.path().join("old");
+    let db = GlobalDb::open_at(&registry).await.unwrap();
+    db.upsert(&stale, 0).await;
+    drop(db);
+    let database = libsql::Builder::new_local(&registry).build().await.unwrap();
+    database
+        .connect()
+        .unwrap()
+        .execute_batch(
+            "CREATE TRIGGER reject_delete BEFORE DELETE ON projects
+             BEGIN SELECT RAISE(ABORT, 'fixture rejects deletion'); END",
+        )
+        .await
+        .unwrap();
+    drop(database);
+
+    let stale = normalize_project_key(&stale);
+    let output = run(
+        home.path(),
+        &["--json", "--global", "--select", &stale, "--yes"],
+    );
+    assert!(!output.status.success());
+    let outcome: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(outcome["removed"], 0);
+    assert_eq!(outcome["skipped"], 0);
+    assert_eq!(outcome["failed"], 1);
+    assert!(outcome["error"]
+        .as_str()
+        .unwrap()
+        .contains("fixture rejects deletion"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("fixture rejects deletion"));
+    assert_eq!(
+        json(&run(home.path(), &["--json", "--global"]))["eligible"],
+        serde_json::json!([stale])
+    );
+}
+
+#[tokio::test]
 async fn tui_clean_previews_and_removes_only_the_confirmed_subset() {
     let home = tempfile::tempdir().unwrap();
     let args = ["--json", "--global"];
