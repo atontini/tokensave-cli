@@ -3,32 +3,44 @@
 
 mod app;
 mod branches;
+mod clean;
 mod cost;
 mod dashboard;
 mod display;
 mod doctor;
 mod gain;
+mod memory;
 mod monitor;
+mod profile_report;
 mod projects;
+mod servers;
 mod status;
 mod terminal;
 mod theme;
+mod tools;
+mod verify;
 
 pub use app::{AppHost, AppOptions, View, run_app};
 pub use branches::{BranchReport, BranchRow};
+pub use clean::{CleanOutcome, CleanPreview, CleanRequest, CleanUpdate};
 pub use cost::{
     CostAgentRow, CostBucket, CostCoverageState, CostModelRow, CostOptions, CostReport, CostTaskRow,
 };
 pub use dashboard::overview_destinations;
 pub use doctor::{CheckStatus, DoctorCheck, DoctorSection};
 pub use gain::{GainFilter, GainOptions, GainReport, GainRow};
+pub use memory::{MemoryReport, MemoryRow};
 pub use monitor::history::{
     HistoricalBucket, HistoricalModel, HistoricalPerformance, HistoricalProvider, HistoricalTool,
     HistoricalUsage, HistoryRange, HistoryReport,
 };
 pub use monitor::run;
+pub use profile_report::{ProfileEngine, ProfileFinding, ProfileReport, ProfileRow};
 pub use projects::{ProjectIndex, ProjectRow};
+pub use servers::ServerRow;
 pub use status::StatusReport;
+pub use tools::{ToolCatalog, ToolEntry, ToolField, ToolOutput, ToolRequest, ToolUpdate};
+pub use verify::{VerifyFinding, VerifyReport};
 
 /// Live activity and accounting supplied by the monitor host.
 pub trait Activity {

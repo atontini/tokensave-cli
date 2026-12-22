@@ -11,6 +11,7 @@
 pub use tokensave_core::profile::*;
 
 pub mod export;
+pub mod report_view;
 pub mod sharing;
 
 /// Registers [`sharing::after_flush`] as the core profiler's post-flush hook.
@@ -28,6 +29,7 @@ mod tests {
         // `sharing` is the one module allowed to upload, behind consent.
         let sources = [
             include_str!("export.rs"),
+            include_str!("report_view.rs"),
             include_str!("../profile_command.rs"),
         ];
         // Built with concat! so this test's own source does not match.

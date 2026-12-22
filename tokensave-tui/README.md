@@ -38,6 +38,12 @@ tokensave dashboard
 tokensave monitor
 tokensave tui status
 tokensave tui doctor
+tokensave tui servers
+tokensave tui memory
+tokensave tui clean --global
+tokensave tui verify
+tokensave tui tool
+tokensave tui profile report
 tokensave tui gain
 tokensave tui cost
 tokensave tui list
@@ -56,6 +62,30 @@ snapshot.
 Doctor groups read-only installation checks and displays suggested commands
 alongside the findings. Use `tokensave tui doctor --json` for the same checks in
 machine-readable form.
+
+Servers lists live local MCP processes and the project and index each process
+holds. Press `R` to refresh or use `tokensave tui servers --json` for the
+finite inventory.
+
+Memory refreshes live resident memory for recorded local processes and
+preserves the recorded peak and its phase for inspection. Use
+`tokensave tui memory --json` for a finite snapshot.
+
+Clean previews stale project registrations. Mark paths with Space and use
+Enter to review them before confirming with `Y`. Add `--dry-run` for
+preview-only interaction or `--json` for a finite structured preview.
+
+Verify shows the read-only index verification results and suggested actions.
+Use `D` for deep verification or `tokensave tui verify --json` for a finite
+report.
+
+Tools searches the MCP catalog and builds input fields from each tool's schema.
+Press F5 to run a read-only tool or review an invocation that may write. Use
+`tokensave tui tool --json` to read the catalog without a terminal.
+
+Profile Report shows cumulative timings, recorded slow counts, latency
+percentiles, and bottleneck evidence. Use `tokensave tui profile report --json`
+for a finite snapshot.
 
 Gain explores daily UTC history and per-tool breakdowns from the savings ledger,
 with project/all-projects and date-range filters. Use `tokensave tui gain --json`

@@ -7,6 +7,18 @@ use crate::Spinner;
 use tokensave::config::{discover_project, ProjectDiscovery};
 use tokensave::tokensave::TokenSave;
 
+pub(crate) fn handle_servers(json: bool) {
+    let entries = tokensave::servers::list();
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&entries).unwrap_or_else(|_| "[]".to_string())
+        );
+    } else {
+        print!("{}", tokensave::servers::render(&entries));
+    }
+}
+
 /// Handles `tokensave state list|prune` (#919).
 pub(crate) fn handle_state_action(action: crate::cli::StateAction) {
     use crate::cli::StateAction;

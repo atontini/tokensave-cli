@@ -2,7 +2,7 @@
 
 use std::io::{self, IsTerminal};
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::Frame;
@@ -12,15 +12,21 @@ use ratatui::widgets::{Block, Paragraph, Wrap};
 
 use crate::Activity;
 use crate::branches::{BranchReport, BranchesView};
+use crate::clean::{CleanRequest, CleanUpdate, CleanView};
 use crate::cost::{CostOptions, CostReport, CostView};
 use crate::dashboard::Dashboard;
 use crate::doctor::{DoctorSection, DoctorView};
 use crate::gain::{GainFilter, GainOptions, GainReport, GainView};
+use crate::memory::{MemoryReport, MemoryView};
 use crate::monitor::{self, MonitorView};
+use crate::profile_report::{ProfileReport, ProfileView};
 use crate::projects::{ProjectIndex, ProjectRow, ProjectsView};
+use crate::servers::{ServerRow, ServersView};
 use crate::status::{StatusReport, StatusView};
 use crate::terminal::TerminalSession;
 use crate::theme::Theme;
+use crate::tools::{ToolRequest, ToolUpdate, ToolView};
+use crate::verify::{VerifyReport, VerifyView};
 
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
 const SECTIONS: [&str; 6] = [
@@ -31,7 +37,7 @@ const SECTIONS: [&str; 6] = [
     "System",
     "Settings",
 ];
-const VIEWS: [View; 8] = [
+const VIEWS: [View; 14] = [
     View::Overview,
     View::Status,
     View::Projects,
@@ -40,6 +46,12 @@ const VIEWS: [View; 8] = [
     View::Gain,
     View::Cost,
     View::Doctor,
+    View::Servers,
+    View::Memory,
+    View::ProfileReport,
+    View::Verify,
+    View::Tools,
+    View::Clean,
 ];
 const FOOTER: &str = "0 Dashboard  1-6 Sections  [ ] Views  ^P Commands  ? Help  Q Quit";
 const HELP_FOOTER: &str = "Up/Down Scroll  Esc Close";
@@ -103,6 +115,48 @@ const DOCTOR_SHORTCUTS: &[&str] = &[
     "R  Rerun read-only diagnostics",
 ];
 
+const SERVERS_SHORTCUTS: &[&str] = &[
+    "Up / Down  Select a server or scroll its details",
+    "Home / End  First or last row",
+    "Enter  Inspect the selected server",
+    "Esc  Return to the server list",
+    "R  Refresh the local server inventory",
+];
+
+const MEMORY_SHORTCUTS: &[&str] = &[
+    "Up / Down  Select a process or scroll its details",
+    "Home / End  First or last row",
+    "Enter  Inspect the selected process",
+    "Esc  Return to the process list",
+    "R  Sample memory now",
+];
+
+const CLEAN_SHORTCUTS: &[&str] = &[
+    "Up / Down  Browse eligible registrations",
+    "Space  Mark or unmark a registration",
+    "Enter  Review the marked paths",
+    "Y  Remove the paths in the confirmation screen",
+    "Esc  Cancel confirmation",
+    "R  Reload eligibility",
+];
+
+const VERIFY_SHORTCUTS: &[&str] = &[
+    "Up / Down  Browse findings or scroll details",
+    "Enter  Inspect the selected finding",
+    "Esc  Cancel a running check or return to findings",
+    "D  Switch between quick and deep verification",
+    "R  Rerun verification",
+];
+
+const TOOL_SHORTCUTS: &[&str] = &[
+    "/  Filter the catalog by name or description",
+    "Enter  Open a tool, edit a field, or save its value",
+    "Delete  Clear the selected field",
+    "F5  Run a read-only tool or review a tool that may write",
+    "Y  Confirm the tool shown in the review",
+    "Esc  Return to the previous screen",
+];
+
 const GAIN_SHORTCUTS: &[&str] = &[
     "Tab / Shift+Tab  Switch history and tools",
     "Up / Down  Scroll the selected table",
@@ -132,6 +186,12 @@ pub enum View {
     Gain,
     Cost,
     Doctor,
+    Servers,
+    Memory,
+    ProfileReport,
+    Verify,
+    Tools,
+    Clean,
 }
 
 impl View {
@@ -140,7 +200,8 @@ impl View {
             Self::Overview | Self::Status => 0,
             Self::Projects | Self::Branches => 1,
             Self::Monitor | Self::Gain | Self::Cost => 2,
-            Self::Doctor => 4,
+            Self::Doctor | Self::Servers | Self::Memory | Self::ProfileReport | Self::Verify => 4,
+            Self::Clean | Self::Tools => 5,
         }
     }
 
@@ -154,6 +215,12 @@ impl View {
             Self::Gain => "Gain",
             Self::Cost => "Cost",
             Self::Doctor => "Doctor",
+            Self::Servers => "Servers",
+            Self::Memory => "Memory",
+            Self::ProfileReport => "Profile Report",
+            Self::Verify => "Verify",
+            Self::Tools => "Tools",
+            Self::Clean => "Clean",
         }
     }
 }
@@ -163,6 +230,7 @@ pub struct AppOptions {
     pub initial_view: View,
     pub gain: GainOptions,
     pub cost: CostOptions,
+    pub verify_deep: bool,
 }
 
 /// Non-blocking host callbacks polled by the unified Ratatui shell.
@@ -181,6 +249,22 @@ pub trait AppHost {
     fn poll_branches(&mut self, project: Option<&Path>) -> Option<Result<BranchReport, String>>;
     /// Poll a pending read-only Doctor report.
     fn poll_doctor(&mut self) -> Option<Result<Vec<DoctorSection>, String>>;
+    /// Poll the inventory of running local MCP servers.
+    fn poll_servers(&mut self) -> Option<Result<Vec<ServerRow>, String>>;
+    /// Poll a pending sample of resident memory for recorded local processes.
+    fn poll_memory(&mut self) -> Option<Result<MemoryReport, String>>;
+    /// Poll a cleanup preview or a previously confirmed selection.
+    fn poll_clean(&mut self, request: CleanRequest<'_>) -> Option<Result<CleanUpdate, String>>;
+    /// Poll a pending index verification.
+    fn poll_verify(&mut self, deep: bool) -> Option<Result<VerifyReport, String>>;
+    /// Stop a pending index verification.
+    fn cancel_verify(&mut self);
+    /// Poll the recorded profiling report.
+    fn poll_profile(&mut self) -> Option<Result<ProfileReport, String>>;
+    /// Poll the catalog or an explicit tool invocation.
+    fn poll_tools(&mut self, request: ToolRequest<'_>) -> Option<Result<ToolUpdate, String>>;
+    /// Cancel an in-flight read-only tool invocation.
+    fn cancel_tool_read(&mut self);
     /// Poll a pending Gain report for the active filter.
     fn poll_gain(&mut self, filter: GainFilter) -> Option<Result<GainReport, String>>;
     /// Poll a pending Cost report for the active time range.
@@ -265,6 +349,19 @@ impl Navigation {
             Some(View::Projects) => PROJECTS_SHORTCUTS,
             Some(View::Branches) => BRANCHES_SHORTCUTS,
             Some(View::Doctor) => DOCTOR_SHORTCUTS,
+            Some(View::Servers) => SERVERS_SHORTCUTS,
+            Some(View::Memory) => MEMORY_SHORTCUTS,
+            Some(View::ProfileReport) => &[
+                "Tab  Switch cumulative time, slow calls, and bottlenecks",
+                "E  Switch engines when more than one has data",
+                "Enter  Inspect the selected operation or finding",
+                "Up / Down  Browse rows or scroll details",
+                "Esc  Return to the list",
+                "R  Reload profiling data",
+            ],
+            Some(View::Verify) => VERIFY_SHORTCUTS,
+            Some(View::Tools) => TOOL_SHORTCUTS,
+            Some(View::Clean) => CLEAN_SHORTCUTS,
             Some(View::Gain) => GAIN_SHORTCUTS,
             Some(View::Cost) => COST_SHORTCUTS,
             _ => &[],
@@ -463,6 +560,12 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
             View::Projects => "tokensave tui list --json",
             View::Branches => "tokensave tui branch list --json",
             View::Doctor => "tokensave tui doctor --json",
+            View::Servers => "tokensave tui servers --json",
+            View::Memory => "tokensave tui memory --json",
+            View::ProfileReport => "tokensave tui profile report --json",
+            View::Verify => "tokensave tui verify --json",
+            View::Tools => "tokensave tui tool --json",
+            View::Clean => "tokensave tui clean --json",
             View::Gain => "tokensave tui gain --json",
             View::Cost => "tokensave tui cost --json",
             _ => "tokensave monitor --json",
@@ -484,11 +587,17 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
     let mut projects = ProjectsView::default();
     let mut branches = BranchesView::default();
     let mut doctor = DoctorView::default();
+    let mut servers = ServersView::default();
+    let mut memory = MemoryView::default();
+    let mut profile = ProfileView::default();
+    let mut clean = CleanView::default();
+    let mut verify = VerifyView::new(options.verify_deep);
+    let mut tools = ToolView::default();
     let mut gain = GainView::new(options.gain);
     let mut cost = CostView::new(options.cost);
     let mut dirty = true;
 
-    while !host.is_cancelled() {
+    while !host.is_cancelled() || clean.is_applying() || tools.is_committing() {
         if navigation.view() == Some(View::Status) {
             dirty |= status.poll(&mut || host.poll_status());
         }
@@ -500,6 +609,24 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
         }
         if navigation.view() == Some(View::Doctor) {
             dirty |= doctor.poll(&mut || host.poll_doctor());
+        }
+        if navigation.view() == Some(View::Servers) {
+            dirty |= servers.poll(&mut || host.poll_servers());
+        }
+        if navigation.view() == Some(View::Memory) {
+            dirty |= memory.poll(Instant::now(), &mut || host.poll_memory());
+        }
+        if navigation.view() == Some(View::ProfileReport) {
+            dirty |= profile.poll(|| host.poll_profile());
+        }
+        if navigation.view() == Some(View::Clean) {
+            dirty |= clean.poll(|request| host.poll_clean(request));
+        }
+        if navigation.view() == Some(View::Verify) {
+            dirty |= verify.poll(|deep| host.poll_verify(deep));
+        }
+        if navigation.view() == Some(View::Tools) {
+            dirty |= tools.poll(|request| host.poll_tools(request));
         }
         if navigation.view() == Some(View::Gain) {
             dirty |= gain.poll(&mut |filter| host.poll_gain(filter));
@@ -538,6 +665,18 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
                         branches.render(frame, content, theme);
                     } else if navigation.view() == Some(View::Doctor) {
                         doctor.render(frame, content, theme);
+                    } else if navigation.view() == Some(View::Servers) {
+                        servers.render(frame, content, theme);
+                    } else if navigation.view() == Some(View::Memory) {
+                        memory.render(frame, content, theme);
+                    } else if navigation.view() == Some(View::ProfileReport) {
+                        profile.render(frame, content, theme);
+                    } else if navigation.view() == Some(View::Clean) {
+                        clean.render(frame, content, theme);
+                    } else if navigation.view() == Some(View::Verify) {
+                        verify.render(frame, content, theme);
+                    } else if navigation.view() == Some(View::Tools) {
+                        tools.render(frame, content, theme);
                     } else if navigation.view() == Some(View::Gain) {
                         gain.render(frame, content, theme);
                     } else if navigation.view() == Some(View::Cost) {
@@ -562,6 +701,17 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
         let event = event::read()?;
         match event {
             Event::Resize(..) => dirty = true,
+            Event::Key(key) if navigation.view() == Some(View::Clean) && clean.is_modal() => {
+                dirty |= clean.handle(key);
+            }
+            Event::Key(key) if navigation.view() == Some(View::Tools) && tools.captures_keys() => {
+                if tools.cancel_read(key) {
+                    host.cancel_tool_read();
+                    dirty = true;
+                } else {
+                    dirty |= tools.handle(key);
+                }
+            }
             Event::Key(key)
                 if navigation.view() == Some(View::Monitor)
                     && let Some(changed) = monitor.handle_filter_key(key) =>
@@ -642,6 +792,29 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
                 }
                 Input::PassThrough if navigation.view() == Some(View::Doctor) => {
                     dirty |= doctor.handle(key);
+                }
+                Input::PassThrough if navigation.view() == Some(View::Servers) => {
+                    dirty |= servers.handle(key);
+                }
+                Input::PassThrough if navigation.view() == Some(View::Memory) => {
+                    dirty |= memory.handle(key);
+                }
+                Input::PassThrough if navigation.view() == Some(View::ProfileReport) => {
+                    dirty |= profile.handle(key);
+                }
+                Input::PassThrough if navigation.view() == Some(View::Clean) => {
+                    dirty |= clean.handle(key);
+                }
+                Input::PassThrough if navigation.view() == Some(View::Verify) => {
+                    if verify.cancel(key) {
+                        host.cancel_verify();
+                        dirty = true;
+                    } else {
+                        dirty |= verify.handle(key);
+                    }
+                }
+                Input::PassThrough if navigation.view() == Some(View::Tools) => {
+                    dirty |= tools.handle(key);
                 }
                 Input::PassThrough if navigation.view() == Some(View::Gain) => {
                     dirty |= gain.handle(key);
@@ -803,6 +976,21 @@ mod tests {
         assert!(matches!(nav.handle(key(KeyCode::Esc)), Input::PassThrough));
         nav.handle(key(KeyCode::Char('1')));
         assert_eq!(nav.view(), Some(View::Overview));
+    }
+
+    #[test]
+    fn memory_is_available_from_system_and_keeps_its_subtab() {
+        let mut nav = Navigation::new(View::Servers);
+        let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+        nav.handle(key(KeyCode::Char(']')));
+        assert_eq!(nav.view(), Some(View::Memory));
+        nav.handle(key(KeyCode::Char('3')));
+        nav.handle(key(KeyCode::Char('5')));
+        assert_eq!(nav.view(), Some(View::Memory));
+        assert!(
+            nav.help_shortcuts()
+                .any(|shortcut| shortcut == "R  Sample memory now")
+        );
     }
 
     #[test]

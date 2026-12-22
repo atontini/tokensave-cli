@@ -269,3 +269,58 @@ fn test_run_at_clean_purges_dead_slots() {
     assert_eq!(remaining.len(), 1);
     assert_eq!(remaining[0].pid, me);
 }
+
+#[cfg(unix)]
+#[test]
+fn tui_memory_snapshot_is_finite_and_retains_recorded_peaks() {
+    use std::process::{Command, Stdio};
+
+    let home = TempDir::new().unwrap();
+    let directory = home.path().join(".tokensave");
+    let run = || {
+        let output = Command::new(env!("CARGO_BIN_EXE_tokensave"))
+            .args(["tui", "memory", "--json"])
+            .env("HOME", home.path())
+            .current_dir(home.path())
+            .stdin(Stdio::null())
+            .output()
+            .expect("run the memory snapshot");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        serde_json::from_slice::<serde_json::Value>(&output.stdout)
+            .expect("parse the memory report")
+    };
+    assert_eq!(run()["processes"], serde_json::json!([]));
+    assert!(
+        !directory.exists(),
+        "an empty snapshot must not initialize telemetry"
+    );
+
+    let live_pid = u64::from(std::process::id());
+    let dead_pid = DEAD_PID_BASE + 5;
+    write(&directory, &sample(live_pid, "idle", 200, true));
+    write(&directory, &sample(dead_pid, "sync:extract", 100, true));
+    write(&directory, &sample(dead_pid, "idle", 80, false));
+    let report = run();
+    let rows = report["processes"].as_array().expect("process rows");
+    let row = |pid| {
+        rows.iter()
+            .find(|row| row["pid"] == pid)
+            .expect("recorded process")
+    };
+    assert!(
+        report["sampled_at"].as_u64().unwrap()
+            >= row(live_pid)["last_recorded_at"].as_u64().unwrap()
+    );
+    assert!(row(live_pid)["live_rss_bytes"]
+        .as_u64()
+        .is_some_and(|rss| rss > 0));
+    assert!(row(dead_pid)["live_rss_bytes"].is_null());
+    assert_eq!(row(dead_pid)["last_recorded_rss_bytes"], 80);
+    assert_eq!(row(dead_pid)["peak_recorded_rss_bytes"], 100);
+    assert_eq!(row(dead_pid)["peak_phase"], "sync:extract");
+    assert_eq!(reader(&directory).occupied().len(), 2);
+}

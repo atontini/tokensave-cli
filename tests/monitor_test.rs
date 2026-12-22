@@ -716,6 +716,12 @@ fn tui_routes_reject_pipes_without_opening_the_activity_feed() {
         &["tui"][..],
         &["tui", "overview"],
         &["tui", "monitor"],
+        &["tui", "servers"],
+        &["tui", "memory"],
+        &["tui", "clean"],
+        &["tui", "verify"],
+        &["tui", "tool"],
+        &["tui", "profile", "report"],
         &["tui", "unknown-view"],
     ] {
         let output = Command::new(env!("CARGO_BIN_EXE_tokensave"))
@@ -733,10 +739,15 @@ fn tui_routes_reject_pipes_without_opening_the_activity_feed() {
             assert!(stderr.contains("unknown-view"), "{stderr}");
         } else {
             assert_eq!(output.status.code(), Some(1), "{stderr}");
-            let snapshot = if args.last() == Some(&"monitor") {
-                "tokensave monitor --json"
-            } else {
-                "tokensave dashboard --json"
+            let snapshot = match args.last() {
+                Some(&"monitor") => "tokensave monitor --json",
+                Some(&"servers") => "tokensave tui servers --json",
+                Some(&"memory") => "tokensave tui memory --json",
+                Some(&"clean") => "tokensave tui clean --json",
+                Some(&"verify") => "tokensave tui verify --json",
+                Some(&"tool") => "tokensave tui tool --json",
+                Some(&"report") => "tokensave tui profile report --json",
+                _ => "tokensave dashboard --json",
             };
             assert!(stderr.contains(snapshot), "{stderr}");
             #[cfg(feature = "tui")]
@@ -749,6 +760,53 @@ fn tui_routes_reject_pipes_without_opening_the_activity_feed() {
         }
     }
     assert!(!home.path().join(".tokensave").join("monitor.mmap").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn tui_servers_json_matches_the_existing_inventory() {
+    use std::process::{Command, Stdio};
+
+    let home = TempDir::new().unwrap();
+    let project = home.path().join("example");
+    let index = project.join("branches").join("feature.db");
+    let pid = std::process::id();
+    let registry = home.path().join(".tokensave").join("servers");
+    tokensave::servers::register_at(&registry, pid, &project, &index, None);
+
+    let run = |args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_tokensave"))
+            .args(args)
+            .env("HOME", home.path())
+            .env("TOKENSAVE_SKIP_AGENT_MAINTENANCE", "1")
+            .current_dir(home.path())
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()
+    };
+
+    let snapshot = run(&["tui", "servers", "--json"]);
+    assert_eq!(snapshot[0]["pid"], pid);
+    assert_eq!(snapshot[0]["db_path"], index.to_string_lossy().as_ref());
+
+    // Browsing leaves stale markers alone. `tokensave servers` still reaps them.
+    let stale = registry.join("4000000000.json");
+    let live_marker = std::fs::read_to_string(registry.join(format!("{pid}.json"))).unwrap();
+    let mut marker: serde_json::Value = serde_json::from_str(&live_marker).unwrap();
+    marker["pid"] = 4_000_000_000_u32.into();
+    std::fs::write(&stale, marker.to_string()).unwrap();
+    let broken = registry.join("broken.json");
+    std::fs::write(&broken, "{").unwrap();
+    assert_eq!(run(&["tui", "servers", "--json"]), snapshot);
+    assert!(stale.is_file() && broken.is_file());
+    assert_eq!(run(&["servers", "--json"]), snapshot);
+    assert!(!stale.exists() && !broken.exists());
 }
 
 #[test]

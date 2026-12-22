@@ -519,19 +519,30 @@ async fn run(cli: Cli) -> tokensave::errors::Result<()> {
     }
 
     // Verification must bypass config saves, telemetry and agent maintenance.
-    if let Commands::Verify {
-        path,
-        deep,
-        repair,
-        json,
-    } = &command
-    {
+    let verification = match &command {
+        Commands::Verify {
+            path,
+            deep,
+            repair,
+            json,
+        } => Some((path, *deep, *repair, *json)),
+        Commands::Tui {
+            view:
+                Some(cli::TuiView::Verify {
+                    path,
+                    deep,
+                    json: true,
+                }),
+        } => Some((path, *deep, false, true)),
+        _ => None,
+    };
+    if let Some((path, deep, repair, json)) = verification {
         let root = match path {
             Some(path) => std::path::PathBuf::from(path),
             None => tokensave::config::resolve_path_with_discovery(None),
         };
-        let report = tokensave::verify::verify(&root, *deep, *repair).await;
-        if *json {
+        let report = tokensave::verify::verify(&root, deep, repair).await;
+        if json {
             println!("{}", serde_json::to_string(&report)?);
         } else {
             println!(
@@ -644,6 +655,27 @@ async fn run(cli: Cli) -> tokensave::errors::Result<()> {
         return tokensave::projects_report::write_overview().await;
     }
     if let Commands::Tui {
+        view:
+            Some(cli::TuiView::Tool {
+                project,
+                all,
+                json: true,
+                name,
+                args,
+                yes,
+            }),
+    } = &command
+    {
+        return tokensave::tool_catalog::write_snapshot(
+            project.clone(),
+            *all,
+            name.as_deref(),
+            args.as_deref(),
+            *yes,
+        )
+        .await;
+    }
+    if let Commands::Tui {
         view: Some(cli::TuiView::List { json: true }),
     } = &command
     {
@@ -670,6 +702,32 @@ async fn run(cli: Cli) -> tokensave::errors::Result<()> {
         return tokensave::status_report::write_snapshot(path.clone(), branch.as_deref()).await;
     }
     if let Commands::Tui {
+        view: Some(cli::TuiView::Servers { json: true }),
+    } = &command
+    {
+        return tokensave::servers_report::write_snapshot();
+    }
+    if let Commands::Tui {
+        view:
+            Some(cli::TuiView::Clean {
+                global,
+                project,
+                json: true,
+                select,
+                yes,
+                ..
+            }),
+    } = &command
+    {
+        return tokensave::clean::write_snapshot(*global, project.as_deref(), select, *yes).await;
+    }
+    if let Commands::Tui {
+        view: Some(cli::TuiView::Memory { json: true }),
+    } = &command
+    {
+        return tokensave::memory_report::write_snapshot();
+    }
+    if let Commands::Tui {
         view: Some(cli::TuiView::Doctor { json: true }),
     } = &command
     {
@@ -692,6 +750,16 @@ async fn run(cli: Cli) -> tokensave::errors::Result<()> {
     } = &command
     {
         return tokensave::cost_report::write_snapshot(range).await;
+    }
+
+    if let Commands::Tui {
+        view:
+            Some(cli::TuiView::Profile {
+                action: action @ cli::TuiProfileAction::Report { json: true, .. },
+            }),
+    } = &command
+    {
+        return tokensave::profile::report_view::write_snapshot(&action.options());
     }
 
     let interactive = match &command {
@@ -1875,17 +1943,7 @@ async fn run(cli: Cli) -> tokensave::errors::Result<()> {
             tokensave_mcp::serve::run(options, &serve::CliServeHost).await?;
             exit_after_serve();
         }
-        Commands::Servers { json } => {
-            let entries = tokensave::servers::list();
-            if json {
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&entries).unwrap_or_else(|_| "[]".to_string())
-                );
-            } else {
-                print!("{}", tokensave::servers::render(&entries));
-            }
-        }
+        Commands::Servers { json } => commands::handle_servers(json),
         Commands::Upgrade { .. } | Commands::Channel { .. } => {
             unreachable!("upgrade and channel are dispatched before startup maintenance");
         }
@@ -2487,6 +2545,25 @@ fn run_tui(view: cli::TuiView) -> io::Result<()> {
         } => (tokensave_tui::View::Branches, path),
         cli::TuiView::Status { path, .. } => (tokensave_tui::View::Status, path),
         cli::TuiView::Doctor { .. } => (tokensave_tui::View::Doctor, None),
+        cli::TuiView::Servers { .. } => (tokensave_tui::View::Servers, None),
+        cli::TuiView::Memory { .. } => (tokensave_tui::View::Memory, None),
+        cli::TuiView::Verify { path, deep, .. } => {
+            return tokensave::monitor::run_app_with_verify(path.as_deref(), deep);
+        }
+        cli::TuiView::Tool { project, all, .. } => {
+            return tokensave::monitor::run_app_with_tools(project.as_deref(), all);
+        }
+        cli::TuiView::Profile { action } => {
+            return tokensave::monitor::run_app_with_profile(action.options());
+        }
+        cli::TuiView::Clean {
+            global,
+            project,
+            dry_run,
+            ..
+        } => {
+            return tokensave::monitor::run_app_with_clean(global, project, dry_run);
+        }
         cli::TuiView::Gain {
             project,
             all,
@@ -2520,6 +2597,12 @@ fn run_tui(view: cli::TuiView) -> io::Result<()> {
         cli::TuiView::Branch { .. } => "tokensave tui branch list --json",
         cli::TuiView::Status { .. } => "tokensave tui status --json",
         cli::TuiView::Doctor { .. } => "tokensave tui doctor --json",
+        cli::TuiView::Servers { .. } => "tokensave tui servers --json",
+        cli::TuiView::Memory { .. } => "tokensave tui memory --json",
+        cli::TuiView::Verify { .. } => "tokensave tui verify --json",
+        cli::TuiView::Tool { .. } => "tokensave tui tool --json",
+        cli::TuiView::Profile { .. } => "tokensave tui profile report --json",
+        cli::TuiView::Clean { .. } => "tokensave tui clean --json",
         cli::TuiView::Gain { .. } => "tokensave tui gain --json",
         cli::TuiView::Cost { .. } => "tokensave tui cost --json",
         _ => "tokensave monitor --json",

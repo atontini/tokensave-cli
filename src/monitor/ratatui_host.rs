@@ -9,7 +9,11 @@ use std::sync::Arc;
 use tokensave_tui::{
     AccountingReport, AccountingWindow, Activity, ActivityRow, AppHost, AppOptions, BranchReport,
     CostOptions, CostReport, CoverageState, DoctorSection, GainFilter, GainOptions, GainReport,
-    HistoryRange, HistoryReport, ProjectIndex, ProjectRow, SourceCoverage, StatusReport, View,
+    HistoryRange, HistoryReport, MemoryReport, ProjectIndex, ProjectRow, ServerRow, SourceCoverage,
+    StatusReport, View,
+};
+use tokensave_tui::{
+    CleanOutcome, CleanPreview, CleanRequest, CleanUpdate, ToolRequest, ToolUpdate, VerifyReport,
 };
 use tokio::sync::{mpsc, watch};
 
@@ -18,6 +22,7 @@ use super::live::LiveMonitor;
 use super::report::{AccountingWindow as LocalWindow, ActivityRow as LocalRow};
 use super::MonitorAction;
 use crate::accounting::parser::CoverageState as LocalCoverage;
+use crate::profile::report_view;
 
 /// Background OS thread running synchronous read-only Doctor checks outside the
 /// Tokio runtime so quitting the TUI never blocks on an in-flight file or Git
@@ -68,12 +73,19 @@ pub fn run_app_for_project(view: View, project: Option<&str>) -> io::Result<()> 
             range: crate::gain_report::DEFAULT_RANGE,
         },
         crate::cost_report::DEFAULT_RANGE,
+        ReportOptions::default(),
     )
 }
 
 /// Run the shell with an initial scope and date filter for Gain.
 pub fn run_app_with_gain(view: View, project: Option<&str>, gain: GainFilter) -> io::Result<()> {
-    run_app_with_filters(view, project, gain, crate::cost_report::DEFAULT_RANGE)
+    run_app_with_filters(
+        view,
+        project,
+        gain,
+        crate::cost_report::DEFAULT_RANGE,
+        ReportOptions::default(),
+    )
 }
 
 /// Run the shell with an initial time range for Cost.
@@ -86,6 +98,94 @@ pub fn run_app_with_cost(view: View, cost_range: &'static str) -> io::Result<()>
             range: crate::gain_report::DEFAULT_RANGE,
         },
         cost_range,
+        ReportOptions::default(),
+    )
+}
+
+#[derive(Clone, Default)]
+struct CleanScope {
+    global: bool,
+    project: Option<PathBuf>,
+    dry_run: bool,
+}
+
+#[derive(Default)]
+struct ReportOptions {
+    clean_scope: CleanScope,
+    verify_deep: bool,
+    tools_all: bool,
+    profile: report_view::Options,
+}
+
+/// Open Clean with the scope provided by the CLI.
+pub fn run_app_with_clean(global: bool, project: Option<PathBuf>, dry_run: bool) -> io::Result<()> {
+    run_app_with_filters(
+        View::Clean,
+        None,
+        GainFilter {
+            all: false,
+            range: crate::gain_report::DEFAULT_RANGE,
+        },
+        crate::cost_report::DEFAULT_RANGE,
+        ReportOptions {
+            clean_scope: CleanScope {
+                global,
+                project,
+                dry_run,
+            },
+            ..ReportOptions::default()
+        },
+    )
+}
+
+/// Open Verify for the selected project and initial check depth.
+pub fn run_app_with_verify(project: Option<&str>, deep: bool) -> io::Result<()> {
+    run_app_with_filters(
+        View::Verify,
+        project,
+        GainFilter {
+            all: false,
+            range: crate::gain_report::DEFAULT_RANGE,
+        },
+        crate::cost_report::DEFAULT_RANGE,
+        ReportOptions {
+            verify_deep: deep,
+            ..ReportOptions::default()
+        },
+    )
+}
+
+/// Open the tool catalog for the selected project.
+pub fn run_app_with_tools(project: Option<&str>, all: bool) -> io::Result<()> {
+    run_app_with_filters(
+        View::Tools,
+        project,
+        GainFilter {
+            all: false,
+            range: crate::gain_report::DEFAULT_RANGE,
+        },
+        crate::cost_report::DEFAULT_RANGE,
+        ReportOptions {
+            tools_all: all,
+            ..ReportOptions::default()
+        },
+    )
+}
+
+/// Open the profiling report using the selected scope and filters.
+pub fn run_app_with_profile(profile: report_view::Options) -> io::Result<()> {
+    run_app_with_filters(
+        View::ProfileReport,
+        None,
+        GainFilter {
+            all: false,
+            range: crate::gain_report::DEFAULT_RANGE,
+        },
+        crate::cost_report::DEFAULT_RANGE,
+        ReportOptions {
+            profile,
+            ..ReportOptions::default()
+        },
     )
 }
 
@@ -94,6 +194,7 @@ fn run_app_with_filters(
     project: Option<&str>,
     gain: GainFilter,
     cost_range: &'static str,
+    report_options: ReportOptions,
 ) -> io::Result<()> {
     // Report a busy feed on direct entry before entering the alternate screen.
     let initial_activity =
@@ -116,6 +217,7 @@ fn run_app_with_filters(
             ranges: crate::cost_report::RANGES,
             initial_range: cost_range,
         },
+        verify_deep: report_options.verify_deep,
     };
     let mut host = RatatuiHost {
         project: project.map(str::to_owned),
@@ -126,6 +228,15 @@ fn run_app_with_filters(
         branches_load: tokio::task::JoinSet::new(),
         branches_project: None,
         doctor_load: None,
+        servers_load: tokio::task::JoinSet::new(),
+        memory_load: tokio::task::JoinSet::new(),
+        clean_scope: report_options.clean_scope,
+        clean_load: tokio::task::JoinSet::new(),
+        verify_load: tokio::task::JoinSet::new(),
+        tools_all: report_options.tools_all,
+        profile_options: report_options.profile,
+        profile_load: tokio::task::JoinSet::new(),
+        tool_load: tokio::task::JoinSet::new(),
         gain_load: tokio::task::JoinSet::new(),
         gain_in_flight: None,
         cost_load: tokio::task::JoinSet::new(),
@@ -146,6 +257,15 @@ struct RatatuiHost {
     branches_load: tokio::task::JoinSet<crate::errors::Result<BranchReport>>,
     branches_project: Option<PathBuf>,
     doctor_load: Option<DoctorLoad>,
+    servers_load: tokio::task::JoinSet<io::Result<Vec<ServerRow>>>,
+    memory_load: tokio::task::JoinSet<io::Result<crate::memory_report::MemoryReport>>,
+    clean_scope: CleanScope,
+    clean_load: tokio::task::JoinSet<crate::errors::Result<CleanUpdate>>,
+    verify_load: tokio::task::JoinSet<io::Result<VerifyReport>>,
+    tools_all: bool,
+    profile_options: report_view::Options,
+    profile_load: tokio::task::JoinSet<crate::errors::Result<tokensave_tui::ProfileReport>>,
+    tool_load: tokio::task::JoinSet<crate::errors::Result<ToolUpdate>>,
     gain_load: tokio::task::JoinSet<crate::errors::Result<crate::gain_report::GainReport>>,
     gain_in_flight: Option<GainFilter>,
     cost_load: tokio::task::JoinSet<crate::errors::Result<crate::cost_report::CostReport>>,
@@ -227,6 +347,150 @@ impl AppHost for RatatuiHost {
 
     fn poll_doctor(&mut self) -> Option<Result<Vec<DoctorSection>, String>> {
         poll_doctor_load(&mut self.doctor_load)
+    }
+
+    fn poll_servers(&mut self) -> Option<Result<Vec<ServerRow>, String>> {
+        if self.servers_load.is_empty() {
+            self.servers_load.spawn_blocking(|| {
+                Ok(crate::servers_report::collect()?
+                    .into_iter()
+                    .map(|entry| ServerRow {
+                        pid: entry.pid,
+                        started_at: entry.started_at,
+                        project: entry.project_path,
+                        index: entry.db_path,
+                        version: entry.version,
+                    })
+                    .collect())
+            });
+        }
+        self.servers_load
+            .try_join_next()
+            .map(|result| match result {
+                Ok(result) => result.map_err(|error| error.to_string()),
+                Err(error) => Err(format!("Server inventory task failed: {error}")),
+            })
+    }
+
+    fn poll_memory(&mut self) -> Option<Result<MemoryReport, String>> {
+        if self.memory_load.is_empty() {
+            self.memory_load
+                .spawn_blocking(crate::memory_report::collect);
+        }
+        self.memory_load.try_join_next().map(|result| match result {
+            Ok(Ok(report)) => Ok(report.into()),
+            Ok(Err(error)) => Err(error.to_string()),
+            Err(error) => Err(format!("Memory sampling task failed: {error}")),
+        })
+    }
+
+    fn poll_clean(&mut self, request: CleanRequest<'_>) -> Option<Result<CleanUpdate, String>> {
+        if self.clean_load.is_empty() {
+            match request {
+                CleanRequest::Preview => {
+                    let scope = self.clean_scope.clone();
+                    self.clean_load.spawn(async move {
+                        let report =
+                            crate::clean::preview(scope.global, scope.project.as_deref()).await?;
+                        Ok(CleanUpdate::Preview(CleanPreview {
+                            project: report.project,
+                            eligible: report.eligible,
+                            dry_run: scope.dry_run,
+                        }))
+                    });
+                }
+                CleanRequest::Apply(paths) if !self.clean_scope.dry_run => {
+                    let paths = paths.to_vec();
+                    self.clean_load.spawn(async move {
+                        let report = crate::clean::apply_selection(&paths).await?.into_result()?;
+                        Ok(CleanUpdate::Applied(CleanOutcome {
+                            removed: report.removed,
+                            skipped: report.skipped,
+                        }))
+                    });
+                }
+                CleanRequest::Apply(_) => return Some(Err("Dry run is active.".to_owned())),
+            }
+        }
+        self.clean_load.try_join_next().map(|result| match result {
+            Ok(result) => result.map_err(|error| error.to_string()),
+            Err(error) => Err(format!("Cleanup task failed: {error}")),
+        })
+    }
+
+    fn poll_verify(&mut self, deep: bool) -> Option<Result<VerifyReport, String>> {
+        if self.verify_load.is_empty() {
+            self.verify_load
+                .spawn(super::verify::collect(self.project.clone(), deep));
+        }
+        self.verify_load.try_join_next().map(|result| match result {
+            Ok(result) => result.map_err(|error| error.to_string()),
+            Err(error) => Err(format!("Verification task failed: {error}")),
+        })
+    }
+
+    fn cancel_verify(&mut self) {
+        // Dropping the task kills the verification child process.
+        self.verify_load = tokio::task::JoinSet::new();
+    }
+
+    fn poll_tools(&mut self, request: ToolRequest<'_>) -> Option<Result<ToolUpdate, String>> {
+        if self.tool_load.is_empty() {
+            let project = self.project.clone();
+            let all = self.tools_all;
+            match request {
+                ToolRequest::Catalog => {
+                    self.tool_load.spawn(async move {
+                        Ok(ToolUpdate::Catalog(
+                            crate::tool_catalog::collect(project, all)?.view(),
+                        ))
+                    });
+                }
+                ToolRequest::Validate { name, values } => {
+                    let name = name.to_owned();
+                    let values = values.to_vec();
+                    self.tool_load.spawn(async move {
+                        let catalog = crate::tool_catalog::collect(project, all)?;
+                        Ok(ToolUpdate::Validated(catalog.preview_form(&name, &values)?))
+                    });
+                }
+                ToolRequest::Run {
+                    name,
+                    values,
+                    confirmed,
+                } => {
+                    let name = name.to_owned();
+                    let values = values.to_vec();
+                    self.tool_load.spawn(async move {
+                        let catalog = crate::tool_catalog::collect(project, all)?;
+                        let output = catalog.invoke_form(&name, &values, confirmed).await?;
+                        Ok(ToolUpdate::Result(output))
+                    });
+                }
+            }
+        }
+        self.tool_load.try_join_next().map(|result| match result {
+            Ok(result) => result.map_err(|error| error.to_string()),
+            Err(error) => Err(format!("Tool task failed: {error}")),
+        })
+    }
+
+    fn cancel_tool_read(&mut self) {
+        self.tool_load = tokio::task::JoinSet::new();
+    }
+
+    fn poll_profile(&mut self) -> Option<Result<tokensave_tui::ProfileReport, String>> {
+        if self.profile_load.is_empty() {
+            let options = self.profile_options.clone();
+            self.profile_load
+                .spawn_blocking(move || report_view::collect_tui(&options));
+        }
+        self.profile_load
+            .try_join_next()
+            .map(|result| match result {
+                Ok(result) => result.map_err(|error| error.to_string()),
+                Err(error) => Err(format!("Profile report task failed: {error}")),
+            })
     }
 
     fn poll_gain(&mut self, filter: GainFilter) -> Option<Result<GainReport, String>> {

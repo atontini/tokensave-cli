@@ -65,9 +65,10 @@ tokensave wipe --all               # Preview tracked projects and the global dat
 tokensave serve [--idle-timeout-secs N] [--watch]   # Start MCP server (N: exit after N idle seconds; --watch: opt-in filesystem watcher)
 tokensave servers [--json]         # List running servers and the index each one holds
 tokensave dashboard [--json]       # Open the unified dashboard at Overview
-tokensave tui [overview|monitor|status|doctor|gain|cost|list|branch]  # Open the Ratatui app or choose a view
+tokensave tui [overview|monitor|status|doctor|servers|gain|cost|list|branch]  # Open the Ratatui app or choose a view
 tokensave tui status [PATH] [[--branch NAME] --json]  # Inspect an existing index
 tokensave tui doctor [--json]            # Inspect installation health
+tokensave tui servers [--json]           # Inspect local MCP server processes and indexes
 tokensave tui gain [--project PATH | --all] [--range RANGE] [--json]  # Explore recorded savings
 tokensave tui cost [--range RANGE] [--json]  # Explore local session costs and usage
 tokensave tui list [--json]             # Browse registered projects and tracked branch indexes
@@ -152,6 +153,76 @@ includes issue and warning counts and diagnostic sections whose checks have
 `status` and `message` fields. A completed report exits successfully even when
 the checks find issues. If the checks cannot complete, the command prints no
 report and exits with an error.
+
+Run `tokensave tui servers` to open System → Servers. Use the arrow keys to
+select a local MCP server and `Enter` to inspect its PID, version, project, open
+index and start time. Press `Esc` to return to the list and `R` to refresh.
+The inventory checks process identity through the local registry. It does not
+probe server responsiveness. `tokensave tui servers --json` returns the same
+finite report as `tokensave servers --json` in any build. The view and its
+snapshot leave stale registry entries in place, and `tokensave servers` prunes
+them.
+
+Run `tokensave tui memory` to open System → Memory. The view samples resident
+memory for processes in the local telemetry table every two seconds while
+active. Use the arrow keys to select a PID, `Enter` to inspect its latest
+recorded RSS and peak phase, `Esc` to go back, and `R` to sample immediately.
+Use `tokensave tui memory --json` for one read-only snapshot in any build.
+[Memory diagnostics and JSON fields](TOKEN-TRACKING.md#memory-diagnostics)
+
+Run `tokensave tui clean` to open Settings → Clean in the current repository.
+Pass `--project PATH` for one registered path or `--global` for all stale
+registrations. Use the arrow keys to browse, Space to mark paths, Enter to
+review the complete list, and `Y` to confirm. Escape cancels the confirmation.
+Use `--dry-run` to make the view preview-only. Cleanup removes registry rows
+whose state directory is missing.
+
+`tokensave tui clean --global --json` returns the eligible registration paths
+in `eligible`, with `project` set to null for global scope. The same snapshot
+works with project scope and without the `tui` feature. To remove an explicit
+subset, repeat the scope and pass `--select PATH` for each path from the
+preview, with `--yes`. The finite result reports `removed` and `skipped`.
+Eligibility is checked again before removal. If the registry rejects a
+removal, the result also has `failed` and `error`, and the command exits with
+an error. Request a new preview to see what remains.
+
+Run `tokensave tui verify [PATH]` to open System → Verify. Use Enter to inspect
+a finding and its suggested action, Escape to return, and `R` to rerun.
+Escape also cancels a running check.
+Press `D` or pass `--deep` for full SQLite integrity and source hash checks.
+The view reports incomplete checks and the number of findings beyond the
+display limit. Verification is read-only.
+
+`tokensave tui verify [PATH] --json` returns the same finite report as
+`tokensave verify [PATH] --json` in any build, with the same `--deep` option.
+Exit codes are 0 for no findings, 1 for findings, and 2 for incomplete checks.
+
+Run `tokensave tui tool [--project PATH] [--all]` to open Settings → Tools.
+The catalog uses the project's MCP toolset and disabled areas. Pass `--all`
+to include enabled deferred areas. Use `/` to filter, Enter to open a tool
+or edit a field, Delete to unset an optional field, and F5 to run or review.
+Enter string values directly and use JSON for other field types. A tool with
+possible write effects runs only after you confirm the request with `Y`. Its
+arguments are checked first, and the confirmation shows them as parsed JSON.
+Invocation requires an existing project index.
+
+`tokensave tui tool --json` returns the catalog. Add `--name TOOL` for one
+tool's schema or `--name TOOL --args '{}'` to run a tool. Pass `--yes` for
+an invocation that may write. Both modes use `--project` for graph selection.
+The JSON route returns the structured MCP tool result and works in a
+headless build.
+
+Run `tokensave tui profile report` to open System → Profile Report. Use Tab
+to switch between cumulative time, slow calls, and bottlenecks. Press Enter
+to inspect a series or its evidence, `E` to switch engines when available, and
+`R` to reload. The report reads recorded profiling buckets and labels
+percentiles as histogram bounds and flags tails with low sample counts.
+
+Pass `--local`, `--since WINDOW` (default `24h`), `--engine ENGINE`, or one
+of `--mcp`, `--database`, and `--indexing` to set the report scope.
+`tokensave tui profile report --json` returns the existing report's
+`engines`, `window`, and `min_reliable_samples` fields plus `scope` and
+`bottlenecks`. The finite mode works in headless builds.
 
 Run `tokensave tui gain` to open Usage → Gain. Use `T` to cycle date ranges,
 `P` to switch between the selected project and all projects, `Tab` to switch

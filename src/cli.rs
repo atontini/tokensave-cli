@@ -65,6 +65,76 @@ pub enum TuiView {
         #[arg(long)]
         json: bool,
     },
+    /// Inspect local MCP server processes and indexes
+    Servers {
+        /// Print a finite JSON inventory without opening the dashboard
+        #[arg(long)]
+        json: bool,
+    },
+    /// Inspect live and recorded memory usage of local TokenSave processes
+    Memory {
+        /// Print a finite JSON snapshot without opening the dashboard
+        #[arg(long)]
+        json: bool,
+    },
+    /// Explore recorded performance profiling data
+    Profile {
+        #[command(subcommand)]
+        action: TuiProfileAction,
+    },
+    /// Inspect read-only index integrity findings
+    Verify {
+        /// Project directory (defaults to the current project)
+        path: Option<String>,
+        /// Check SQLite integrity and source content hashes
+        #[arg(long)]
+        deep: bool,
+        /// Print a finite JSON verification report
+        #[arg(long)]
+        json: bool,
+    },
+    /// Browse and run tools from the MCP catalog
+    Tool {
+        /// Project directory (defaults to the current project)
+        #[arg(long)]
+        project: Option<String>,
+        /// Include deferred tool areas that have not been disabled
+        #[arg(long)]
+        all: bool,
+        /// Output a finite catalog, schema, or tool result as JSON
+        #[arg(long)]
+        json: bool,
+        /// Select an exact tool name from the catalog in JSON mode
+        #[arg(long, requires = "json")]
+        name: Option<String>,
+        /// Run the selected tool with this JSON object
+        #[arg(long, requires_all = ["json", "name"])]
+        args: Option<String>,
+        /// Confirm a tool invocation that may write
+        #[arg(long, requires = "args")]
+        yes: bool,
+    },
+    /// Preview or selectively remove stale project registrations
+    Clean {
+        /// Search the machine-wide project registry
+        #[arg(long)]
+        global: bool,
+        /// Scope the preview to one registered project
+        #[arg(long)]
+        project: Option<std::path::PathBuf>,
+        /// Disable removal
+        #[arg(long, conflicts_with = "yes")]
+        dry_run: bool,
+        /// Output a finite preview or confirmed result as JSON
+        #[arg(long)]
+        json: bool,
+        /// Match a registration path from the JSON preview (repeatable)
+        #[arg(long, requires_all = ["json", "yes"])]
+        select: Vec<String>,
+        /// Confirm removal of the explicitly selected registrations in JSON mode
+        #[arg(long, requires_all = ["json", "select"])]
+        yes: bool,
+    },
     /// Explore savings recorded in the ledger
     Gain {
         /// Project directory (defaults to the current project)
@@ -89,6 +159,64 @@ pub enum TuiView {
         #[arg(long)]
         json: bool,
     },
+}
+
+#[derive(Clone, Subcommand)]
+pub enum TuiProfileAction {
+    /// Inspect recorded latencies and bottlenecks
+    Report {
+        /// Read only the current repository's profiling data
+        #[arg(long)]
+        local: bool,
+        /// Window to include, e.g. 30m, 24h or 7d
+        #[arg(long, default_value = tokensave::profile::report_view::DEFAULT_WINDOW)]
+        since: String,
+        /// Only this engine (e.g. libsql)
+        #[arg(long)]
+        engine: Option<String>,
+        /// Only MCP phases and per-tool invocations
+        #[arg(long, group = "profile_section")]
+        mcp: bool,
+        /// Only database operations
+        #[arg(long, group = "profile_section")]
+        database: bool,
+        /// Only index, sync and run-size series
+        #[arg(long, group = "profile_section")]
+        indexing: bool,
+        /// Print a finite JSON snapshot
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+impl TuiProfileAction {
+    pub fn options(&self) -> tokensave::profile::report_view::Options {
+        use tokensave::profile::report::Section;
+        let Self::Report {
+            local,
+            since,
+            engine,
+            mcp,
+            database,
+            indexing,
+            ..
+        } = self;
+        let section = if *mcp {
+            Section::Mcp
+        } else if *database {
+            Section::Database
+        } else if *indexing {
+            Section::Indexing
+        } else {
+            Section::All
+        };
+        tokensave::profile::report_view::Options {
+            local: *local,
+            since: since.clone(),
+            engine: engine.clone(),
+            section,
+        }
+    }
 }
 
 #[derive(Clone, Subcommand)]

@@ -190,16 +190,17 @@ async fn cli_json_exit_codes_and_startup_are_read_only() {
     let (dir, db) = project().await;
     db.checkpoint().await.unwrap();
     let home = TempDir::new().unwrap();
-    let run = |args: &[&str]| {
+    let run = |command: &[&str], args: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_tokensave"))
-            .arg("verify")
+            .args(command)
             .arg(dir.path())
             .args(args)
             .env("HOME", home.path())
+            .env("USERPROFILE", home.path())
             .output()
             .unwrap()
     };
-    let output = run(&["--json", "--deep"]);
+    let output = run(&["verify"], &["--json", "--deep"]);
     assert!(
         output.status.success(),
         "{}",
@@ -208,11 +209,21 @@ async fn cli_json_exit_codes_and_startup_are_read_only() {
     let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(value["completed"], true);
     assert_eq!(value["findings"], 0);
+    let tui = run(&["tui", "verify"], &["--json", "--deep"]);
+    assert_eq!(tui.status.code(), output.status.code());
+    assert_eq!(tui.stdout, output.stdout);
     assert_eq!(std::fs::read_dir(home.path()).unwrap().count(), 0);
-    let output = run(&["--json", "--repair"]);
+    let output = run(&["verify"], &["--json", "--repair"]);
     assert_eq!(output.status.code(), Some(2));
     let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(value["diagnostics"][0]["code"], "REPAIR_UNSUPPORTED");
+
+    std::fs::write(dir.path().join("sample.rs"), "fn changed() {}\n").unwrap();
+    let cli = run(&["verify"], &["--json", "--deep"]);
+    let tui = run(&["tui", "verify"], &["--json", "--deep"]);
+    assert_eq!(tui.status.code(), Some(1));
+    assert_eq!(tui.status.code(), cli.status.code());
+    assert_eq!(tui.stdout, cli.stdout);
 }
 
 #[cfg(unix)]
