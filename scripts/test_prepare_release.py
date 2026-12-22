@@ -100,3 +100,9 @@ class PrepareReleaseTest(unittest.TestCase):
         _, body = self.promote(f"### Fixed\n\n- Run:\n\n{code}", existing)
         self.assertIn(code, body)
         self.assertLess(body.index(code), body.index("### Added"))
+
+    def test_indented_fence_marker_does_not_hide_the_release(self):
+        existing = "## [8.0.0] - 2026-12-18\n\n### Fixed\n\n- Old.\n"
+        _, body = self.promote("### Fixed\n\n- Example:\n\n      ```bash", existing)
+        self.assertEqual(self.changelog.read_text(encoding="utf-8").count("## [8.0.0]"), 1)
+        self.assertIn("- Example:", body)

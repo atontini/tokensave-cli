@@ -62,10 +62,14 @@ BULLET_RE = re.compile(r"^\s*([-*]|\d+\.)\s+")
 
 
 def with_fence_state(lines: list[str]):
-    """Yield (line, in_code) so a `#` line in a code block is no heading."""
+    """Yield (line, in_code) so a `#` line in a code block is no heading.
+
+    A marker indented four or more spaces is code or nested in a list. Neither
+    can hold a heading at the start of a line.
+    """
     fence = ""
     for line in lines:
-        m = re.match(r"^\s*(`{3,}|~{3,})(.*)$", line)
+        m = re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", line)
         if not m:
             yield line, bool(fence)
             continue
