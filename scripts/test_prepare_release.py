@@ -73,3 +73,23 @@ class PrepareReleaseTest(unittest.TestCase):
         self.changelog.write_text(template, encoding="utf-8")
         self.run_script()
         self.assertEqual(self.changelog.read_text(encoding="utf-8"), template)
+
+    def test_prose_only_note_is_promoted(self):
+        _, body = self.promote("Upgrade the index first.", "## [8.0.0] - 2026-12-18\n")
+        self.assertIn("Upgrade the index first.", body)
+
+    def test_entry_stays_above_a_multiword_heading(self):
+        existing = "## [8.0.0] - 2026-12-18\n\n### Migration notes\n\n- Reindex.\n"
+        _, body = self.promote("- Keep settings.", existing)
+        self.assertLess(
+            body.index("- Keep settings."), body.index("### Migration notes")
+        )
+
+    def test_link_references_are_not_content(self):
+        template = (
+            "# Changelog\n\n## [8.0.0]\n\n- Done.\n\n## [Unreleased]\n\n"
+            "[7.0.0]: https://example.com\n"
+        )
+        self.changelog.write_text(template, encoding="utf-8")
+        self.run_script()
+        self.assertEqual(self.changelog.read_text(encoding="utf-8"), template)

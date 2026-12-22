@@ -56,7 +56,8 @@ CARGO_TOML_PATH = REPO_ROOT / "Cargo.toml"
 GITHUB_URL = "https://github.com/tokensave-dev/tokensave-cli"
 
 VERSION_HEADER_RE = re.compile(r"^## \[([^\]]+)\](?:\s+-\s+(.+))?\s*$")
-SUBSECTION_RE = re.compile(r"^### (\w+)\s*$")
+SUBSECTION_RE = re.compile(r"^### (\S.*?)\s*$")
+LINK_REF_RE = re.compile(r"^\s*\[[^\]]+\]:\s")
 BULLET_RE = re.compile(r"^\s*([-*]|\d+\.)\s+")
 
 
@@ -146,8 +147,15 @@ def rebuild_body(leading: list[str], subs: list[dict]) -> list[str]:
 
 
 def block_has_content(body: list[str]) -> bool:
-    """True when the block has any bullet-shaped entries."""
-    return any(BULLET_RE.match(line) for line in body)
+    """True when the block has entries or prose, not only empty headings.
+
+    Link references at the end of the file belong to its last block and are
+    not content.
+    """
+    return any(
+        line.strip() and not SUBSECTION_RE.match(line) and not LINK_REF_RE.match(line)
+        for line in body
+    )
 
 
 def trim_trailing_blank(arr: list[str]) -> list[str]:
