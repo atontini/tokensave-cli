@@ -29,6 +29,7 @@ pub struct VerifyReport {
 
 pub(crate) struct VerifyView {
     deep: bool,
+    cancelled: bool,
     report: Option<Result<VerifyReport, String>>,
     selected: usize,
     detail_offset: Option<u16>,
@@ -38,6 +39,7 @@ impl VerifyView {
     pub(crate) fn new(deep: bool) -> Self {
         Self {
             deep,
+            cancelled: false,
             report: None,
             selected: 0,
             detail_offset: None,
@@ -48,7 +50,7 @@ impl VerifyView {
         &mut self,
         mut load: impl FnMut(bool) -> Option<Result<VerifyReport, String>>,
     ) -> bool {
-        if self.report.is_some() {
+        if self.report.is_some() || self.cancelled {
             return false;
         }
         let Some(report) = load(self.deep) else {
@@ -58,11 +60,20 @@ impl VerifyView {
         true
     }
 
+    /// Stop waiting for a running check. The host must then drop the check.
+    pub(crate) fn cancel(&mut self, key: KeyEvent) -> bool {
+        if self.report.is_some() || self.cancelled || key.code != KeyCode::Esc {
+            return false;
+        }
+        self.cancelled = true;
+        true
+    }
+
     pub(crate) fn handle(&mut self, key: KeyEvent) -> bool {
         if key
             .modifiers
             .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
-            || self.report.is_none()
+            || (self.report.is_none() && !self.cancelled)
         {
             return false;
         }
@@ -114,7 +125,13 @@ impl VerifyView {
         .areas(area);
         let report = match &self.report {
             None => {
-                frame.render_widget(Paragraph::new(format!("{mode} check running...")), content);
+                let (state, controls) = if self.cancelled {
+                    ("cancelled.", "R Retry  D Change depth")
+                } else {
+                    ("running...", "Esc Cancel")
+                };
+                frame.render_widget(Paragraph::new(format!("{mode} check {state}")), content);
+                frame.render_widget(Paragraph::new(controls), footer);
                 return;
             }
             Some(Err(error)) => {
@@ -257,5 +274,26 @@ mod tests {
         assert!(render(&mut view, 36).contains("fixture could not start"));
         assert!(view.handle(key(KeyCode::Char('r'))));
         assert!(render(&mut view, 36).contains("Deep check running"));
+    }
+
+    #[test]
+    fn a_cancelled_check_stays_stopped_until_a_new_one_starts() {
+        let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+        let mut view = VerifyView::new(true);
+        assert!(!view.poll(|_| None));
+        assert!(!view.handle(key(KeyCode::Char('r'))));
+        assert!(render(&mut view, 36).contains("Esc Cancel"));
+
+        assert!(view.cancel(key(KeyCode::Esc)));
+        assert!(render(&mut view, 36).contains("Deep check cancelled"));
+        assert!(!view.poll(|_| panic!("a cancelled check must not restart by itself")));
+        assert!(!view.cancel(key(KeyCode::Esc)));
+
+        assert!(view.handle(key(KeyCode::Char('d'))));
+        assert!(view.poll(|deep| {
+            assert!(!deep);
+            Some(Err("finished".to_owned()))
+        }));
+        assert!(!view.cancel(key(KeyCode::Esc)));
     }
 }

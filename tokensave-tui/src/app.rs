@@ -141,7 +141,7 @@ const CLEAN_SHORTCUTS: &[&str] = &[
 const VERIFY_SHORTCUTS: &[&str] = &[
     "Up / Down  Browse findings or scroll details",
     "Enter  Inspect the selected finding",
-    "Esc  Return to findings",
+    "Esc  Cancel a running check or return to findings",
     "D  Switch between quick and deep verification",
     "R  Rerun verification",
 ];
@@ -253,6 +253,8 @@ pub trait AppHost {
     fn poll_clean(&mut self, request: CleanRequest<'_>) -> Option<Result<CleanUpdate, String>>;
     /// Poll a pending index verification.
     fn poll_verify(&mut self, deep: bool) -> Option<Result<VerifyReport, String>>;
+    /// Stop a pending index verification.
+    fn cancel_verify(&mut self);
     /// Poll the catalog or an explicit tool invocation.
     fn poll_tools(&mut self, request: ToolRequest<'_>) -> Option<Result<ToolUpdate, String>>;
     /// Cancel an in-flight read-only tool invocation.
@@ -780,7 +782,12 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
                     dirty |= clean.handle(key);
                 }
                 Input::PassThrough if navigation.view() == Some(View::Verify) => {
-                    dirty |= verify.handle(key);
+                    if verify.cancel(key) {
+                        host.cancel_verify();
+                        dirty = true;
+                    } else {
+                        dirty |= verify.handle(key);
+                    }
                 }
                 Input::PassThrough if navigation.view() == Some(View::Tools) => {
                     dirty |= tools.handle(key);

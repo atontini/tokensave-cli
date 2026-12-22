@@ -406,6 +406,11 @@ impl AppHost for RatatuiHost {
         })
     }
 
+    fn cancel_verify(&mut self) {
+        // Dropping the task kills the verification child process.
+        self.verify_load = tokio::task::JoinSet::new();
+    }
+
     fn poll_tools(&mut self, request: ToolRequest<'_>) -> Option<Result<ToolUpdate, String>> {
         if self.tool_load.is_empty() {
             let project = self.project.clone();
