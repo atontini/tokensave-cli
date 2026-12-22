@@ -61,6 +61,22 @@ LINK_REF_RE = re.compile(r"^\s*\[[^\]]+\]:\s")
 BULLET_RE = re.compile(r"^\s*([-*]|\d+\.)\s+")
 
 
+def with_fence_state(lines: list[str]):
+    """Yield (line, in_code) so a `#` line in a code block is no heading."""
+    fence = ""
+    for line in lines:
+        m = re.match(r"^\s*(`{3,}|~{3,})(.*)$", line)
+        if not m:
+            yield line, bool(fence)
+            continue
+        marker, rest = m.groups()
+        yield line, True
+        if not fence:
+            fence = marker
+        elif marker.startswith(fence) and not rest.strip():
+            fence = ""
+
+
 def read_cargo_version() -> str:
     """Read the [package].version field from Cargo.toml."""
     text = CARGO_TOML_PATH.read_text(encoding="utf-8")
@@ -90,8 +106,8 @@ def parse_changelog(text: str):
     preface: list[str] = []
     blocks: list[dict] = []
     cur: dict | None = None
-    for line in lines:
-        m = VERSION_HEADER_RE.match(line)
+    for line, in_code in with_fence_state(lines):
+        m = None if in_code else VERSION_HEADER_RE.match(line)
         if m:
             if cur:
                 blocks.append(cur)
@@ -122,8 +138,8 @@ def split_subsections(body: list[str]):
     leading: list[str] = []
     subs: list[dict] = []
     cur: dict | None = None
-    for line in body:
-        m = SUBSECTION_RE.match(line)
+    for line, in_code in with_fence_state(body):
+        m = None if in_code else SUBSECTION_RE.match(line)
         if m:
             if cur:
                 subs.append(cur)

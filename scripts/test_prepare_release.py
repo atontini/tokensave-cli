@@ -93,3 +93,10 @@ class PrepareReleaseTest(unittest.TestCase):
         self.changelog.write_text(template, encoding="utf-8")
         self.run_script()
         self.assertEqual(self.changelog.read_text(encoding="utf-8"), template)
+
+    def test_code_block_with_a_heading_like_line_stays_whole(self):
+        code = "```bash\n### Check the index\ntokensave status\n```"
+        existing = "## [8.0.0] - 2026-12-18\n\n### Fixed\n\n- Old.\n\n### Added\n\n- New.\n"
+        _, body = self.promote(f"### Fixed\n\n- Run:\n\n{code}", existing)
+        self.assertIn(code, body)
+        self.assertLess(body.index(code), body.index("### Added"))
