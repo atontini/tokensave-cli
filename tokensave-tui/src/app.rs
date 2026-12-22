@@ -24,6 +24,7 @@ use crate::servers::{ServerRow, ServersView};
 use crate::status::{StatusReport, StatusView};
 use crate::terminal::TerminalSession;
 use crate::theme::Theme;
+use crate::tools::{ToolRequest, ToolUpdate, ToolView};
 use crate::verify::{VerifyReport, VerifyView};
 
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
@@ -35,7 +36,7 @@ const SECTIONS: [&str; 6] = [
     "System",
     "Settings",
 ];
-const VIEWS: [View; 12] = [
+const VIEWS: [View; 13] = [
     View::Overview,
     View::Status,
     View::Projects,
@@ -47,6 +48,7 @@ const VIEWS: [View; 12] = [
     View::Servers,
     View::Memory,
     View::Verify,
+    View::Tools,
     View::Clean,
 ];
 const FOOTER: &str = "0 Dashboard  1-6 Sections  [ ] Views  ^P Commands  ? Help  Q Quit";
@@ -144,6 +146,15 @@ const VERIFY_SHORTCUTS: &[&str] = &[
     "R  Rerun verification",
 ];
 
+const TOOL_SHORTCUTS: &[&str] = &[
+    "/  Filter the catalog by name or description",
+    "Enter  Open a tool, edit a field, or save its value",
+    "Delete  Clear the selected field",
+    "F5  Run a read-only tool or review a tool that may write",
+    "Y  Confirm the tool shown in the review",
+    "Esc  Return to the previous screen",
+];
+
 const GAIN_SHORTCUTS: &[&str] = &[
     "Tab / Shift+Tab  Switch history and tools",
     "Up / Down  Scroll the selected table",
@@ -176,6 +187,7 @@ pub enum View {
     Servers,
     Memory,
     Verify,
+    Tools,
     Clean,
 }
 
@@ -186,7 +198,7 @@ impl View {
             Self::Projects | Self::Branches => 1,
             Self::Monitor | Self::Gain | Self::Cost => 2,
             Self::Doctor | Self::Servers | Self::Memory | Self::Verify => 4,
-            Self::Clean => 5,
+            Self::Clean | Self::Tools => 5,
         }
     }
 
@@ -203,6 +215,7 @@ impl View {
             Self::Servers => "Servers",
             Self::Memory => "Memory",
             Self::Verify => "Verify",
+            Self::Tools => "Tools",
             Self::Clean => "Clean",
         }
     }
@@ -240,6 +253,10 @@ pub trait AppHost {
     fn poll_clean(&mut self, request: CleanRequest<'_>) -> Option<Result<CleanUpdate, String>>;
     /// Poll a pending index verification.
     fn poll_verify(&mut self, deep: bool) -> Option<Result<VerifyReport, String>>;
+    /// Poll the catalog or an explicit tool invocation.
+    fn poll_tools(&mut self, request: ToolRequest<'_>) -> Option<Result<ToolUpdate, String>>;
+    /// Cancel an in-flight read-only tool invocation.
+    fn cancel_tool_read(&mut self);
     /// Poll a pending Gain report for the active filter.
     fn poll_gain(&mut self, filter: GainFilter) -> Option<Result<GainReport, String>>;
     /// Poll a pending Cost report for the active time range.
@@ -327,6 +344,7 @@ impl Navigation {
             Some(View::Servers) => SERVERS_SHORTCUTS,
             Some(View::Memory) => MEMORY_SHORTCUTS,
             Some(View::Verify) => VERIFY_SHORTCUTS,
+            Some(View::Tools) => TOOL_SHORTCUTS,
             Some(View::Clean) => CLEAN_SHORTCUTS,
             Some(View::Gain) => GAIN_SHORTCUTS,
             Some(View::Cost) => COST_SHORTCUTS,
@@ -528,6 +546,7 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
             View::Servers => "tokensave tui servers --json",
             View::Memory => "tokensave tui memory --json",
             View::Verify => "tokensave tui verify --json",
+            View::Tools => "tokensave tui tool --json",
             View::Clean => "tokensave tui clean --json",
             View::Gain => "tokensave tui gain --json",
             View::Cost => "tokensave tui cost --json",
@@ -554,11 +573,12 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
     let mut memory = MemoryView::default();
     let mut clean = CleanView::default();
     let mut verify = VerifyView::new(options.verify_deep);
+    let mut tools = ToolView::default();
     let mut gain = GainView::new(options.gain);
     let mut cost = CostView::new(options.cost);
     let mut dirty = true;
 
-    while !host.is_cancelled() || clean.is_applying() {
+    while !host.is_cancelled() || clean.is_applying() || tools.is_committing() {
         if navigation.view() == Some(View::Status) {
             dirty |= status.poll(&mut || host.poll_status());
         }
@@ -582,6 +602,9 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
         }
         if navigation.view() == Some(View::Verify) {
             dirty |= verify.poll(|deep| host.poll_verify(deep));
+        }
+        if navigation.view() == Some(View::Tools) {
+            dirty |= tools.poll(|request| host.poll_tools(request));
         }
         if navigation.view() == Some(View::Gain) {
             dirty |= gain.poll(&mut |filter| host.poll_gain(filter));
@@ -628,6 +651,8 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
                         clean.render(frame, content, theme);
                     } else if navigation.view() == Some(View::Verify) {
                         verify.render(frame, content, theme);
+                    } else if navigation.view() == Some(View::Tools) {
+                        tools.render(frame, content, theme);
                     } else if navigation.view() == Some(View::Gain) {
                         gain.render(frame, content, theme);
                     } else if navigation.view() == Some(View::Cost) {
@@ -654,6 +679,14 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
             Event::Resize(..) => dirty = true,
             Event::Key(key) if navigation.view() == Some(View::Clean) && clean.is_modal() => {
                 dirty |= clean.handle(key);
+            }
+            Event::Key(key) if navigation.view() == Some(View::Tools) && tools.captures_keys() => {
+                if tools.cancel_read(key) {
+                    host.cancel_tool_read();
+                    dirty = true;
+                } else {
+                    dirty |= tools.handle(key);
+                }
             }
             Event::Key(key)
                 if navigation.view() == Some(View::Monitor)
@@ -747,6 +780,9 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
                 }
                 Input::PassThrough if navigation.view() == Some(View::Verify) => {
                     dirty |= verify.handle(key);
+                }
+                Input::PassThrough if navigation.view() == Some(View::Tools) => {
+                    dirty |= tools.handle(key);
                 }
                 Input::PassThrough if navigation.view() == Some(View::Gain) => {
                     dirty |= gain.handle(key);

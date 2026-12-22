@@ -42,6 +42,7 @@ tokensave tui servers
 tokensave tui memory
 tokensave tui clean --global
 tokensave tui verify
+tokensave tui tool
 tokensave tui gain
 tokensave tui cost
 tokensave tui list
@@ -76,6 +77,10 @@ preview-only interaction or `--json` for a finite structured preview.
 Verify shows the read-only index verification results and suggested actions.
 Use `D` for deep verification or `tokensave tui verify --json` for a finite
 report.
+
+Tools searches the MCP catalog and builds input fields from each tool's schema.
+Press F5 to run a read-only tool or review an invocation that may write. Use
+`tokensave tui tool --json` to read the catalog without a terminal.
 
 Gain explores daily UTC history and per-tool breakdowns from the savings ledger,
 with project/all-projects and date-range filters. Use `tokensave tui gain --json`

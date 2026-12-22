@@ -16,6 +16,7 @@ mod servers;
 mod status;
 mod terminal;
 mod theme;
+mod tools;
 mod verify;
 
 pub use app::{AppHost, AppOptions, View, run_app};
@@ -35,6 +36,7 @@ pub use monitor::run;
 pub use projects::{ProjectIndex, ProjectRow};
 pub use servers::ServerRow;
 pub use status::StatusReport;
+pub use tools::{ToolCatalog, ToolEntry, ToolField, ToolOutput, ToolRequest, ToolUpdate};
 pub use verify::{VerifyFinding, VerifyReport};
 
 /// Live activity and accounting supplied by the monitor host.

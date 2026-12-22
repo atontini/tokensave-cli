@@ -720,6 +720,7 @@ fn tui_routes_reject_pipes_without_opening_the_activity_feed() {
         &["tui", "memory"],
         &["tui", "clean"],
         &["tui", "verify"],
+        &["tui", "tool"],
         &["tui", "unknown-view"],
     ] {
         let output = Command::new(env!("CARGO_BIN_EXE_tokensave"))
@@ -743,6 +744,7 @@ fn tui_routes_reject_pipes_without_opening_the_activity_feed() {
                 Some(&"memory") => "tokensave tui memory --json",
                 Some(&"clean") => "tokensave tui clean --json",
                 Some(&"verify") => "tokensave tui verify --json",
+                Some(&"tool") => "tokensave tui tool --json",
                 _ => "tokensave tui list --json",
             };
             assert!(stderr.contains(snapshot), "{stderr}");

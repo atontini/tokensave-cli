@@ -12,7 +12,9 @@ use tokensave_tui::{
     HistoryRange, HistoryReport, MemoryReport, ProjectIndex, ProjectRow, ServerRow, SourceCoverage,
     StatusReport, View,
 };
-use tokensave_tui::{CleanOutcome, CleanPreview, CleanRequest, CleanUpdate, VerifyReport};
+use tokensave_tui::{
+    CleanOutcome, CleanPreview, CleanRequest, CleanUpdate, ToolRequest, ToolUpdate, VerifyReport,
+};
 use tokio::sync::{mpsc, watch};
 
 use super::constants::ALREADY_RUNNING_MSG;
@@ -110,6 +112,7 @@ struct CleanScope {
 struct ReportOptions {
     clean_scope: CleanScope,
     verify_deep: bool,
+    tools_all: bool,
 }
 
 /// Open Clean with the scope provided by the CLI.
@@ -145,6 +148,23 @@ pub fn run_app_with_verify(project: Option<&str>, deep: bool) -> io::Result<()> 
         crate::cost_report::DEFAULT_RANGE,
         ReportOptions {
             verify_deep: deep,
+            ..ReportOptions::default()
+        },
+    )
+}
+
+/// Open the tool catalog for the selected project.
+pub fn run_app_with_tools(project: Option<&str>, all: bool) -> io::Result<()> {
+    run_app_with_filters(
+        View::Tools,
+        project,
+        GainFilter {
+            all: false,
+            range: crate::gain_report::DEFAULT_RANGE,
+        },
+        crate::cost_report::DEFAULT_RANGE,
+        ReportOptions {
+            tools_all: all,
             ..ReportOptions::default()
         },
     )
@@ -194,6 +214,8 @@ fn run_app_with_filters(
         clean_scope: report_options.clean_scope,
         clean_load: tokio::task::JoinSet::new(),
         verify_load: tokio::task::JoinSet::new(),
+        tools_all: report_options.tools_all,
+        tool_load: tokio::task::JoinSet::new(),
         gain_load: tokio::task::JoinSet::new(),
         gain_in_flight: None,
         cost_load: tokio::task::JoinSet::new(),
@@ -219,6 +241,8 @@ struct RatatuiHost {
     clean_scope: CleanScope,
     clean_load: tokio::task::JoinSet<crate::errors::Result<CleanUpdate>>,
     verify_load: tokio::task::JoinSet<io::Result<VerifyReport>>,
+    tools_all: bool,
+    tool_load: tokio::task::JoinSet<crate::errors::Result<ToolUpdate>>,
     gain_load: tokio::task::JoinSet<crate::errors::Result<crate::gain_report::GainReport>>,
     gain_in_flight: Option<GainFilter>,
     cost_load: tokio::task::JoinSet<crate::errors::Result<crate::cost_report::CostReport>>,
@@ -374,6 +398,43 @@ impl AppHost for RatatuiHost {
             Ok(result) => result.map_err(|error| error.to_string()),
             Err(error) => Err(format!("Verification task failed: {error}")),
         })
+    }
+
+    fn poll_tools(&mut self, request: ToolRequest<'_>) -> Option<Result<ToolUpdate, String>> {
+        if self.tool_load.is_empty() {
+            let project = self.project.clone();
+            let all = self.tools_all;
+            match request {
+                ToolRequest::Catalog => {
+                    self.tool_load.spawn(async move {
+                        Ok(ToolUpdate::Catalog(
+                            crate::tool_catalog::collect(project, all)?.view(),
+                        ))
+                    });
+                }
+                ToolRequest::Run {
+                    name,
+                    values,
+                    confirmed,
+                } => {
+                    let name = name.to_owned();
+                    let values = values.to_vec();
+                    self.tool_load.spawn(async move {
+                        let catalog = crate::tool_catalog::collect(project, all)?;
+                        let output = catalog.invoke_form(&name, &values, confirmed).await?;
+                        Ok(ToolUpdate::Result(output))
+                    });
+                }
+            }
+        }
+        self.tool_load.try_join_next().map(|result| match result {
+            Ok(result) => result.map_err(|error| error.to_string()),
+            Err(error) => Err(format!("Tool task failed: {error}")),
+        })
+    }
+
+    fn cancel_tool_read(&mut self) {
+        self.tool_load = tokio::task::JoinSet::new();
     }
 
     fn poll_gain(&mut self, filter: GainFilter) -> Option<Result<GainReport, String>> {

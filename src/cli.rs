@@ -85,6 +85,27 @@ pub enum TuiView {
         #[arg(long)]
         json: bool,
     },
+    /// Browse and run tools from the MCP catalog
+    Tool {
+        /// Project directory (defaults to the current project)
+        #[arg(long)]
+        project: Option<String>,
+        /// Include deferred tool areas that have not been disabled
+        #[arg(long)]
+        all: bool,
+        /// Output a finite catalog, schema, or tool result as JSON
+        #[arg(long)]
+        json: bool,
+        /// Select an exact tool name from the catalog in JSON mode
+        #[arg(long, requires = "json")]
+        name: Option<String>,
+        /// Run the selected tool with this JSON object
+        #[arg(long, requires_all = ["json", "name"])]
+        args: Option<String>,
+        /// Confirm a tool invocation that may write
+        #[arg(long, requires = "args")]
+        yes: bool,
+    },
     /// Preview or selectively remove stale project registrations
     Clean {
         /// Search the machine-wide project registry

@@ -185,6 +185,20 @@ display limit. Verification is read-only.
 `tokensave verify [PATH] --json` in any build, with the same `--deep` option.
 Exit codes are 0 for no findings, 1 for findings, and 2 for incomplete checks.
 
+Run `tokensave tui tool [--project PATH] [--all]` to open Settings → Tools.
+The catalog uses the project's MCP toolset and disabled areas. Pass `--all`
+to include enabled deferred areas. Use `/` to filter, Enter to open a tool
+or edit a field, Delete to unset an optional field, and F5 to run or review.
+Enter string values directly and use JSON for other field types. A tool with
+possible write effects runs only after you confirm the request with `Y`.
+Invocation requires an existing project index.
+
+`tokensave tui tool --json` returns the catalog. Add `--name TOOL` for one
+tool's schema or `--name TOOL --args '{}'` to run a tool. Pass `--yes` for
+an invocation that may write. Both modes use `--project` for graph selection.
+The JSON route returns the structured MCP tool result and works in a
+headless build.
+
 Run `tokensave tui gain` to open Usage → Gain. Use `T` to cycle date ranges,
 `P` to switch between the selected project and all projects, `Tab` to switch
 tables, and `R` to reload. The same filters work with the finite

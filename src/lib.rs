@@ -86,6 +86,7 @@ pub mod status_report;
 pub use tokensave_core::sync;
 pub use tokensave_core::text;
 pub use tokensave_core::tokensave;
+pub mod tool_catalog;
 pub use tokensave_core::types;
 pub mod upgrade;
 pub use tokensave_core::user_config;
