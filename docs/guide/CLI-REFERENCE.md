@@ -130,7 +130,8 @@ view's scope.
 `tokensave tui doctor --json` returns one report in any build. The report
 includes issue and warning counts and diagnostic sections whose checks have
 `status` and `message` fields. A completed report exits successfully even when
-the checks find issues.
+the checks find issues. If the checks cannot complete, the command prints no
+report and exits with an error.
 
 `tokensave wipe --all` uses the displayed global database to look up tracked
 projects. After you confirm with `go!`, it wipes those project indexes and
