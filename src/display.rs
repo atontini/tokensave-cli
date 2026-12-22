@@ -531,8 +531,7 @@ pub fn print_gain_history<F: Fn(u64) -> f64>(rows: &[crate::global_db::SavingsDa
         "Day (UTC)", "Tokens", "Calls", "USD"
     );
     for r in rows {
-        let days_since_epoch = r.day / 86_400;
-        let date = format_yyyy_mm_dd(days_since_epoch);
+        let date = format_savings_day(r.day);
         let saved_str = format_token_count(r.saved_tokens);
         let usd = to_usd(r.saved_tokens);
         println!(
@@ -555,6 +554,10 @@ pub fn print_gain_by_tool(rows: &[crate::global_db::SavingsTool]) {
             format_token_count(r.saved_tokens)
         );
     }
+}
+
+pub(crate) fn format_savings_day(epoch_seconds: i64) -> String {
+    format_yyyy_mm_dd(epoch_seconds / 86_400)
 }
 
 fn format_yyyy_mm_dd(days_since_epoch: i64) -> String {

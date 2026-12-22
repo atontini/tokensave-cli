@@ -144,15 +144,7 @@ fn gain(home: &TempDir, args: &[&str]) -> String {
 }
 
 fn gain_at(home: &TempDir, working_dir: Option<&std::path::Path>, args: &[&str]) -> String {
-    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_tokensave"));
-    if let Some(dir) = working_dir {
-        command.current_dir(dir);
-    }
-    let output = command
-        .env("HOME", home.path())
-        .env("USERPROFILE", home.path())
-        .env("TOKENSAVE_UPDATE_CHECK", "off")
-        .env("TOKENSAVE_SKIP_AGENT_MAINTENANCE", "1")
+    let output = gain_command(home, working_dir)
         .arg("gain")
         .args(args)
         .output()
@@ -163,6 +155,20 @@ fn gain_at(home: &TempDir, working_dir: Option<&std::path::Path>, args: &[&str])
         String::from_utf8_lossy(&output.stderr)
     );
     String::from_utf8(output.stdout).expect("utf-8 stdout")
+}
+
+fn gain_command(home: &TempDir, working_dir: Option<&std::path::Path>) -> std::process::Command {
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_tokensave"));
+    if let Some(dir) = working_dir {
+        command.current_dir(dir);
+    }
+    command
+        .env("HOME", home.path())
+        .env("USERPROFILE", home.path())
+        .env("TOKENSAVE_UPDATE_CHECK", "off")
+        .env("TOKENSAVE_SKIP_AGENT_MAINTENANCE", "1")
+        .stdin(std::process::Stdio::null());
+    command
 }
 
 #[tokio::test]
@@ -199,6 +205,100 @@ async fn gain_from_subdirectory_uses_the_initialized_project() {
     ))
     .unwrap();
     assert_eq!(all["saved_tokens"], 15_390);
+
+    let project_snapshot = tui_gain(&home, Some(&child), &["--range", "all", "--json"]);
+    assert_eq!(
+        project_snapshot["total"]["saved_tokens"],
+        local["saved_tokens"]
+    );
+    assert_eq!(project_snapshot["total"]["calls"], local["calls"]);
+}
+
+fn tui_gain(
+    home: &TempDir,
+    working_dir: Option<&std::path::Path>,
+    args: &[&str],
+) -> serde_json::Value {
+    let output = gain_command(home, working_dir)
+        .args(["tui", "gain"])
+        .args(args)
+        .output()
+        .expect("run TUI savings snapshot");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    serde_json::from_slice(&output.stdout).expect("parse TUI savings snapshot")
+}
+
+#[tokio::test]
+async fn tui_gain_filters_history_and_tools_with_the_same_cutoff() {
+    let home = seeded_home().await;
+    let project = TempDir::new().expect("project");
+    let root = project.path().canonicalize().unwrap();
+    let db_path = tokensave::config::get_global_tokensave_dir(home.path()).join("global.db");
+    let db = GlobalDb::open_at(&db_path).await.unwrap();
+    let now = tokensave::tokensave::current_timestamp();
+    db.record_savings(&root.to_string_lossy(), "tokensave_context", 90, 100, now)
+        .await;
+    db.record_savings(
+        &root.to_string_lossy(),
+        "tokensave_read",
+        100,
+        25,
+        now - 8 * 86_400,
+    )
+    .await;
+    drop(db);
+
+    let project_arg = root.to_str().unwrap();
+    let current = tui_gain(
+        &home,
+        None,
+        &["--project", project_arg, "--range", "7d", "--json"],
+    );
+    assert_eq!(current["savings_basis"], "estimated_input_tokens");
+    assert_eq!(
+        current["total"],
+        serde_json::json!({"saved_tokens": 0, "calls": 1})
+    );
+    assert_eq!(current["by_tool"][0]["tool"], "tokensave_context");
+    assert_eq!(current["history"].as_array().unwrap().len(), 1);
+    let lifetime = tui_gain(
+        &home,
+        None,
+        &["--project", project_arg, "--range", "all", "--json"],
+    );
+    assert_eq!(
+        lifetime["total"],
+        serde_json::json!({"saved_tokens": 75, "calls": 2})
+    );
+    assert_eq!(lifetime["by_tool"].as_array().unwrap().len(), 2);
+    assert_eq!(lifetime["history"].as_array().unwrap().len(), 2);
+    let all = tui_gain(&home, None, &["--all", "--range", "all", "--json"]);
+    assert!(all["project"].is_null());
+    assert_eq!(
+        all["total"],
+        serde_json::json!({"saved_tokens": 14_475, "calls": 5})
+    );
+}
+
+#[test]
+fn tui_gain_without_a_ledger_stays_finite_and_leaves_home_empty() {
+    let home = TempDir::new().expect("temp home");
+    let report = tui_gain(&home, Some(home.path()), &["--json"]);
+    assert_eq!(report["range"], "30d");
+    assert_eq!(report["ledger_present"], false);
+    assert_eq!(report["history"], serde_json::json!([]));
+    assert_eq!(report["by_tool"], serde_json::json!([]));
+    let interactive = gain_command(&home, Some(home.path()))
+        .args(["tui", "gain"])
+        .output()
+        .expect("run non-interactive Gain");
+    assert_eq!(interactive.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&interactive.stderr).contains("tokensave tui gain --json"));
+    assert_eq!(std::fs::read_dir(home.path()).unwrap().count(), 0);
 }
 
 #[tokio::test]
@@ -245,4 +345,49 @@ async fn gain_json_without_by_tool_keeps_its_shape() {
     }]))
     .expect("serialize");
     assert_eq!(out, format!("{expected}\n"));
+}
+
+#[tokio::test]
+async fn tui_gain_json_separates_an_empty_ledger_from_an_unreadable_one() {
+    let home = TempDir::new().unwrap();
+    let run = || {
+        std::process::Command::new(env!("CARGO_BIN_EXE_tokensave"))
+            .args(["tui", "gain", "--all", "--json"])
+            .current_dir(home.path())
+            .env("HOME", home.path())
+            .env("USERPROFILE", home.path())
+            .env("TOKENSAVE_SKIP_AGENT_MAINTENANCE", "1")
+            .stdin(std::process::Stdio::null())
+            .output()
+            .expect("run tokensave tui gain")
+    };
+    let registry = tokensave::config::get_global_tokensave_dir(home.path()).join("global.db");
+    drop(GlobalDb::open_at(&registry).await.unwrap());
+    let empty = run();
+    assert!(
+        empty.status.success(),
+        "{}",
+        String::from_utf8_lossy(&empty.stderr)
+    );
+    let report: serde_json::Value = serde_json::from_slice(&empty.stdout).unwrap();
+    assert_eq!(report["ledger_present"], true);
+    assert_eq!(report["total"]["calls"], 0);
+
+    // Opening the ledger succeeds, but the savings queries need missing columns.
+    let database = libsql::Builder::new_local(&registry).build().await.unwrap();
+    database
+        .connect()
+        .unwrap()
+        .execute_batch(
+            "DROP TABLE savings_ledger;
+             CREATE TABLE savings_ledger (ts INTEGER, project_path TEXT);",
+        )
+        .await
+        .unwrap();
+    drop(database);
+    let unreadable = run();
+    assert!(!unreadable.status.success());
+    assert!(unreadable.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&unreadable.stderr)
+        .contains("Could not read the TokenSave savings ledger"));
 }

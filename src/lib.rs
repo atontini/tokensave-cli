@@ -51,6 +51,7 @@ pub use tokensave_core::edge_audit;
 pub use tokensave_core::errors;
 pub use tokensave_core::extraction;
 pub use tokensave_core::extraction_worker;
+pub mod gain_report;
 pub use tokensave_core::global_benchmark;
 pub use tokensave_core::go_import;
 pub use tokensave_core::graph;

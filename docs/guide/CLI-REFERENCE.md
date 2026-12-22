@@ -64,9 +64,10 @@ tokensave purge [--dry-run] [--yes] [--local | --project PATH | --all-projects] 
 tokensave wipe --all               # Preview tracked projects and the global database before wiping
 tokensave serve [--idle-timeout-secs N] [--watch]   # Start MCP server (N: exit after N idle seconds; --watch: opt-in filesystem watcher)
 tokensave servers [--json]         # List running servers and the index each one holds
-tokensave tui [overview|monitor|status|doctor]  # Open the Ratatui app or choose a view
+tokensave tui [overview|monitor|status|doctor|gain]  # Open the Ratatui app or choose a view
 tokensave tui status [PATH] [--json]     # Inspect an existing index
 tokensave tui doctor [--json]            # Inspect installation health
+tokensave tui gain [--project PATH | --all] [--range RANGE] [--json]  # Explore recorded savings
 tokensave monitor                  # Live dashboard for activity across projects
 tokensave monitor --json [--project NAME] [--limit N] [--range today|7d|30d|lifetime]
 tokensave memory [--clean]         # Per-instance RSS report for all tokensave processes
@@ -132,6 +133,12 @@ includes issue and warning counts and diagnostic sections whose checks have
 `status` and `message` fields. A completed report exits successfully even when
 the checks find issues. If the checks cannot complete, the command prints no
 report and exits with an error.
+
+Run `tokensave tui gain` to open Usage → Gain. Use `T` to cycle date ranges,
+`P` to switch between the selected project and all projects, `Tab` to switch
+tables, and `R` to reload. The same filters work with the finite
+`tokensave tui gain --json` snapshot. A ledger that cannot be read is an error,
+not a report of zero savings. [Savings ledger and Gain options](TOKEN-TRACKING.md#savings-ledger)
 
 `tokensave wipe --all` uses the displayed global database to look up tracked
 projects. After you confirm with `go!`, it wipes those project indexes and

@@ -51,6 +51,21 @@ pub enum TuiView {
         #[arg(long)]
         json: bool,
     },
+    /// Explore savings recorded in the ledger
+    Gain {
+        /// Project directory (defaults to the current project)
+        #[arg(long, conflicts_with = "all")]
+        project: Option<String>,
+        /// Include recorded calls across all projects
+        #[arg(short, long)]
+        all: bool,
+        /// Time range for recorded calls
+        #[arg(long, value_parser = PossibleValuesParser::new(tokensave::gain_report::RANGES.iter().copied()), default_value = tokensave::gain_report::DEFAULT_RANGE)]
+        range: String,
+        /// Print a finite JSON snapshot without opening the dashboard
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Subcommand)]

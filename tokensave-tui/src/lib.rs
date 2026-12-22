@@ -4,6 +4,7 @@
 mod app;
 mod display;
 mod doctor;
+mod gain;
 mod monitor;
 mod status;
 mod terminal;
@@ -11,6 +12,7 @@ mod theme;
 
 pub use app::{View, run_app};
 pub use doctor::{CheckStatus, DoctorCheck, DoctorSection};
+pub use gain::{GainFilter, GainOptions, GainReport, GainRow};
 pub use monitor::history::{
     HistoricalBucket, HistoricalModel, HistoricalPerformance, HistoricalProvider, HistoricalTool,
     HistoricalUsage, HistoryRange, HistoryReport,

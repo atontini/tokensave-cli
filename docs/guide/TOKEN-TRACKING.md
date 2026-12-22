@@ -30,6 +30,22 @@ A successful call can add to the call count while contributing zero savings. A s
 
 Dollar estimates use the existing pricing module (Sonnet input pricing, refreshed daily via LiteLLM).
 
+`tokensave tui gain` shows daily UTC history and the per-tool breakdown from
+the same ledger. The defaults are the current project and the last 30 days.
+Use `--project PATH` for another project, `--all` for every project, and
+`--range today|7d|30d|month|all` to set the initial window. Today and the
+calendar month start at midnight UTC. The 7-day and 30-day windows are rolling.
+
+`tokensave tui gain --json` returns the same report without a terminal or the
+`tui` build feature. It includes the selected project and cutoff, totals,
+up to 366 recorded UTC days and 256 tools, and counts of any omitted rows.
+Totals include every tool in the selected scope and range. The history and
+tool breakdown read the live ledger separately, so a call recorded during
+collection can appear in only one breakdown. A missing ledger is reported by
+`ledger_present: false`. Estimates use recorded calls and the per-call
+retrieval baseline. Verified A/B savings and provider billing data are
+unavailable from this ledger.
+
 <p align="center">
   <img src="../../src/resources/gain-screenshot.png" alt="tokensave gain history output" width="700">
 </p>

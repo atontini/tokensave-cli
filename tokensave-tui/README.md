@@ -37,6 +37,7 @@ Run the interactive dashboard from the CLI.
 tokensave monitor
 tokensave tui status
 tokensave tui doctor
+tokensave tui gain
 ```
 
 Press `?` for keyboard shortcuts and `q` or `Ctrl+C` to exit. The CLI owns the
@@ -48,6 +49,10 @@ snapshot.
 Doctor groups read-only installation checks and displays suggested commands
 alongside the findings. Use `tokensave tui doctor --json` for the same checks in
 machine-readable form.
+
+Gain explores daily UTC history and per-tool breakdowns from the savings ledger,
+with project/all-projects and date-range filters. Use `tokensave tui gain --json`
+for a finite snapshot.
 
 With TokenSave installed on `PATH`, the `tokensave-tui` executable accepts the
 full TokenSave CLI command line. It forwards commands, arguments, and global

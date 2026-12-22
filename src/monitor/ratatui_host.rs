@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use tokensave_tui::{
     AccountingReport, AccountingWindow, Activity, ActivityRow, CoverageState, DoctorSection,
-    HistoryRange, HistoryReport, SourceCoverage, View,
+    GainFilter, GainOptions, HistoryRange, HistoryReport, SourceCoverage, View,
 };
 use tokio::sync::{mpsc, watch};
 
@@ -57,7 +57,19 @@ pub fn run_app(view: View) -> io::Result<()> {
 }
 
 /// Open the shared shell with an optional directory for the Status view.
-pub fn run_app_for_project(view: View, project: Option<String>) -> io::Result<()> {
+pub fn run_app_for_project(view: View, project: Option<&str>) -> io::Result<()> {
+    run_app_with_gain(
+        view,
+        project,
+        GainFilter {
+            all: false,
+            range: crate::gain_report::DEFAULT_RANGE,
+        },
+    )
+}
+
+/// Run the shell with an initial scope and date filter for Gain.
+pub fn run_app_with_gain(view: View, project: Option<&str>, gain: GainFilter) -> io::Result<()> {
     // Report a busy feed on direct entry before entering the alternate screen.
     let mut initial_activity =
         if view == View::Monitor && io::stdin().is_terminal() && io::stdout().is_terminal() {
@@ -73,6 +85,8 @@ pub fn run_app_for_project(view: View, project: Option<String>) -> io::Result<()
     // flags cancellation on its detached OS thread without blocking shutdown.
     let mut status_load = tokio::task::JoinSet::new();
     let mut doctor_load: Option<DoctorLoad> = None;
+    let mut gain_load = tokio::task::JoinSet::new();
+    let mut in_flight = None;
     tokensave_tui::run_app(
         view,
         || match initial_activity.take() {
@@ -81,7 +95,7 @@ pub fn run_app_for_project(view: View, project: Option<String>) -> io::Result<()
         },
         || {
             if status_load.is_empty() {
-                status_load.spawn(crate::status_report::collect(project.clone()));
+                status_load.spawn(crate::status_report::collect(project.map(str::to_owned)));
             }
             status_load.try_join_next().map(|result| match result {
                 Ok(Ok(report)) => Ok(report.into()),
@@ -90,6 +104,28 @@ pub fn run_app_for_project(view: View, project: Option<String>) -> io::Result<()
             })
         },
         || poll_doctor_load(&mut doctor_load),
+        GainOptions {
+            ranges: crate::gain_report::RANGES,
+            initial: gain,
+        },
+        |filter| {
+            if in_flight != Some(filter) {
+                gain_load = tokio::task::JoinSet::new();
+            }
+            if gain_load.is_empty() {
+                gain_load.spawn(crate::gain_report::collect(
+                    project.map(str::to_owned),
+                    filter.all,
+                    filter.range,
+                ));
+                in_flight = Some(filter);
+            }
+            gain_load.try_join_next().map(|result| match result {
+                Ok(Ok(report)) => Ok(report.into()),
+                Ok(Err(error)) => Err(error.to_string()),
+                Err(error) => Err(format!("Savings report task failed: {error}")),
+            })
+        },
         crate::cancel::is_requested,
     )
 }
