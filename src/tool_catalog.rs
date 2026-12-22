@@ -246,6 +246,13 @@ impl Catalog {
         Ok(args)
     }
 
+    /// Check form values and return the parsed arguments for review.
+    pub(crate) fn preview_form(&self, name: &str, values: &[(String, String)]) -> Result<String> {
+        Ok(serde_json::to_string_pretty(
+            &self.form_arguments(name, values)?,
+        )?)
+    }
+
     pub(crate) async fn invoke_form(
         &self,
         name: &str,
@@ -283,4 +290,36 @@ fn field_hint(field: &Value) -> String {
         hints.push(format!("Default: {default}."));
     }
     hints.join(" ")
+}
+
+#[cfg(all(test, feature = "tui"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn form_preview_rejects_malformed_values_and_shows_parsed_arguments() -> Result<()> {
+        let catalog = Catalog {
+            root: PathBuf::new(),
+            tools: vec![serde_json::from_value(serde_json::json!({
+                "name": "fixture",
+                "description": "",
+                "inputSchema": {"type": "object", "properties": {
+                    "mode": {"type": "string", "enum": ["fast", "safe"]},
+                    "paths": {"type": "array"}
+                }}
+            }))?],
+        };
+        let preview = |name: &str, value: &str| {
+            catalog.preview_form("fixture", &[(name.to_owned(), value.to_owned())])
+        };
+        assert!(preview("paths", "[1,").is_err());
+        assert!(preview("paths", "{}").is_err());
+        assert!(preview("mode", "other").is_err());
+        assert_eq!(
+            serde_json::from_str::<Value>(&preview("paths", r#"["a.rs"]"#)?)?,
+            serde_json::json!({"paths": ["a.rs"]})
+        );
+        assert!(preview("mode", "safe")?.contains("\"safe\""));
+        Ok(())
+    }
 }

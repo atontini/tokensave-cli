@@ -423,6 +423,14 @@ impl AppHost for RatatuiHost {
                         ))
                     });
                 }
+                ToolRequest::Validate { name, values } => {
+                    let name = name.to_owned();
+                    let values = values.to_vec();
+                    self.tool_load.spawn(async move {
+                        let catalog = crate::tool_catalog::collect(project, all)?;
+                        Ok(ToolUpdate::Validated(catalog.preview_form(&name, &values)?))
+                    });
+                }
                 ToolRequest::Run {
                     name,
                     values,

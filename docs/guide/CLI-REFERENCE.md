@@ -202,7 +202,8 @@ The catalog uses the project's MCP toolset and disabled areas. Pass `--all`
 to include enabled deferred areas. Use `/` to filter, Enter to open a tool
 or edit a field, Delete to unset an optional field, and F5 to run or review.
 Enter string values directly and use JSON for other field types. A tool with
-possible write effects runs only after you confirm the request with `Y`.
+possible write effects runs only after you confirm the request with `Y`. Its
+arguments are checked first, and the confirmation shows them as parsed JSON.
 Invocation requires an existing project index.
 
 `tokensave tui tool --json` returns the catalog. Add `--name TOOL` for one
