@@ -182,7 +182,9 @@ in `eligible`, with `project` set to null for global scope. The same snapshot
 works with project scope and without the `tui` feature. To remove an explicit
 subset, repeat the scope and pass `--select PATH` for each path from the
 preview, with `--yes`. The finite result reports `removed` and `skipped`.
-Eligibility is checked again before removal.
+Eligibility is checked again before removal. If the registry rejects a
+removal, the result also has `failed` and `error`, and the command exits with
+an error. Request a new preview to see what remains.
 
 Run `tokensave tui gain` to open Usage → Gain. Use `T` to cycle date ranges,
 `P` to switch between the selected project and all projects, `Tab` to switch

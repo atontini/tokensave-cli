@@ -841,8 +841,13 @@ async fn check_stale_stores(dc: &mut DoctorCounters) {
         return;
     }
 
-    let purged = crate::clean::remove_registrations(&gdb, &stale).await;
-    dc.pass(&format!("Purged {purged} stale project(s)"));
+    match crate::clean::remove_registrations(&gdb, &stale)
+        .await
+        .into_result()
+    {
+        Ok(result) => dc.pass(&format!("Purged {} stale project(s)", result.removed)),
+        Err(error) => dc.fail(&error.to_string()),
+    }
 }
 
 /// Check where project state lives (#919): the base state directory

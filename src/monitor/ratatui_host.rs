@@ -326,7 +326,7 @@ impl AppHost for RatatuiHost {
                 CleanRequest::Apply(paths) if !self.clean_scope.dry_run => {
                     let paths = paths.to_vec();
                     self.clean_load.spawn(async move {
-                        let report = crate::clean::apply_selection(&paths).await?;
+                        let report = crate::clean::apply_selection(&paths).await?.into_result()?;
                         Ok(CleanUpdate::Applied(CleanOutcome {
                             removed: report.removed,
                             skipped: report.skipped,
