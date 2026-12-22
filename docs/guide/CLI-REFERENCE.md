@@ -186,6 +186,7 @@ Eligibility is checked again before removal.
 
 Run `tokensave tui verify [PATH]` to open System → Verify. Use Enter to inspect
 a finding and its suggested action, Escape to return, and `R` to rerun.
+Escape also cancels a running check.
 Press `D` or pass `--deep` for full SQLite integrity and source hash checks.
 The view reports incomplete checks and the number of findings beyond the
 display limit. Verification is read-only.

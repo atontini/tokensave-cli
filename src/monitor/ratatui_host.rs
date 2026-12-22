@@ -382,6 +382,11 @@ impl AppHost for RatatuiHost {
         })
     }
 
+    fn cancel_verify(&mut self) {
+        // Dropping the task kills the verification child process.
+        self.verify_load = tokio::task::JoinSet::new();
+    }
+
     fn poll_gain(&mut self, filter: GainFilter) -> Option<Result<GainReport, String>> {
         if self.gain_in_flight != Some(filter) {
             self.gain_load = tokio::task::JoinSet::new();
