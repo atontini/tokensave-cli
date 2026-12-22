@@ -65,6 +65,7 @@ LINK_REF_RE = re.compile(
 # A comment block, up to the end of the text when it is not closed.
 COMMENT_RE = re.compile(r"^ {0,3}<!--.*?(?:-->|\Z)", re.MULTILINE | re.DOTALL)
 COMMENT_START_RE = re.compile(r"^ {0,3}<!--")
+LIST_MARKER_RE = re.compile(r"^ {0,3}(?:(?:[-*+]|\d{1,9}[.)]) +)+")
 FENCE_RE = re.compile(r"^( *)(`{3,}|~{3,})(.*)$")
 BULLET_RE = re.compile(r"^\s*([-*]|\d+\.)\s+")
 
@@ -74,15 +75,20 @@ def with_fence_state(lines: list[str]):
 
     An opening marker indented four or more spaces is code or nested in a list.
     Neither can hold a heading at the start of a line. A closing marker may be
-    up to three spaces deeper than its opening one.
+    up to three spaces deeper than its opening one. A block that opens on the
+    line of a list marker also ends with its list item.
     """
-    fence, indent, in_comment = "", 0, False
+    fence, indent, item_indent, in_comment = "", 0, 0, False
     for line in lines:
         if in_comment:
             in_comment = "-->" not in line
             yield line, True
             continue
-        m = FENCE_RE.match(line)
+        if fence and line.strip() and len(line) - len(line.lstrip()) < item_indent:
+            fence = ""
+        marker = None if fence else LIST_MARKER_RE.match(line)
+        width = len(marker.group()) if marker else 0
+        m = FENCE_RE.match(line[width:])
         if fence:
             yield line, True
             if (
@@ -93,7 +99,7 @@ def with_fence_state(lines: list[str]):
             ):
                 fence = ""
         elif m and len(m.group(1)) <= 3:
-            indent, fence = len(m.group(1)), m.group(2)
+            indent, fence, item_indent = width + len(m.group(1)), m.group(2), width
             yield line, True
         else:
             in_comment = bool(COMMENT_START_RE.match(line)) and "-->" not in line

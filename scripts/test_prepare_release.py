@@ -107,6 +107,14 @@ class PrepareReleaseTest(unittest.TestCase):
         self.assertEqual(self.changelog.read_text(encoding="utf-8").count("## [8.0.0]"), 1)
         self.assertIn("- Example:", body)
 
+    def test_code_block_on_a_list_marker_line_does_not_hide_the_release(self):
+        existing = "## [8.0.0] - 2026-12-18\n\nNotes.\n"
+        for end in ("\n   ```", ""):
+            entries = "1. Stop it.\n2. ```sh\n   # restart" + end
+            _, body = self.promote(entries, existing)
+            self.assertIn(entries, body)
+            self.assertIn("Notes.", body)
+
     def test_deeper_closing_fence_does_not_hide_the_release(self):
         existing = "## [8.0.0] - 2026-12-18\n\n### Fixed\n\n- Old.\n"
         entry = "### Fixed\n\n- Run:\n\n  ```bash\n  tokensave status\n    ```"
