@@ -223,6 +223,40 @@ sanitized demo data. State the version or preview status and coordinate
 publication with the CLI change. Check the gallery's coverage and version labels
 when a preview becomes part of a stable release.
 
+## MCP-first command development
+
+Before adding a command or capability, or substantially changing one, you
+MUST decide which parts other hosts should be able to use through MCP.
+Record the decision in the issue or pull request.
+
+1. Check the shared APIs and existing MCP tools and resources first. A
+   report might need only a new view of existing data. For example, share
+   the verification result, but keep terminal key bindings in the CLI.
+2. Put engine and domain logic in `tokensave-core`. Shared orchestration,
+   tools and resources belong in `tokensave-mcp`. Adapters can call shared
+   APIs directly. A local command need not start an MCP server. Keep MCP
+   independent of the CLI and of individual plugins.
+3. For a new MCP tool or resource, document who can invoke or read it,
+   what data it can return, what state it can change, and where those limits
+   are enforced. Enforce access when the tool is called or the resource is
+   read, including when discovery is deferred. Describe the user choices
+   required and keep privileged operations under the user's control.
+   Consider a resource for data or deferred discovery for a specialized
+   tool before expanding the default tool list.
+4. Keep functionality in a single adapter only when it is specific to that
+   host or unsuitable for MCP. Explain why in the issue or pull request.
+   Examples include installing an integration, replacing an executable and
+   changing a host's local configuration.
+
+Check the existing MCP work before proposing a new interface.
+See [project lifecycle](https://github.com/tokensave-dev/tokensave-mcp/issues/40),
+[verification](https://github.com/tokensave-dev/tokensave-mcp/issues/41),
+[cost reports](https://github.com/tokensave-dev/tokensave-mcp/issues/42),
+[branches](https://github.com/tokensave-dev/tokensave-mcp/issues/43),
+[resources](https://github.com/tokensave-dev/tokensave-mcp/issues/44),
+[knowledge bundles](https://github.com/tokensave-dev/tokensave-mcp/issues/45)
+and [SCIP comparison](https://github.com/tokensave-dev/tokensave-mcp/issues/46).
+
 ## Keeping agent guidance current
 
 Treat `AGENTS.md` on the original repository's `main` branch
