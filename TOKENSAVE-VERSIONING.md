@@ -34,7 +34,9 @@ Independent of the release version, the on-disk schema is versioned by `LATEST_V
 
 **7.x → 8.0.0 rebuilds each project once.** 7.19 uses schema v19 and 8.0.0 uses v21, and every version before v20 needs a rebuild. Project settings, recorded decisions and code areas are kept. On a large project, run `tokensave sync` in a terminal before starting an agent, so that the agent's MCP server does not have to wait for the rebuild.
 
-An index is rebuilt only from a checkout of its own branch. A detached checkout, or a branch without an index of its own, keeps using the old graph with a warning until the owning branch is opened.
+An index is rebuilt only from a checkout of its own branch. A detached checkout, or a branch without an index of its own, keeps using the old graph until the owning branch is opened. MCP responses then warn that the index is from an older version.
+
+Release candidates keep their own index in `.tokensave/beta/`, so 8.0.0-rc.8 rebuilds the index of earlier candidates and leaves a 7.x index unchanged.
 
 ## Maintainer rules for cutting a release
 
