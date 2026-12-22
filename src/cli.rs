@@ -30,6 +30,36 @@ pub struct Cli {
     pub command: Option<Commands>,
 }
 
+/// Thresholds shared by both quality comparison commands.
+#[derive(clap::Args, Clone)]
+pub struct QualityThresholds {
+    #[arg(long, default_value_t = 10)]
+    pub cyclomatic: u32,
+    #[arg(long, default_value_t = 15)]
+    pub cognitive: u32,
+    #[arg(long, default_value_t = 100)]
+    pub function_lines: u32,
+    #[arg(long, default_value_t = 10)]
+    pub fan_out: u32,
+    #[arg(long, default_value_t = 3)]
+    pub min_increase: u32,
+    #[arg(long)]
+    pub allow_stale: bool,
+}
+
+impl From<&QualityThresholds> for tokensave::quality_diff::QualityOptions {
+    fn from(thresholds: &QualityThresholds) -> Self {
+        Self {
+            cyclomatic: thresholds.cyclomatic,
+            cognitive: thresholds.cognitive,
+            function_lines: thresholds.function_lines,
+            fan_out: thresholds.fan_out,
+            min_increase: thresholds.min_increase,
+            allow_stale: thresholds.allow_stale,
+        }
+    }
+}
+
 #[derive(clap::Args, Clone)]
 pub struct ExploreArgs {
     /// Initialized project directory (defaults to discovery from the current directory)
@@ -120,6 +150,23 @@ pub enum TuiView {
     },
     /// Browse symbols and relationships in a read-only index
     Explore(ExploreArgs),
+    /// Compare code quality at two indexed branch tips
+    QualityDiff {
+        /// Tracked branch to compare against (choose it in the view if omitted)
+        #[arg(long)]
+        base: Option<String>,
+        /// Tracked branch to check
+        #[arg(long, default_value = "HEAD")]
+        target: String,
+        /// Print the same finite report as `tokensave quality-diff --json`
+        #[arg(long, requires = "base")]
+        json: bool,
+        /// Exit with 1 on a regression in JSON mode
+        #[arg(long, value_parser = ["regression"], requires = "json")]
+        fail_on: Option<String>,
+        #[command(flatten)]
+        thresholds: QualityThresholds,
+    },
     /// Inspect read-only index integrity findings
     Verify {
         /// Project directory (defaults to the current project)
@@ -957,18 +1004,8 @@ pub enum Commands {
         json: bool,
         #[arg(long, value_parser = ["regression"])]
         fail_on: Option<String>,
-        #[arg(long, default_value_t = 10)]
-        cyclomatic: u32,
-        #[arg(long, default_value_t = 15)]
-        cognitive: u32,
-        #[arg(long, default_value_t = 100)]
-        function_lines: u32,
-        #[arg(long, default_value_t = 10)]
-        fan_out: u32,
-        #[arg(long, default_value_t = 3)]
-        min_increase: u32,
-        #[arg(long)]
-        allow_stale: bool,
+        #[command(flatten)]
+        thresholds: QualityThresholds,
     },
     /// Manage multi-branch indexing
     Branch {

@@ -267,6 +267,22 @@ match's details, direct callers, direct callees, and incoming impact up to
 two hops. Relationship lists show up to 50 rows each and indicate row
 truncation.
 
+Run `tokensave tui quality-diff [--base BRANCH] [--target BRANCH]` to open
+Intelligence → Quality Diff. It compares two tracked branch indexes at their
+Git tips without syncing them. Without `--base`, choose the base and then the
+target from the tracked branches. The target defaults to `HEAD`.
+
+The header shows both commits, whether the comparison is complete, and the
+number of findings per status. `F` changes the status filter, which hides
+unchanged findings at first. `/` searches files, symbols, and codes. Enter
+shows a finding's values and explanation, `L` the limitations and thresholds,
+and `B` returns to the branch choice. Escape cancels a running comparison.
+
+`tokensave tui quality-diff --base BRANCH --json` prints the same report as
+`tokensave quality-diff --json`, with the same thresholds, `--fail-on`,
+`--allow-stale`, and exit codes.
+[Branch quality regressions](MULTI-BRANCH.md#branch-quality-regressions)
+
 Run `tokensave tui discover` to open Intelligence → Discover. Browse recorded
 Claude Code navigation turns and the TokenSave queries that could have served
 them. Tab switches between opportunities and Bash exclusions. Use Up/Down to

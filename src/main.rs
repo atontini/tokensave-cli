@@ -13,6 +13,7 @@ mod grep_command;
 mod okf_command;
 mod profile_command;
 mod purge_command;
+mod quality_diff_command;
 mod serve;
 mod tool_command;
 mod uninstall_command;
@@ -578,56 +579,31 @@ async fn run(cli: Cli) -> tokensave::errors::Result<()> {
     }
 
     // Quality comparison bypasses startup maintenance and all persistent writes.
-    if let Commands::QualityDiff {
-        base,
-        target,
-        json,
-        fail_on,
-        cyclomatic,
-        cognitive,
-        function_lines,
-        fan_out,
-        min_increase,
-        allow_stale,
-    } = &command
-    {
-        let root = tokensave::config::resolve_path_with_discovery(None);
-        let options = tokensave::quality_diff::QualityOptions {
-            cyclomatic: *cyclomatic,
-            cognitive: *cognitive,
-            function_lines: *function_lines,
-            fan_out: *fan_out,
-            min_increase: *min_increase,
-            allow_stale: *allow_stale,
-        };
-        match tokensave::quality_diff::compare(&root, base, target, &options).await {
-            Ok(report) => {
-                if *json {
-                    println!(
-                        "{}",
-                        serde_json::to_string_pretty(&report).map_err(|e| {
-                            tokensave::errors::TokenSaveError::Config {
-                                message: e.to_string(),
-                            }
-                        })?
-                    );
-                } else {
-                    print!("{}", report.human());
-                }
-                process::exit(report.exit_code(fail_on.is_some()));
-            }
-            Err(e) => {
-                if *json {
-                    println!(
-                        "{}",
-                        serde_json::json!({"error": e.to_string(), "complete": false})
-                    );
-                } else {
-                    eprintln!("{e}");
-                }
-                process::exit(2);
-            }
-        }
+    let quality = match &command {
+        Commands::QualityDiff {
+            base,
+            target,
+            json,
+            fail_on,
+            thresholds,
+        } => Some((base, target, *json, fail_on, thresholds)),
+        Commands::Tui {
+            view:
+                Some(cli::TuiView::QualityDiff {
+                    base: Some(base),
+                    target,
+                    json: true,
+                    fail_on,
+                    thresholds,
+                }),
+        } => Some((base, target, true, fail_on, thresholds)),
+        _ => None,
+    };
+    if let Some((base, target, json, fail_on, thresholds)) = quality {
+        let code =
+            quality_diff_command::run(base, target, json, fail_on.is_some(), &thresholds.into())
+                .await?;
+        process::exit(code);
     }
 
     if let Commands::Clean {
@@ -2593,6 +2569,18 @@ fn run_tui(view: cli::TuiView) -> io::Result<()> {
                 options.query,
             );
         }
+        cli::TuiView::QualityDiff {
+            base,
+            target,
+            thresholds,
+            ..
+        } => {
+            return tokensave::monitor::run_app_with_quality_diff(
+                base,
+                target,
+                (&thresholds).into(),
+            );
+        }
         cli::TuiView::Install { local, .. } => {
             return tokensave::monitor::run_app_with_install(local);
         }
@@ -2653,6 +2641,7 @@ fn run_tui(view: cli::TuiView) -> io::Result<()> {
         cli::TuiView::Discover { .. } => "tokensave tui discover --json",
         cli::TuiView::VulnReachability { .. } => "tokensave tui vuln-reachability --json",
         cli::TuiView::Explore(_) => "tokensave tui explore --json QUERY",
+        cli::TuiView::QualityDiff { .. } => "tokensave tui quality-diff --base BRANCH --json",
         cli::TuiView::Profile { .. } => "tokensave tui profile report --json",
         cli::TuiView::Clean { .. } => "tokensave tui clean --json",
         cli::TuiView::Install { .. } => "tokensave tui install --json",

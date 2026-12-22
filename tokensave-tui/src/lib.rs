@@ -16,6 +16,7 @@ mod memory;
 mod monitor;
 mod profile_report;
 mod projects;
+mod quality_diff;
 mod servers;
 mod status;
 mod terminal;
@@ -50,6 +51,9 @@ pub use monitor::history::{
 pub use monitor::run;
 pub use profile_report::{ProfileEngine, ProfileFinding, ProfileReport, ProfileRow};
 pub use projects::{ProjectIndex, ProjectRow};
+pub use quality_diff::{
+    QualityFinding, QualityOptions, QualityReport, QualityRequest, QualityStatus, QualityUpdate,
+};
 pub use servers::ServerRow;
 pub use status::StatusReport;
 pub use tools::{ToolCatalog, ToolEntry, ToolField, ToolOutput, ToolRequest, ToolUpdate};
