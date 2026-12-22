@@ -13,6 +13,7 @@ use crate::theme::Theme;
 
 mod constants {
     pub(super) const SIDE_BY_SIDE_WIDTH: u16 = 76;
+    pub(super) const PANEL_GAP: u16 = 2;
     pub(super) const SUMMARY_HEIGHT: u16 = 5;
     pub(super) const SYNC_SUMMARY_HEIGHT: u16 = 2;
     pub(super) const SECONDS_PER_MINUTE: u64 = 60;
@@ -168,8 +169,9 @@ impl StatusView {
             ),
         ];
         if distributions.width >= constants::SIDE_BY_SIDE_WIDTH {
-            let areas: [Rect; 2] =
-                Layout::horizontal([Constraint::Fill(1), Constraint::Fill(1)]).areas(distributions);
+            let areas: [Rect; 2] = Layout::horizontal([Constraint::Fill(1), Constraint::Fill(1)])
+                .spacing(constants::PANEL_GAP)
+                .areas(distributions);
             for ((panel, title, rows, offset), area) in panels.into_iter().zip(areas) {
                 render_distribution(frame, area, title, rows, offset, self.focus == panel, theme);
             }
@@ -327,6 +329,7 @@ mod tests {
         let wide = render(&view, 100, 24);
         assert!(wide.contains("[Languages by files]"));
         assert!(wide.contains("Node kinds"));
+        assert!(wide.contains("6  function"), "the panels must not touch");
         assert!(wide.contains("1 commit since index update"));
         assert!(wide.find("Rust").unwrap() < wide.find("A language label").unwrap());
 
