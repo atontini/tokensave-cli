@@ -550,16 +550,31 @@ The `tokensave status` header includes a cost row showing today's spend, 7-day t
 
 Task classification categories: Coding, Debugging, Feature Dev, Refactoring, Testing, Exploration, Planning, Delegation, Git Ops, Build/Deploy, Brainstorming, Conversation, General. Classification is deterministic (pattern matching on tool names and Bash commands), requires no LLM calls, and is adapted from [AgentSeal/codeburn](https://github.com/AgentSeal/codeburn).
 
+### Terminal app
+
+```bash
+tokensave tui          # open the dashboard
+tokensave tui gain     # open one view directly
+```
+
+Browse savings, costs, projects, branch indexes and installation health in one terminal app. Press `Ctrl+P` to choose a view and `?` for its keys. The Gain view shows estimated savings by day and by tool:
+
+<p align="center">
+  <img src="src/resources/tui-gain-screenshot.png" alt="Gain view of the terminal app with demo data: estimated tokens saved per day beside totals per tool" width="800">
+</p>
+
+The [CLI reference](docs/guide/CLI-REFERENCE.md) describes every view.
+
 ### Live monitor
 
 ```bash
 tokensave monitor
 ```
 
-A global TUI that shows MCP tool calls from all projects in real time, via a shared memory-mapped ring buffer at `~/.tokensave/monitor.mmap`. Each entry shows the project name, tool name, and token delta. A cost panel at the top shows today's spend, savings, efficiency, and top model (refreshed every 30 seconds).
+A global TUI that shows MCP tool calls from all projects in real time, via a shared memory-mapped ring buffer at `~/.tokensave/monitor.mmap`. Two tables show estimated tokens saved by project and by tool. The cards above them show estimated cost for today and the past seven days and lifetime estimated savings, and the coverage panel names today's top model (refreshed every 30 seconds).
 
 <p align="center">
-  <img src="src/resources/monitor-screenshot.png" alt="tokensave monitor TUI" width="800">
+  <img src="src/resources/monitor-screenshot.png" alt="Monitor view with demo data: cost and savings cards above tables of estimated savings by project and by tool" width="800">
 </p>
 
 ### Memory diagnostics
@@ -597,7 +612,7 @@ tokensave status                   # shows project + global lifetime totals + co
 `tokensave status` renders the project index stats, language breakdown, cost row (today / 7d / efficiency), and project + worldwide lifetime totals:
 
 <p align="center">
-  <img src="src/resources/status-screenshot.png" alt="tokensave status output" width="640">
+  <img src="src/resources/status-screenshot.png" alt="tokensave status output for a demo index: savings, cost, sync times and files per language" width="640">
 </p>
 
 ### Worldwide counter
