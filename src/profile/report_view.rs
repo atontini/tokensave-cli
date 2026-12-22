@@ -61,28 +61,6 @@ fn retain_engine(snapshots: &mut BTreeMap<String, Snapshot>, engine: &str) -> Re
     })
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn engine_selection_reports_alternatives_and_keeps_only_the_requested_engine() -> Result<()> {
-        let mut snapshots = BTreeMap::from([
-            ("libsql".to_owned(), Snapshot::new()),
-            ("sqlite".to_owned(), Snapshot::new()),
-        ]);
-        let Err(error) = retain_engine(&mut snapshots, "libsq1") else {
-            panic!("an unknown engine should fail");
-        };
-        assert!(error
-            .to_string()
-            .contains("available engines: libsql, sqlite"));
-        retain_engine(&mut snapshots, "libsql")?;
-        assert_eq!(snapshots.keys().collect::<Vec<_>>(), ["libsql"]);
-        Ok(())
-    }
-}
-
 fn scope(local: bool) -> Result<Scope> {
     if local {
         Scope::from_cwd()
@@ -179,4 +157,26 @@ pub(crate) fn collect_tui(options: &Options) -> Result<tokensave_tui::ProfileRep
         since: options.since.clone(),
         engines,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn engine_selection_reports_alternatives_and_keeps_only_the_requested_engine() -> Result<()> {
+        let mut snapshots = BTreeMap::from([
+            ("libsql".to_owned(), Snapshot::new()),
+            ("sqlite".to_owned(), Snapshot::new()),
+        ]);
+        let Err(error) = retain_engine(&mut snapshots, "libsq1") else {
+            panic!("an unknown engine should fail");
+        };
+        assert!(error
+            .to_string()
+            .contains("available engines: libsql, sqlite"));
+        retain_engine(&mut snapshots, "libsql")?;
+        assert_eq!(snapshots.keys().collect::<Vec<_>>(), ["libsql"]);
+        Ok(())
+    }
 }
