@@ -104,21 +104,30 @@ pub(crate) fn collect_read_only_cancellable(cancelled: &AtomicBool) -> DoctorRep
     }
 }
 
-pub(crate) async fn collect_read_only() -> DoctorReport {
-    tokio::task::spawn_blocking(|| collect_read_only_cancellable(&AtomicBool::new(false)))
+/// Run the blocking checks off the async runtime. A worker that dies is an
+/// error: an empty report would read as a healthy installation.
+async fn join_report(
+    worker: tokio::task::JoinHandle<DoctorReport>,
+) -> crate::errors::Result<DoctorReport> {
+    worker
         .await
-        .unwrap_or(DoctorReport {
-            issues: 0,
-            warnings: 0,
-            sections: Vec::new(),
+        .map_err(|error| crate::errors::TokenSaveError::Config {
+            message: format!("Doctor diagnostics did not complete: {error}"),
         })
+}
+
+pub(crate) async fn collect_read_only() -> crate::errors::Result<DoctorReport> {
+    join_report(tokio::task::spawn_blocking(|| {
+        collect_read_only_cancellable(&AtomicBool::new(false))
+    }))
+    .await
 }
 
 /// Print one read-only health report as JSON.
 pub async fn write_snapshot() -> crate::errors::Result<()> {
     println!(
         "{}",
-        serde_json::to_string_pretty(&collect_read_only().await)?
+        serde_json::to_string_pretty(&collect_read_only().await?)?
     );
     Ok(())
 }
@@ -1069,6 +1078,16 @@ fn check_hook_freshness(dc: &mut DoctorCounters, project_path: &std::path::Path)
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn an_incomplete_diagnostics_worker_is_not_a_healthy_report() {
+        let worker = tokio::spawn(std::future::pending::<DoctorReport>());
+        worker.abort();
+        let Err(error) = join_report(worker).await else {
+            panic!("an interrupted worker must not produce a report");
+        };
+        assert!(error.to_string().contains("did not complete"), "{error}");
+    }
 
     #[test]
     fn doctor_reports_each_disabled_tool_area_with_its_tools() {

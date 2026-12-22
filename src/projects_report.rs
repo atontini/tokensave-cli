@@ -83,6 +83,81 @@ pub async fn write_snapshot() -> Result<()> {
     Ok(())
 }
 
+/// Views offered by Overview: label, description, and finite equivalent.
+const DESTINATIONS: [(&str, &str, &str); 6] = [
+    (
+        "Monitor",
+        "Live tool activity and usage history",
+        "tokensave monitor --json",
+    ),
+    (
+        "Projects",
+        "Search projects and tracked branch indexes",
+        "tokensave tui list --json",
+    ),
+    (
+        "Savings",
+        "Daily estimates and per-tool breakdown",
+        "tokensave tui gain --json",
+    ),
+    (
+        "Costs",
+        "Usage by model, agent, and task",
+        "tokensave tui cost --json",
+    ),
+    (
+        "Health",
+        "Read-only installation diagnostics",
+        "tokensave tui doctor --json",
+    ),
+    (
+        "Status",
+        "Index freshness and distributions",
+        "tokensave tui status --json",
+    ),
+];
+
+#[derive(Serialize)]
+struct Overview {
+    projects: usize,
+    indexes: usize,
+    indexes_on_disk: usize,
+    destinations: Vec<Destination>,
+}
+
+#[derive(Serialize)]
+struct Destination {
+    name: &'static str,
+    description: &'static str,
+    command: &'static str,
+}
+
+fn overview(rows: &[ProjectRow]) -> Overview {
+    let projects: BTreeSet<_> = rows.iter().map(|row| row.path.as_path()).collect();
+    Overview {
+        projects: projects.len(),
+        indexes: rows.len(),
+        indexes_on_disk: rows.iter().filter(|row| row.index_present).count(),
+        destinations: DESTINATIONS
+            .into_iter()
+            .map(|(name, description, command)| Destination {
+                name,
+                description,
+                command,
+            })
+            .collect(),
+    }
+}
+
+/// Print the Overview counts and destinations from the shared inventory.
+pub async fn write_overview() -> Result<()> {
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&overview(&collect().await?))?
+    );
+    Ok(())
+}
+
 #[cfg(feature = "tui")]
 impl From<ProjectRow> for tokensave_tui::ProjectRow {
     fn from(row: ProjectRow) -> Self {
@@ -93,5 +168,16 @@ impl From<ProjectRow> for tokensave_tui::ProjectRow {
             },
             index_present: row.index_present,
         }
+    }
+}
+
+#[cfg(all(test, feature = "tui"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_overview_snapshot_lists_the_dashboard_destinations() {
+        let snapshot = DESTINATIONS.map(|(name, description, _)| (name, description));
+        assert!(tokensave_tui::overview_destinations().eq(snapshot));
     }
 }
