@@ -39,15 +39,27 @@ fn run_bare(dir: &std::path::Path, stdin_data: &str) -> (String, String) {
         .stderr(Stdio::piped())
         .spawn()
         .expect("failed to spawn tokensave");
-    child
+    let write = child
         .stdin
         .take()
         .expect("stdin piped")
-        .write_all(stdin_data.as_bytes())
-        .expect("failed to write stdin");
+        .write_all(stdin_data.as_bytes());
+    // The noninteractive path may exit without reading the piped payload.
+    if let Err(error) = write {
+        assert_eq!(
+            error.kind(),
+            std::io::ErrorKind::BrokenPipe,
+            "write stdin: {error}"
+        );
+    }
     let output = child
         .wait_with_output()
         .expect("failed to wait for tokensave");
+    assert!(
+        output.status.success(),
+        "bare invocation failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     (
         String::from_utf8_lossy(&output.stdout).into_owned(),
         String::from_utf8_lossy(&output.stderr).into_owned(),
