@@ -276,7 +276,8 @@ The header shows both commits, whether the comparison is complete, and the
 number of findings per status. `F` changes the status filter, which hides
 unchanged findings at first. `/` searches files, symbols, and codes. Enter
 shows a finding's values and explanation, `L` the limitations and thresholds,
-and `B` returns to the branch choice. Escape cancels a running comparison.
+and `B` returns to the branch choice. A comparison keeps running while another
+view is open. Escape cancels it.
 
 `tokensave tui quality-diff --base BRANCH --json` prints the same report as
 `tokensave quality-diff --json`, with the same thresholds, `--fail-on`,

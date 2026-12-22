@@ -269,9 +269,17 @@ impl QualityDiffView {
         let Some(Ok(branches)) = &self.branches else {
             return Vec::new();
         };
-        let checkout = matches!(self.step, Step::ChooseTarget).then_some(constants::CHECKOUT);
-        checkout
+        let targets = matches!(self.step, Step::ChooseTarget);
+        // A target from the command line can be any ref, not only a tracked name.
+        let requested = Some(self.target.as_str()).filter(|target| {
+            targets
+                && *target != constants::CHECKOUT
+                && !branches.iter().any(|branch| branch == target)
+        });
+        targets
+            .then_some(constants::CHECKOUT)
             .into_iter()
+            .chain(requested)
             .chain(branches.iter().map(String::as_str))
             .collect()
     }
@@ -561,7 +569,9 @@ impl QualityDiffView {
         if matches!(self.step, Step::Search) || !self.search.is_empty() {
             shown.push_str(&format!(" | Search: {}", self.search));
         }
+        // The verdict comes first because a short terminal clips the rest.
         let summary = Paragraph::new(vec![
+            verdict,
             Line::raw(format!(
                 "{} ({}) -> {} ({}) | Branch tips",
                 report.base,
@@ -569,7 +579,6 @@ impl QualityDiffView {
                 report.target,
                 short(&report.target_commit)
             )),
-            verdict,
             Line::raw(counts.join(" | ")),
             Line::raw(shown),
         ])
@@ -589,7 +598,9 @@ impl QualityDiffView {
         }
         frame.render_widget(summary, header);
         if visible.is_empty() {
-            let text = if report.findings.is_empty() {
+            let text = if !report.complete && report.findings.is_empty() {
+                "INCOMPLETE: no findings so far. L shows why."
+            } else if report.findings.is_empty() {
                 "No metric crossed its threshold on either branch."
             } else {
                 "No findings match. F changes the filter."
@@ -905,14 +916,46 @@ mod tests {
     }
 
     #[test]
+    fn a_requested_ref_outside_the_tracked_names_stays_selected() {
+        let mut view = QualityDiffView::new(QualityOptions {
+            base: None,
+            target: "refs/heads/feature".to_owned(),
+            settings: Vec::new(),
+        });
+        let branches = vec!["feature".to_owned(), "main".to_owned()];
+        assert!(view.poll(|_| Some(Ok(QualityUpdate::Branches(branches)))));
+        press(&mut view, KeyCode::End);
+        press(&mut view, KeyCode::Enter);
+        assert!(screen(&mut view, 60, 10).contains("> refs/heads/feature"));
+        press(&mut view, KeyCode::Enter);
+        view.poll(|request| {
+            assert!(matches!(
+                request,
+                QualityRequest::Compare {
+                    base: "main",
+                    target: "refs/heads/feature"
+                }
+            ));
+            None
+        });
+    }
+
+    #[test]
     fn incomplete_results_never_read_as_clean() {
         for (complete, expected) in [(false, "INCOMPLETE"), (true, "No regressions detected")] {
             let mut view = view(Some("main"));
             assert!(view.poll(|_| Some(Ok(report(complete, Vec::new())))));
-            for width in [44, 120] {
-                let text = screen(&mut view, width, 12);
-                assert!(text.contains(expected), "{text}");
-                assert_eq!(text.contains("No regressions"), complete, "{text}");
+            for (width, height) in [(44, 12), (120, 12), (120, 4), (120, 3), (60, 2)] {
+                let text = screen(&mut view, width, height);
+                if height > 3 {
+                    assert!(text.contains(expected), "{text}");
+                }
+                assert!(
+                    complete || text.contains("INCOMPLETE"),
+                    "{width}x{height}\n{text}"
+                );
+                assert!(complete || !text.contains("No regressions"), "{text}");
+                assert!(complete || !text.contains("No metric"), "{text}");
             }
         }
         let mut view = view(Some("main"));
