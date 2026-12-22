@@ -72,10 +72,25 @@ fn scope(local: bool) -> Result<Scope> {
 fn findings(snapshot: &Snapshot, section: report::Section) -> Vec<analysis::Finding> {
     let rows = report::rows(snapshot, section);
     let names: std::collections::HashSet<_> = rows.iter().map(|row| row.name.as_str()).collect();
-    analysis::findings(snapshot)
+    if section == report::Section::All {
+        return analysis::findings(snapshot);
+    }
+    // A repeated-query finding belongs to a tool and an operation, and its
+    // subject names both. Drop the pairs outside the section before analysis,
+    // where each side still has its own field.
+    let mut scoped = snapshot.clone();
+    for (tool, series) in &mut scoped {
+        if !names.contains(tool.as_str()) {
+            series
+                .repeated
+                .retain(|operation, _| names.contains(operation.as_str()));
+        }
+    }
+    analysis::findings(&scoped)
         .into_iter()
         .filter(|finding| {
-            section == report::Section::All || names.contains(finding.subject.as_str())
+            finding.class == analysis::Class::ExcessiveQueryCount
+                || names.contains(finding.subject.as_str())
         })
         .collect()
 }
@@ -162,6 +177,50 @@ pub(crate) fn collect_tui(options: &Options) -> Result<tokensave_tui::ProfileRep
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repeated_query_findings_survive_sections_that_cover_them() {
+        use crate::profile::recorder::{Repeat, SeriesSnapshot};
+        use report::Section;
+
+        let series = SeriesSnapshot {
+            count: 40,
+            sum_us: 40_000,
+            exclusive_sum_us: 40_000,
+            max_us: 1_000,
+            ..SeriesSnapshot::default()
+        };
+        let snapshot = Snapshot::from([
+            ("db.fixture_lookup".to_owned(), series.clone()),
+            ("index.extract".to_owned(), series.clone()),
+            (
+                "tool.fixture_tool".to_owned(),
+                SeriesSnapshot {
+                    repeated: BTreeMap::from([(
+                        "db.fixture_lookup".to_owned(),
+                        Repeat {
+                            calls: 2,
+                            executions: 40,
+                        },
+                    )]),
+                    ..series
+                },
+            ),
+        ]);
+        let subjects = |section| {
+            let mut subjects: Vec<_> = findings(&snapshot, section)
+                .into_iter()
+                .map(|finding| finding.subject)
+                .collect();
+            subjects.sort();
+            subjects
+        };
+        let repeated = "db.fixture_lookup in fixture_tool";
+        assert_eq!(subjects(Section::Mcp), [repeated]);
+        assert_eq!(subjects(Section::Database), ["db.fixture_lookup", repeated]);
+        assert_eq!(subjects(Section::Indexing), ["index.extract"]);
+        assert_eq!(subjects(Section::All).len(), 3);
+    }
 
     #[test]
     fn engine_selection_reports_alternatives_and_keeps_only_the_requested_engine() -> Result<()> {
