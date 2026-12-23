@@ -5,7 +5,7 @@ use serde::Serialize;
 use crate::accounting::discover::{self, DiscoverReport};
 use crate::accounting::metrics;
 use crate::errors::{Result, TokenSaveError};
-use crate::global_db::{global_db_path, GlobalDb};
+use crate::global_db::global_db_path;
 
 /// Time windows supported by the Discover browser.
 pub const RANGES: &[&str] = &["today", "7d", "30d", "month", "all"];
@@ -79,19 +79,15 @@ impl<'a> Snapshot<'a> {
     }
 }
 
-/// Analyze previously ingested navigation turns for one time window.
-pub async fn analyze(db: &GlobalDb, since: &str) -> DiscoverReport {
-    let rows = db.nav_turns_since(metrics::parse_range(since)).await;
-    discover::analyze(&rows)
-}
-
 fn unavailable() -> TokenSaveError {
     TokenSaveError::Config {
-        message: "Could not open the TokenSave accounting database".into(),
+        message: "Could not locate the TokenSave accounting database".into(),
     }
 }
 
-async fn collect(since: &str) -> Result<DiscoverReport> {
+/// Analyze previously ingested navigation turns for one time window, without
+/// changing the accounting database.
+pub async fn collect(since: &str) -> Result<DiscoverReport> {
     let path = global_db_path().ok_or_else(unavailable)?;
     let rows = discover::recorded_turns(&path, metrics::parse_range(since)).await?;
     Ok(discover::analyze(&rows))
