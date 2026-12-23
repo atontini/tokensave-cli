@@ -56,8 +56,54 @@ CARGO_TOML_PATH = REPO_ROOT / "Cargo.toml"
 GITHUB_URL = "https://github.com/tokensave-dev/tokensave-cli"
 
 VERSION_HEADER_RE = re.compile(r"^## \[([^\]]+)\](?:\s+-\s+(.+))?\s*$")
-SUBSECTION_RE = re.compile(r"^### (\w+)\s*$")
+SUBSECTION_RE = re.compile(r"^### (\S.*?)\s*$")
+# The destination may be on the next line. Text after it must be a title.
+LINK_REF_RE = re.compile(
+    r"""^\ {0,3}\[[^\]]+\]:[ \t]*\n?[ \t]*(<[^>\n]*>|\S+)([ \t]+["'(].*)?[ \t]*$""",
+    re.MULTILINE,
+)
+# A comment block, up to the end of the text when it is not closed.
+COMMENT_RE = re.compile(r"^ {0,3}<!--.*?(?:-->|\Z)", re.MULTILINE | re.DOTALL)
+COMMENT_START_RE = re.compile(r"^ {0,3}<!--")
+LIST_MARKER_RE = re.compile(r"^ {0,3}(?:(?:[-*+]|\d{1,9}[.)]) +)+")
+FENCE_RE = re.compile(r"^( *)(`{3,}|~{3,})(.*)$")
 BULLET_RE = re.compile(r"^\s*([-*]|\d+\.)\s+")
+
+
+def with_fence_state(lines: list[str]):
+    """Yield (line, hidden) so a `#` line in code or a comment is no heading.
+
+    An opening marker indented four or more spaces is code or nested in a list.
+    Neither can hold a heading at the start of a line. A closing marker may be
+    up to three spaces deeper than its opening one. A block that opens on the
+    line of a list marker also ends with its list item.
+    """
+    fence, indent, item_indent, in_comment = "", 0, 0, False
+    for line in lines:
+        if in_comment:
+            in_comment = "-->" not in line
+            yield line, True
+            continue
+        if fence and line.strip() and len(line) - len(line.lstrip()) < item_indent:
+            fence = ""
+        marker = None if fence else LIST_MARKER_RE.match(line)
+        width = len(marker.group()) if marker else 0
+        m = FENCE_RE.match(line[width:])
+        if fence:
+            yield line, True
+            if (
+                m
+                and len(m.group(1)) <= indent + 3
+                and m.group(2).startswith(fence)
+                and not m.group(3).strip()
+            ):
+                fence = ""
+        elif m and len(m.group(1)) <= 3:
+            indent, fence, item_indent = width + len(m.group(1)), m.group(2), width
+            yield line, True
+        else:
+            in_comment = bool(COMMENT_START_RE.match(line)) and "-->" not in line
+            yield line, in_comment
 
 
 def read_cargo_version() -> str:
@@ -89,8 +135,8 @@ def parse_changelog(text: str):
     preface: list[str] = []
     blocks: list[dict] = []
     cur: dict | None = None
-    for line in lines:
-        m = VERSION_HEADER_RE.match(line)
+    for line, in_code in with_fence_state(lines):
+        m = None if in_code else VERSION_HEADER_RE.match(line)
         if m:
             if cur:
                 blocks.append(cur)
@@ -121,8 +167,8 @@ def split_subsections(body: list[str]):
     leading: list[str] = []
     subs: list[dict] = []
     cur: dict | None = None
-    for line in body:
-        m = SUBSECTION_RE.match(line)
+    for line, in_code in with_fence_state(body):
+        m = None if in_code else SUBSECTION_RE.match(line)
         if m:
             if cur:
                 subs.append(cur)
@@ -146,8 +192,16 @@ def rebuild_body(leading: list[str], subs: list[dict]) -> list[str]:
 
 
 def block_has_content(body: list[str]) -> bool:
-    """True when the block has any bullet-shaped entries."""
-    return any(BULLET_RE.match(line) for line in body)
+    """True when the block has entries or prose, not only empty headings.
+
+    A comment, such as a placeholder for new entries, is not content. Link
+    references at the end of the file belong to its last block and are not
+    content either.
+    """
+    text = LINK_REF_RE.sub("", COMMENT_RE.sub("", "\n".join(body)))
+    return any(
+        line.strip() and not SUBSECTION_RE.match(line) for line in text.split("\n")
+    )
 
 
 def trim_trailing_blank(arr: list[str]) -> list[str]:
@@ -216,10 +270,18 @@ def main() -> int:
 
     # Case B — merge Unreleased sub-sections into the existing [version].
     ver = blocks[ver_idx]
-    _, unrel_subs = split_subsections(unrel["body"])
+    unrel_leading, unrel_subs = split_subsections(unrel["body"])
     ver_leading, ver_subs = split_subsections(ver["body"])
 
-    merged = 0
+    # A release can start with migration notes or bullets before its first
+    # heading. Keep those after the version's introduction, outside any
+    # category, just as a promotion to a new version would.
+    incoming = trim_trailing_blank(unrel_leading)
+    if incoming:
+        first = next(i for i, line in enumerate(incoming) if line.strip())
+        ver_leading = trim_trailing_blank(ver_leading) + [""] + incoming[first:] + [""]
+
+    merged = sum(1 for line in incoming if BULLET_RE.match(line))
     for us in unrel_subs:
         us_body = trim_trailing_blank(us["body"])
         if not us_body:
@@ -229,12 +291,9 @@ def main() -> int:
         )
         if target:
             existing = trim_trailing_blank(target["body"])
-            sep = (
-                [""]
-                if existing and existing[-1].strip()
-                else []
-            )
-            target["body"] = existing + sep + us_body + [""]
+            if existing and us_body[0].strip():
+                existing.append("")
+            target["body"] = existing + us_body + [""]
         else:
             ver_subs.append(
                 {

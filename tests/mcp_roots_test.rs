@@ -266,7 +266,8 @@ async fn an_explicit_graph_root_wins_over_the_roots() {
         )
         .await;
     assert_eq!(answered_from(&response), reported_root(&beta));
-    assert_eq!(session.roots_requests, 0, "graph_root needs no roots");
+    // The roots only decide whether a miss may be recorded in that project.
+    assert!(session.roots_requests <= 1, "the roots are asked for once");
 }
 
 #[tokio::test]

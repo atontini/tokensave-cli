@@ -458,7 +458,7 @@ public class App {
     assert!(methods[0].qualified_name.contains("run"));
 }
 
-/// #141: receiver-typed method calls emit `Type::method` (declared type or
+/// #141: method calls carry their receiver's type (declared type or
 /// `new T()`), enabling disambiguation between same-named methods.
 #[test]
 fn test_receiver_typed_method_calls_java() {
@@ -479,12 +479,12 @@ class Main {
         .iter()
         .map(|u| u.reference_name.as_str())
         .collect();
-    assert!(
-        names.contains(&"Alpha::handle"),
-        "expected Alpha::handle, got {names:?}"
-    );
-    assert!(
-        names.contains(&"Beta::handle"),
-        "expected Beta::handle, got {names:?}"
-    );
+    for (receiver, call) in [("\"Alpha\"", "::a.handle"), ("\"Beta\"", "::b.handle")] {
+        assert!(
+            names
+                .iter()
+                .any(|name| name.contains(receiver) && name.ends_with(call)),
+            "expected {call} on {receiver}, got {names:?}"
+        );
+    }
 }

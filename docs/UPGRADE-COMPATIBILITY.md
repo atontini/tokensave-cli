@@ -106,6 +106,9 @@ Two pre-existing gaps limit specific installs regardless of 8.0.0:
   call even with an unchanged schema. A major bump now reindexes only when
   the schema version changed or no version is recorded;
   `TOKENSAVE-VERSIONING.md` documents the policy change.
+  **Update, 2026-12-22:** 8.0.0 does change the schema, from v19 to v21, so
+  7.x projects are rebuilt once after all. The rebuild runs when a command or
+  MCP server first opens the project, which waits for it.
 - Agent integrations are reinstalled when switching between a release
   candidate and a stable release (`cloud::crosses_minor_or_channel`).
   `agents::resync_installed_agents` previously used `is_newer_minor_version`,
