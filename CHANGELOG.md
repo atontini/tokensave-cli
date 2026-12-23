@@ -17,6 +17,7 @@ and this project uses [maintenance-based versioning](TOKENSAVE-VERSIONING.md), n
 ### Changed
 
 - Monitor uses the shared terminal theme for its cards, coverage states, focus, and selection, with ANSI-256, ANSI-16, and monochrome fallbacks. Numeric table columns are right-aligned, and narrow tables shorten counts instead of clipping them. (Refs #1445)
+- `tokensave discover` fails with an error when recorded turns cannot be read, instead of reporting lower totals. (Refs #1502)
 
 ### Fixed
 

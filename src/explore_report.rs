@@ -521,7 +521,7 @@ pub(crate) mod presentation {
             }
             ExploreRequest::DeadCode => {
                 use crate::types::NodeKind;
-                let nodes = graph
+                let mut nodes = graph
                     .find_dead_code(
                         &[
                             NodeKind::Function,
@@ -533,6 +533,10 @@ pub(crate) mod presentation {
                     )
                     .await
                     .map_err(failure)?;
+                // The list is cut, so the rows that stay need a fixed order.
+                nodes.sort_unstable_by(|a, b| {
+                    (&a.file_path, a.start_line, &a.id).cmp(&(&b.file_path, b.start_line, &b.id))
+                });
                 Ok(ExploreUpdate::DeadCode(
                     Listing::new(nodes.into_iter().map(Symbol::from), DEAD_CODE_LIMIT)
                         .present(Into::into),
