@@ -189,7 +189,8 @@ impl DiscoverView {
         let available = body.height.saturating_sub(2);
         if height > available {
             // Keep the totals on screen when the summary has no room.
-            let totals = Paragraph::new(self.compact_totals(report)).style(theme.accent());
+            let totals =
+                Paragraph::new(self.compact_totals(report, title.width)).style(theme.accent());
             frame.render_widget(Clear, title);
             frame.render_widget(totals, title);
         }
@@ -229,19 +230,26 @@ impl DiscoverView {
         }
     }
 
-    /// Range, coverage, and estimate in one line of at most 36 columns.
-    fn compact_totals(&self, report: &DiscoverReport) -> String {
-        let estimate = if report.measured == 0 {
-            "no sizes".to_owned()
-        } else {
-            format!("~{} est.", format_token_count(report.recoverable))
-        };
-        format!(
-            "{} | {}/{} measured | {estimate}",
-            self.range(),
-            format_token_count(report.measured),
-            format_token_count(report.replaceable),
-        )
+    /// Range, coverage, and estimate in one line. Picks the longest form that
+    /// fits, because a clipped number or unit still looks valid.
+    fn compact_totals(&self, report: &DiscoverReport, width: u16) -> String {
+        let range = self.range();
+        if report.measured == 0 {
+            return format!("{range}: no sizes");
+        }
+        let estimate = format!("~{} est.", format_token_count(report.recoverable));
+        let measured = format_token_count(report.measured);
+        let replaceable = format_token_count(report.replaceable);
+        let percent = report.measured.saturating_mul(100) / report.replaceable.max(1);
+        [
+            format!("{range} | {measured}/{replaceable} measured | {estimate}"),
+            format!("{range} {measured}/{replaceable} sized {estimate}"),
+            format!("{range} {percent}% sized {estimate}"),
+            estimate,
+        ]
+        .into_iter()
+        .find(|line| line.len() <= usize::from(width))
+        .unwrap_or_else(|| "Too narrow".to_owned())
     }
 
     fn render_rows(

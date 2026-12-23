@@ -3,12 +3,12 @@
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Paragraph};
+use ratatui::widgets::Paragraph;
 use time::OffsetDateTime;
 
 use super::input::MonitorAction;
 use crate::display::format_token_count;
-use crate::theme::{ASCII_BORDER, Theme};
+use crate::theme::Theme;
 
 const SECONDS_PER_HOUR: u64 = 3_600;
 const SECONDS_PER_DAY: u64 = 86_400;
@@ -292,12 +292,7 @@ impl HistoryView {
         } else {
             format!(" {heading} ")
         };
-        let block = Block::bordered().title(Line::styled(heading, theme.accent()));
-        let block = if matches!(theme, Theme::Monochrome) {
-            block.border_set(ASCII_BORDER)
-        } else {
-            block
-        };
+        let block = theme.panel().title(heading);
         frame.render_widget(Paragraph::new(visible.join("\n")).block(block), detail);
     }
 }

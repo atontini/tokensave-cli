@@ -16,3 +16,6 @@ pub const BASH_SEARCH_EXCLUDED_PREFIX: &str = "Bash:grep-skip:";
 
 /// Number of seconds in a UTC calendar day for Unix timestamp arithmetic.
 pub(super) const SECONDS_PER_DAY: u64 = 86_400;
+
+/// How long `discover` waits for a busy global database.
+pub(super) const DISCOVER_BUSY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);

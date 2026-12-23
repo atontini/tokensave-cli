@@ -58,7 +58,9 @@
 /// recoverable column, and the addressable figure stands on its own.
 pub const RECOVERABLE_FRACTION: f64 = 0.5;
 
-use crate::accounting::constants::{BASH_SEARCH_EXCLUDED_PREFIX, BASH_SEARCH_TOOL};
+use crate::accounting::constants::{
+    BASH_SEARCH_EXCLUDED_PREFIX, BASH_SEARCH_TOOL, DISCOVER_BUSY_TIMEOUT,
+};
 use crate::hooks::BashSearchExclusion;
 
 /// Which tokensave graph query would have replaced a navigation tool.
@@ -300,15 +302,14 @@ async fn read_turns(
     db_path: &std::path::Path,
     since: u64,
 ) -> crate::errors::Result<Vec<(String, u64)>> {
-    const BUSY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
-
-    crate::db::compatibility::preflight_with_busy_timeout(db_path, 0, BUSY_TIMEOUT).await?;
+    crate::db::compatibility::preflight_with_busy_timeout(db_path, 0, DISCOVER_BUSY_TIMEOUT)
+        .await?;
     let db = libsql::Builder::new_local(db_path)
         .flags(libsql::OpenFlags::SQLITE_OPEN_READ_ONLY)
         .build()
         .await?;
     let conn = db.connect()?;
-    conn.busy_timeout(BUSY_TIMEOUT)?;
+    conn.busy_timeout(DISCOVER_BUSY_TIMEOUT)?;
     // One transaction, so that another process cannot migrate the table
     // between the two reads and leave the query without its agent filter.
     let snapshot = conn.transaction().await?;
@@ -346,16 +347,26 @@ async fn select_turns(
     } else {
         ""
     };
-    let query =
-        format!("SELECT tool_names, {result_tokens} FROM turns WHERE timestamp >= ?1{agent}");
+    // libsql panics on text that is not UTF-8, so the names are read as bytes.
+    let query = format!(
+        "SELECT CAST(tool_names AS BLOB), {result_tokens}, typeof(tool_names) = 'text' \
+         FROM turns WHERE timestamp >= ?1{agent}"
+    );
     let since = i64::try_from(since).unwrap_or(i64::MAX);
     let mut rows = conn.query(&query, libsql::params![since]).await?;
     let mut turns = Vec::new();
     while let Some(row) = rows.next().await? {
-        // `Row::get` panics when a stored value has another type.
-        let (libsql::Value::Text(tool_names), libsql::Value::Integer(tokens)) =
-            (row.get_value(0)?, row.get_value(1)?)
-        else {
+        // `Row::get` also panics when a stored value has another type.
+        let values = (row.get_value(0)?, row.get_value(1)?, row.get_value(2)?);
+        let valid = match values {
+            (
+                libsql::Value::Blob(names),
+                libsql::Value::Integer(tokens),
+                libsql::Value::Integer(1),
+            ) => String::from_utf8(names).ok().map(|names| (names, tokens)),
+            _ => None,
+        };
+        let Some((tool_names, tokens)) = valid else {
             return Err(crate::errors::TokenSaveError::Config {
                 message: "a recorded turn has an invalid value".into(),
             });
