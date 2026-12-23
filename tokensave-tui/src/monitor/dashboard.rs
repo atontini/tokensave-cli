@@ -340,10 +340,10 @@ impl Dashboard {
             );
         }
 
-        let hint = if area.width >= 80 {
-            "Tab Focus  Enter Project  S Sort  / Filter  H History  ? Help  Q Quit"
-        } else {
-            "Tab Focus  ? Help  Q Quit"
+        let hint = match area.width {
+            69.. => "Tab Focus  Enter Project  S Sort  / Filter  H History  ? Help  Q Quit",
+            46.. => "Tab Focus  / Filter  H History  ? Help  Q Quit",
+            _ => "Tab Focus  ? Help  Q Quit",
         };
         frame.render_widget(Line::styled(hint, theme.muted()), main[4]);
     }
@@ -506,6 +506,11 @@ fn table_panel(theme: Theme, focused: bool, title: &str, selection: &Selection) 
     }
 }
 
+/// Width of the "Est. tokens" heading.
+const MIN_COUNT_COLUMNS: usize = 11;
+/// Borders, selection marker, column gaps, and a minimum for the name column.
+const RESERVED_COLUMNS: u16 = 14;
+
 fn render_table(
     frame: &mut Frame<'_>,
     area: Rect,
@@ -538,19 +543,41 @@ fn render_table(
 
     let show_share = total.is_some() && area.width >= 40;
     let show_bar = show_share && area.width >= 75;
-    let mut widths = vec![Constraint::Min(1), Constraint::Length(13)];
+    let share_width = match (show_share, show_bar) {
+        (true, true) => 16,
+        (true, false) => 8,
+        (false, _) => 0,
+    };
+    // Shorten every count when one would not fit. A clipped number still looks valid.
+    let available = usize::from(area.width.saturating_sub(share_width + RESERVED_COLUMNS));
+    let longest = |format: fn(u64) -> String| {
+        rows.iter()
+            .map(|row| format(row.estimated_tokens_saved).len())
+            .max()
+            .unwrap_or(0)
+    };
+    let format_count = if longest(format_number) <= available.max(MIN_COUNT_COLUMNS) {
+        format_number
+    } else {
+        format_token_count
+    };
+    let count_width = longest(format_count).max(MIN_COUNT_COLUMNS);
+    let mut widths = vec![
+        Constraint::Min(1),
+        Constraint::Length(u16::try_from(count_width).unwrap_or(u16::MAX)),
+    ];
     let mut headers = vec![
         Line::from("Name"),
         Line::from("Est. tokens").right_aligned(),
     ];
     if show_share {
         headers.push(Line::from("Share").right_aligned());
-        widths.push(Constraint::Length(if show_bar { 16 } else { 8 }));
+        widths.push(Constraint::Length(share_width));
     }
     let rendered = rows.iter().map(|row| {
         let mut values = vec![
             Line::from(terminal_label(row.name)),
-            Line::from(format_number(row.estimated_tokens_saved)).right_aligned(),
+            Line::from(format_count(row.estimated_tokens_saved)).right_aligned(),
         ];
         if show_share {
             values.push(
@@ -565,7 +592,7 @@ fn render_table(
                                 "█"
                             };
                             let bar = fill.repeat((fraction * 7.0).round() as usize);
-                            format!("{:>5.1}% {bar}", fraction * 100.0)
+                            format!("{:>5.1}% {bar:<7}", fraction * 100.0)
                         } else {
                             format!("{:.1}%", fraction * 100.0)
                         }
@@ -843,6 +870,41 @@ mod tests {
         let screen = draw(&mut terminal, &mut dashboard, &empty, &None);
         assert!(screen.contains("No observed activity"));
         assert!(screen.contains("Tab Focus  ? Help  Q Quit"));
+    }
+
+    #[test]
+    fn counts_are_shortened_instead_of_clipped_and_shares_line_up() {
+        let state = TestActivity(vec![
+            entry("large", "tokensave_context", 19_000_000_900),
+            entry("small", "tokensave_search", 1_000_000_100),
+        ]);
+        for (width, height) in [
+            (160, 50),
+            (120, 40),
+            (100, 30),
+            (80, 24),
+            (48, 24),
+            (30, 24),
+        ] {
+            let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+            let mut dashboard = Dashboard::default();
+            let screen = draw(&mut terminal, &mut dashboard, &state, &None);
+            let row = screen.lines().find(|line| line.contains("large")).unwrap();
+            assert!(
+                row.contains("19,000,000,900") || row.contains("19000.0M"),
+                "{width}: {screen}"
+            );
+            let hint = if width >= 69 { "S Sort" } else { "Tab Focus" };
+            assert!(screen.contains(hint), "{screen}");
+            assert_eq!(screen.contains("H History"), width >= 46, "{screen}");
+            if width >= 80 {
+                let percent = |name| {
+                    let line = screen.lines().find(|line| line.contains(name)).unwrap();
+                    line.chars().position(|ch| ch == '%').unwrap()
+                };
+                assert_eq!(percent("large"), percent("small"), "{screen}");
+            }
+        }
     }
 
     #[test]
