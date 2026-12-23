@@ -681,8 +681,9 @@ fn sharing_notes(
             let shared = other.files.iter().find(|known| known.path == file.path);
             let Some(shared) = shared else { continue };
             let path = &file.path;
+            let owned = shared.has_tokensave_content == Some(true);
             if removing {
-                if file.has_tokensave_content == Some(true) {
+                if owned && file.has_tokensave_content == Some(true) {
                     notes.push(format!(
                         "{} uses the same file. This can also remove TokenSave from {}: {path}",
                         other.name, other.name
@@ -693,7 +694,7 @@ fn sharing_notes(
                     "{} is installed in the same file. The later install can replace the earlier one's content: {path}",
                     other.name
                 ));
-            } else if shared.has_tokensave_content == Some(true) {
+            } else if owned {
                 notes.push(format!(
                     "{} uses the same file. This can replace or remove its TokenSave content: {path}",
                     other.name
@@ -1133,6 +1134,17 @@ mod tests {
             "{review}"
         );
         press(&mut view, KeyCode::Esc);
+        // An agent without content of its own in the file loses nothing.
+        if let Some(inventory) = &mut view.inventory {
+            inventory.agents[1].files[0].has_tokensave_content = Some(false);
+        }
+        press(&mut view, KeyCode::Enter);
+        let review = screen(&mut view, 120, 24);
+        assert!(!review.contains("uses the same file"), "{review}");
+        press(&mut view, KeyCode::Esc);
+        if let Some(inventory) = &mut view.inventory {
+            inventory.agents[1].files[0].has_tokensave_content = Some(true);
+        }
         // Nobody is surprised when both are removed.
         press(&mut view, KeyCode::Down);
         press(&mut view, KeyCode::Char(' '));
@@ -1145,8 +1157,11 @@ mod tests {
 
     #[test]
     fn an_install_names_agents_whose_content_it_can_replace() {
-        // Beta already has content in the shared file.
+        // Only Beta has content in the shared file, as with a rules block.
         let mut view = sharing();
+        if let Some(inventory) = &mut view.inventory {
+            inventory.agents[0].files[0].has_tokensave_content = Some(false);
+        }
         press(&mut view, KeyCode::Char(' '));
         press(&mut view, KeyCode::Enter);
         assert!(!screen(&mut view, 80, 6).contains("Y Apply"));
