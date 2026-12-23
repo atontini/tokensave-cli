@@ -266,8 +266,9 @@ Press `/` to edit the search query and Enter to submit it. Tab cycles through
 Results, Callers, Callees, Impact, and Dead code. Use Up/Down to select a row,
 Enter to open details or follow a relationship, and Esc or Backspace to go
 back. Press `D` in any list to read the details and the selected row in full.
-Press `R` to reload. When the index changes while the view is open, Explore
-repeats the search and says so, so rows of two index versions never mix. The details show indexed complexity, edge
+Press `R` to reload. When a sync changes the index while the view is open,
+Explore repeats the search, says so and returns to the open list if its symbol
+still exists. While a sync runs, a warning says that rows may be incomplete. The details show indexed complexity, edge
 provenance, and unresolved call sites that name the symbol as a candidate.
 Source previews require matching indexed content. Dead-code rows are
 candidates because the graph cannot observe all dynamic uses.
@@ -276,7 +277,8 @@ Pass `--json QUERY` for a finite report that also works without Ratatui. It
 contains the served index context, up to 50 search matches, and the top
 match's details, direct callers, direct callees, and incoming impact up to
 two hops. Relationship lists show up to 50 rows each and indicate row
-truncation.
+truncation. The limits apply to the rows shown, so a query for a symbol with
+very many relationships can still take longer.
 
 Run `tokensave tui discover` to open Intelligence → Discover. Browse recorded
 Claude Code navigation turns and the TokenSave queries that could have served

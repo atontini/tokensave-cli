@@ -560,7 +560,7 @@ pub(crate) mod presentation {
                 }
             }
             if index.sync_in_progress {
-                warnings.push("Index sync in progress".into());
+                warnings.push("Index sync in progress, so rows may be incomplete".into());
             }
             if let Some(commits) = index.commits_since_index.filter(|count| *count > 0) {
                 warnings.push(format!(
@@ -632,7 +632,10 @@ pub(crate) mod presentation {
                         source
                             .into_iter()
                             .zip(start_line..)
-                            .map(|(line, number)| format!("{number}  {line}")),
+                            // The terminal drops control characters, tabs included.
+                            .map(|(line, number)| {
+                                format!("{number}  {}", line.replace('\t', "    "))
+                            }),
                     );
                     if truncated {
                         lines.push("Source preview truncated".into());
@@ -677,7 +680,11 @@ mod tests {
     async fn a_sync_between_reads_is_reported_and_never_enters_an_open_report() {
         let project = tempfile::tempdir().unwrap();
         let root = project.path();
-        std::fs::write(root.join("a.rs"), "fn leaf() {}\nfn caller() { leaf(); }\n").unwrap();
+        std::fs::write(
+            root.join("a.rs"),
+            "fn leaf() {}\nfn caller() {\n\tleaf();\n}\n",
+        )
+        .unwrap();
         let graph = TokenSave::init(root).await.unwrap();
         graph.index_all().await.unwrap();
 
@@ -690,6 +697,23 @@ mod tests {
         let related = || ExploreRequest::Related(id.clone(), ExploreRelation::Callers);
         let read = collect(root, None, Some(&index.revision), related()).await;
         assert!(matches!(read, Ok(ExploreUpdate::Related(rows)) if rows.rows.len() == 1));
+
+        let search = ExploreRequest::Search("caller".into());
+        let Ok(ExploreUpdate::Search { matches, .. }) = collect(root, None, None, search).await
+        else {
+            panic!("search failed");
+        };
+        let focus = ExploreRequest::Focus(matches.rows[0].id.clone());
+        let Ok(ExploreUpdate::Focus(detail)) =
+            collect(root, None, Some(&index.revision), focus).await
+        else {
+            panic!("focus failed");
+        };
+        assert!(
+            detail.lines.contains(&"3      leaf();".to_owned()),
+            "{:?}",
+            detail.lines
+        );
 
         let open = open_snapshot(root, None).await.unwrap();
         let before = open.db().get_metadata(LAST_SYNC_AT).await.unwrap();

@@ -84,7 +84,6 @@ impl VulnLoad {
         std::thread::Builder::new()
             .name("tokensave-tui-vuln".to_owned())
             .spawn(move || {
-                // Declared before the runtime, whose drop waits for its lookup.
                 if flag.load(Ordering::Relaxed) {
                     return;
                 }
@@ -406,6 +405,7 @@ fn run_app_with_filters(
         explore_branch: report_options.explore_branch,
         explore_load: tokio::task::JoinSet::new(),
         explore_generation: 0,
+        explore_slot: Arc::default(),
         vuln_online_slot: Arc::default(),
         tool_load: tokio::task::JoinSet::new(),
         gain_load: tokio::task::JoinSet::new(),
@@ -444,6 +444,8 @@ struct RatatuiHost {
     explore_load:
         tokio::task::JoinSet<Result<tokensave_tui::ExploreUpdate, tokensave_tui::ExploreFailure>>,
     explore_generation: u64,
+    /// Cloned by the one Explore read that may run at a time.
+    explore_slot: Arc<()>,
     /// Cloned by the one online check that may run at a time.
     vuln_online_slot: Arc<()>,
     tool_load: tokio::task::JoinSet<crate::errors::Result<ToolUpdate>>,
@@ -704,16 +706,20 @@ impl AppHost for RatatuiHost {
         revision: Option<&str>,
     ) -> tokensave_tui::ExplorePoll {
         if self.explore_generation != generation {
-            // Drop an obsolete read so that it cannot delay this one.
+            // Discard an obsolete read. Database calls do not yield, so one
+            // that has started still runs to its end.
             self.explore_load = tokio::task::JoinSet::new();
         }
         if self.explore_load.is_empty() {
+            // Wait for it, so that fast key presses cannot pile up reads.
+            let slot = free_slot(&self.explore_slot)?;
             let index = self.status_index.clone();
             let project = self.project.clone();
             let branch = self.explore_branch.clone();
             let revision = revision.map(str::to_owned);
             self.explore_generation = generation;
             self.explore_load.spawn(async move {
+                let _slot = slot;
                 let (root, branch) = index.map_or_else(
                     || (crate::config::resolve_path_with_discovery(project), branch),
                     |index| (index.path, index.branch),

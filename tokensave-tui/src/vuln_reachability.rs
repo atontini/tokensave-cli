@@ -48,6 +48,14 @@ impl VulnVerdict {
         }
     }
 
+    /// Leaves space for the package next to a full-length advisory ID.
+    const fn list_label(self) -> &'static str {
+        match self {
+            Self::ImportedNotCalled => "Imported only",
+            _ => self.label(),
+        }
+    }
+
     fn style(self, theme: Theme) -> Style {
         match self {
             Self::Reachable => theme.error(),
@@ -373,6 +381,8 @@ impl VulnReachabilityView {
                 KeyCode::Char('f' | 'F') => {
                     self.verdict_filter = next_verdict_filter(self.verdict_filter);
                     self.selected = 0;
+                    // The details now describe another finding.
+                    *offset = 0;
                     self.apply_filter();
                 }
                 KeyCode::Char('/') => {
@@ -628,7 +638,7 @@ impl VulnReachabilityView {
         let mut lines = Vec::new();
         if let Some(branch) = &report.borrowed_index {
             lines.push(Line::styled(
-                format!("NOT THIS BRANCH: evidence is from {branch}. Run tokensave sync."),
+                format!("NOT THIS BRANCH: evidence is from {branch}. Use tokensave branch add to index another branch."),
                 theme.warning(),
             ));
         }
@@ -736,7 +746,7 @@ impl VulnReachabilityView {
                 let finding = &report.findings[index];
                 let selected = position == self.selected;
                 let marker = if selected { "> " } else { "  " };
-                let verdict_text = finding.verdict.label();
+                let verdict_text = finding.verdict.list_label();
                 let prefix = format!("{marker}{}", finding.advisory);
                 let approx = if finding.approximate_version { "~" } else { "" };
                 let package_label = format!("{} {approx}{}", finding.package, finding.version);
@@ -1129,6 +1139,30 @@ mod tests {
         assert!(view.cancel(key(KeyCode::Esc)));
         assert!(!view.poll(|_| Some((in_flight.unwrap(), Err("stale failure".to_owned())))));
         assert!(draw(&mut view, 120, 22).contains("DEMO-001"));
+    }
+
+    #[test]
+    fn the_split_layout_names_the_package_beside_a_full_advisory_id() {
+        let mut view = VulnReachabilityView::new(false);
+        let mut report = clean_report();
+        report.findings = vec![VulnFinding {
+            advisory: "GHSA-aaaa-bbbb-cccc".to_owned(),
+            ecosystem: "npm".to_owned(),
+            package: "demo".to_owned(),
+            version: "1".to_owned(),
+            approximate_version: false,
+            verdict: VulnVerdict::ImportedNotCalled,
+            call_path: None,
+        }];
+        view.poll(|request| Some((request, Ok(report))));
+        let screen = draw(&mut view, constants::DETAIL_PANEL_WIDTH, 24);
+        let row = screen
+            .lines()
+            .find(|line| line.contains("> GHSA-aaaa-bbbb-cccc"));
+        assert!(
+            row.is_some_and(|row| row.contains("demo 1") && row.contains("Imported only")),
+            "{screen}"
+        );
     }
 
     #[test]
