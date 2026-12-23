@@ -51,7 +51,7 @@ pub(crate) mod presentation {
 
     use super::load_queries;
     use crate::bench::{self, AggregateReport, BenchOptions, Query, QueryProgress};
-    use crate::errors::{Result, TokenSaveError};
+    use crate::errors::Result;
     use crate::tokensave::TokenSave;
 
     /// Held while queries run. A cancelled run finishes its current query first,

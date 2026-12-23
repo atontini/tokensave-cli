@@ -333,10 +333,11 @@ impl BenchView {
         {
             // Show the whole error before the rows.
             self.message = Some(scroll_text(frame, body, summary, message));
-            let controls = if run.rows.is_empty() {
-                "Up/Down Scroll  R Reload"
-            } else {
-                "Up/Down Scroll  Esc Rows  R Reload"
+            let controls = match (run.rows.is_empty(), self.outdated || self.stale) {
+                (true, true) => "Up/Down Scroll  R Reload",
+                (true, false) => "S Run again  R Reload  Up/Down Scroll",
+                (false, true) => "Esc Rows  R Reload  Up/Down Scroll",
+                (false, false) => "Esc Rows  S Run again  R Reload  Up/Down Scroll",
             };
             frame.render_widget(Clear, footer);
             frame.render_widget(Paragraph::new(controls), footer);
