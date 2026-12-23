@@ -16,8 +16,11 @@ struct Fixture {
 impl Fixture {
     fn new() -> Self {
         let directory = TempDir::new().expect("fixture directory");
-        let home = directory.path().join("home");
-        let project = directory.path().join("project");
+        // A command reports the resolved path of its working directory, and
+        // the temporary directory of macOS is behind a link.
+        let root = PathBuf::from(crate::common::reported_root(directory.path()));
+        let home = root.join("home");
+        let project = root.join("project");
         std::fs::create_dir(&home).expect("isolated home");
         std::fs::create_dir(&project).expect("isolated project");
         Self {
@@ -335,7 +338,8 @@ fn named_pipes_do_not_block_the_inventory() {
     paths.sort();
     paths.dedup();
     for path in paths {
-        assert!(path.starts_with(fixture._directory.path()), "{path:?}");
+        let inside = path.starts_with(&fixture.home) || path.starts_with(&fixture.project);
+        assert!(inside, "{path:?}");
         std::fs::create_dir_all(path.parent().expect("parent")).expect("directory");
         let status = Command::new("mkfifo").arg(&path).status().expect("mkfifo");
         assert!(status.success(), "{path:?}");
