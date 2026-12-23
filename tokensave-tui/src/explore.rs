@@ -178,6 +178,10 @@ pub(crate) struct ExploreView {
     rows_hidden: bool,
     /// Whether a sync replaced the rows the user was browsing.
     index_changed: bool,
+    /// The list and symbol to open again after such a sync.
+    place: Option<(Panel, String)>,
+    /// Whether the focus comes from `place` and may no longer exist.
+    restored: bool,
 }
 
 impl ExploreView {
@@ -198,6 +202,8 @@ impl ExploreView {
         self.history.clear();
         self.detail_scroll = None;
         self.index_changed = false;
+        self.place = None;
+        self.restored = false;
         self.set_focus(None);
     }
 
@@ -259,20 +265,46 @@ impl ExploreView {
         }
         match update {
             Ok(ExploreUpdate::Search { index, matches }) => {
-                let id = matches.rows.first().map(|row| row.id.clone());
+                let mut id = matches.rows.first().map(|row| row.id.clone());
+                if let Some((panel, focus)) = self.place.take() {
+                    let result = matches.rows.iter().position(|row| row.id == focus);
+                    if result.is_some() || panel != Panel::Results {
+                        self.result_selected = result.unwrap_or(0);
+                        self.panel = panel;
+                        self.restored = true;
+                        id = Some(focus);
+                    }
+                    if panel == Panel::Results {
+                        self.selected = self.result_selected;
+                    }
+                }
                 self.index = Some(index);
                 self.matches = Some(matches);
                 self.set_focus(id);
             }
-            Ok(ExploreUpdate::Focus(detail)) => self.detail = Some(detail),
+            Ok(ExploreUpdate::Focus(detail)) => {
+                self.detail = Some(detail);
+                self.restored = false;
+            }
             Ok(ExploreUpdate::Related(rows)) => {
                 self.selected = self.selected.min(rows.rows.len().saturating_sub(1));
                 self.related = Some(rows);
             }
             Ok(ExploreUpdate::DeadCode(rows)) => self.dead_code = Some(rows),
             Err(ExploreFailure::IndexChanged) => {
+                let place = self.focus.take().map(|id| (self.panel, id));
                 self.reload();
                 self.index_changed = true;
+                self.place = place;
+            }
+            Err(ExploreFailure::Error(_)) if self.restored && self.detail.is_none() => {
+                // The sync removed the symbol, so start from the first result.
+                self.restored = false;
+                self.panel = Panel::Results;
+                self.selected = 0;
+                self.result_selected = 0;
+                let id = self.row().map(|row| row.id.clone());
+                self.set_focus(id);
             }
             Err(error) => self.failure = Some(error),
         }
@@ -353,7 +385,12 @@ impl ExploreView {
                 return false;
             }
             KeyCode::Char('d' | 'D') if self.detail_scroll.is_none() => {
-                if self.row().is_none() && self.focus.is_none() {
+                // Dead-code details describe a row, the others the focus.
+                let readable = match self.panel {
+                    Panel::DeadCode => self.row().is_some(),
+                    _ => self.focus.is_some(),
+                };
+                if !readable {
                     return false;
                 }
                 self.detail_scroll = Some(0);
@@ -868,6 +905,12 @@ mod tests {
             ExploreRequest::Search("sample".into()),
             matches(vec![row("renamed")]),
         );
+        // The symbol that was open is tried first, and no longer exists.
+        assert!(view.poll(|generation, request, _| {
+            assert_eq!(request, ExploreRequest::Focus("sample".into()));
+            let missing = "Symbol no longer exists".to_owned();
+            Some((generation, Err(ExploreFailure::Error(missing))))
+        }));
         load(
             &mut view,
             ExploreRequest::Focus("renamed".into()),
@@ -876,6 +919,69 @@ mod tests {
         assert!(draw(&mut view, 120).contains("The index changed"));
         key(&mut view, KeyCode::Char('r'));
         assert!(!view.index_changed);
+    }
+
+    #[test]
+    fn a_changed_index_keeps_the_open_list_when_its_symbol_remains() {
+        let mut view = view_with_callers();
+        key(&mut view, KeyCode::Tab);
+        let changed = |view: &mut ExploreView| {
+            assert!(
+                view.poll(|generation, _, _| Some((generation, Err(ExploreFailure::IndexChanged))))
+            );
+            let rows = matches(vec![row("other"), row("sample")]);
+            load(view, ExploreRequest::Search("sample".into()), rows);
+        };
+        changed(&mut view);
+        load(
+            &mut view,
+            ExploreRequest::Focus("sample".into()),
+            detail("sample"),
+        );
+        load_related(&mut view, "sample", ExploreRelation::Callees);
+        let screen = draw(&mut view, 120);
+        assert!(screen.contains("[Callees]"), "{screen}");
+        assert!(screen.contains("fn sample()"), "{screen}");
+        key(&mut view, KeyCode::BackTab);
+        key(&mut view, KeyCode::BackTab);
+        assert!(draw(&mut view, 120).contains("> sample"));
+
+        // Without the symbol, the view starts from the first result.
+        key(&mut view, KeyCode::Tab);
+        changed(&mut view);
+        assert!(view.poll(|generation, request, _| {
+            assert_eq!(request, ExploreRequest::Focus("sample".into()));
+            let missing = "Symbol no longer exists".to_owned();
+            Some((generation, Err(ExploreFailure::Error(missing))))
+        }));
+        load(
+            &mut view,
+            ExploreRequest::Focus("other".into()),
+            detail("other"),
+        );
+        let screen = draw(&mut view, 120);
+        assert!(
+            screen.contains("[Results]") && screen.contains("> other"),
+            "{screen}"
+        );
+    }
+
+    #[test]
+    fn details_need_a_dead_code_row() {
+        let mut view = view_with_callers();
+        for _ in 0..3 {
+            key(&mut view, KeyCode::Tab);
+        }
+        let details = KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE);
+        assert!(!view.handle(details));
+        assert!(draw(&mut view, 40).contains("Loading dead-code candidates"));
+        load(
+            &mut view,
+            ExploreRequest::DeadCode,
+            ExploreUpdate::DeadCode(rows(vec![row("unused")])),
+        );
+        assert!(view.handle(details));
+        assert!(draw(&mut view, 40).contains("src/unused.rs"));
     }
 
     #[test]
