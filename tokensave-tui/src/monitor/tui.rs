@@ -52,7 +52,7 @@ fn run_event_loop(
     let mut dirty = true;
 
     while !is_cancelled() {
-        dirty |= view.refresh(activity);
+        dirty |= view.refresh(activity, true);
         if dirty {
             terminal.draw(|frame| view.render(frame, frame.area(), activity, theme))?;
             dirty = false;
@@ -98,7 +98,8 @@ impl MonitorView {
         self.dashboard.handle_filter_key(key)
     }
 
-    pub(crate) fn refresh(&mut self, activity: &mut impl Activity) -> bool {
+    /// Poll the host. History is only requested while the view is `shown`.
+    pub(crate) fn refresh(&mut self, activity: &mut impl Activity, shown: bool) -> bool {
         let refresh = activity.refresh();
         let stale = refresh.is_err();
         let mut dirty = self.dashboard.activity_stale != stale || refresh.unwrap_or(false);
@@ -132,12 +133,16 @@ impl MonitorView {
             }
             dirty = true;
         }
-        if (history.open || self.dashboard.trend_visible)
+        if shown
+            && (history.open || self.dashboard.trend_visible)
             && self.history_requested.is_none_or(|(range, time)| {
                 range != history.range || time.elapsed() >= ACCOUNTING_REFRESH_INTERVAL
             })
         {
-            history.unavailable = !activity.request_history(history.range);
+            if !activity.request_history(history.range) {
+                history.stale = history.report.is_some();
+                history.unavailable = true;
+            }
             self.history_requested = Some((history.range, Instant::now()));
             dirty = true;
         }
@@ -167,11 +172,44 @@ impl MonitorView {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{ActivityRow, HistoryReport};
+    use crate::{ActivityRow, HistoricalBucket, HistoricalUsage, HistoryReport};
     use ratatui::backend::TestBackend;
 
     #[derive(Default)]
-    struct Requests(Vec<HistoryRange>);
+    struct Requests {
+        ranges: Vec<HistoryRange>,
+        result: Option<(HistoryRange, Option<HistoryReport>)>,
+        closed: bool,
+    }
+
+    fn report(cost: f64) -> HistoryReport {
+        HistoryReport {
+            start_unix_seconds: 0,
+            end_unix_seconds_exclusive: 5_400,
+            bucket_seconds: 3_600,
+            buckets: vec![
+                HistoricalBucket {
+                    start_unix_seconds: 0,
+                    end_unix_seconds_exclusive: 3_600,
+                    usage: HistoricalUsage::default(),
+                },
+                HistoricalBucket {
+                    start_unix_seconds: 3_600,
+                    end_unix_seconds_exclusive: 5_400,
+                    usage: HistoricalUsage {
+                        estimated_cost_usd: Some(cost),
+                        ..Default::default()
+                    },
+                },
+            ],
+            providers: Vec::new(),
+            models: Vec::new(),
+            model_count: 0,
+            tools: Vec::new(),
+            tool_count: 0,
+            performance: Vec::new(),
+        }
+    }
 
     impl Activity for Requests {
         fn refresh(&mut self) -> io::Result<bool> {
@@ -191,37 +229,94 @@ mod tests {
             None
         }
         fn request_history(&mut self, range: HistoryRange) -> bool {
-            self.0.push(range);
-            true
+            self.ranges.push(range);
+            !self.closed
         }
         fn history_update(&mut self) -> Option<(HistoryRange, Option<HistoryReport>)> {
-            None
+            self.result.take()
         }
+    }
+
+    fn screen(view: &mut MonitorView, activity: &mut Requests, width: u16) -> String {
+        view.refresh(activity, true);
+        let mut terminal = Terminal::new(TestBackend::new(width, 24)).unwrap();
+        terminal
+            .draw(|frame| view.render(frame, frame.area(), activity, Theme::Monochrome))
+            .unwrap();
+        view.refresh(activity, true);
+        terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect()
     }
 
     #[test]
     fn the_live_chart_requests_its_range_once_and_only_when_shown() {
         let mut view = MonitorView::default();
         let mut activity = Requests::default();
-        let frame = |view: &mut MonitorView, activity: &mut Requests, width| {
-            view.refresh(activity);
-            Terminal::new(TestBackend::new(width, 24))
-                .unwrap()
-                .draw(|frame| view.render(frame, frame.area(), activity, Theme::Monochrome))
-                .unwrap();
-            view.refresh(activity);
-        };
-        frame(&mut view, &mut activity, 80);
-        assert!(activity.0.is_empty());
-        frame(&mut view, &mut activity, 120);
-        frame(&mut view, &mut activity, 120);
-        assert_eq!(activity.0, [HistoryRange::Today]);
+        screen(&mut view, &mut activity, 80);
+        assert!(activity.ranges.is_empty());
+        screen(&mut view, &mut activity, 120);
+        screen(&mut view, &mut activity, 120);
+        assert_eq!(activity.ranges, [HistoryRange::Today]);
+
+        // An old result is refreshed, but not while another view is open.
+        view.history_requested = Instant::now()
+            .checked_sub(ACCOUNTING_REFRESH_INTERVAL)
+            .map(|time| (HistoryRange::Today, time));
+        assert!(view.history_requested.is_some());
+        view.refresh(&mut activity, false);
+        assert_eq!(activity.ranges.len(), 1);
+        view.refresh(&mut activity, true);
+        assert_eq!(activity.ranges, [HistoryRange::Today; 2]);
+        activity.ranges.pop();
 
         // The range chosen in History applies to the live chart.
         view.apply_action(MonitorAction::History, &mut activity);
         view.apply_action(MonitorAction::Range, &mut activity);
         view.apply_action(MonitorAction::Back, &mut activity);
-        frame(&mut view, &mut activity, 120);
-        assert_eq!(activity.0, [HistoryRange::Today, HistoryRange::Week]);
+        screen(&mut view, &mut activity, 120);
+        assert_eq!(activity.ranges, [HistoryRange::Today, HistoryRange::Week]);
+    }
+
+    #[test]
+    fn the_live_chart_keeps_old_history_after_a_failure_and_marks_it() {
+        let mut view = MonitorView::default();
+        let mut activity = Requests::default();
+        assert!(screen(&mut view, &mut activity, 120).contains("Loading history"));
+        activity.result = Some((HistoryRange::Today, None));
+        assert!(screen(&mut view, &mut activity, 120).contains("History unavailable"));
+        // A retry does not hide the failure.
+        view.history_requested = None;
+        assert!(screen(&mut view, &mut activity, 120).contains("History unavailable"));
+
+        // A late result for another range is ignored.
+        activity.result = Some((HistoryRange::Week, Some(report(9.0))));
+        assert!(!screen(&mut view, &mut activity, 120).contains("$9.00"));
+
+        activity.result = Some((HistoryRange::Today, Some(report(2.5))));
+        let live = screen(&mut view, &mut activity, 120);
+        assert!(live.contains("Est. USD peak $2.50"), "{live}");
+        assert!(live.contains(".#"), "{live}");
+        assert!(live.contains("last bin partial"), "{live}");
+        assert!(!live.contains("Stale"), "{live}");
+
+        activity.result = Some((HistoryRange::Today, None));
+        let failed = screen(&mut view, &mut activity, 120);
+        assert!(
+            failed.contains("peak $2.50") && failed.contains("Stale"),
+            "{failed}"
+        );
+
+        // So does a host that no longer accepts requests.
+        activity.result = Some((HistoryRange::Today, Some(report(2.5))));
+        assert!(!screen(&mut view, &mut activity, 120).contains("Stale"));
+        activity.closed = true;
+        view.history_requested = None;
+        view.refresh(&mut activity, true);
+        assert!(screen(&mut view, &mut activity, 120).contains("Stale"));
     }
 }

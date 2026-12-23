@@ -41,8 +41,8 @@ mod constants {
     pub(super) const WIDE_VIEW: u16 = 110;
     /// The narrowest view with a usage chart. It fits 30 buckets on one line.
     pub(super) const TREND_MIN_VIEW: u16 = 114;
-    /// Two charts, the start of the range and the borders.
-    pub(super) const TREND_HEIGHT: u16 = 5;
+    /// Two charts, the covered time, the legend and the borders.
+    pub(super) const TREND_HEIGHT: u16 = 6;
 }
 
 #[derive(Default)]
@@ -285,25 +285,30 @@ impl Dashboard {
         }
 
         let wide = area.width >= constants::WIDE_VIEW;
-        let trend = area.width >= constants::TREND_MIN_VIEW;
-        let coverage_width = if trend { area.width / 2 } else { area.width };
-        let coverage = coverage_lines(report, coverage_width, theme);
         let metric_height = if area.width >= 80 { 3 } else { 6 };
         let compact = area.height < metric_height + 13;
+        let min_table_height = if wide { 4 } else { 8 };
+        let panel_limit = area
+            .height
+            .saturating_sub(metric_height + min_table_height + 2);
+        // Coverage keeps the full width when half of it would hide a line.
+        let half = area.width / 2;
+        let half_coverage = coverage_lines(report, half, theme);
+        let half_height = wrapped_height(&half_coverage, half);
+        let trend =
+            !compact && area.width >= constants::TREND_MIN_VIEW && half_height <= panel_limit;
+        let (coverage, coverage_width) = if trend {
+            (half_coverage, half)
+        } else {
+            (coverage_lines(report, area.width, theme), area.width)
+        };
         let coverage_height = if compact || (coverage.is_empty() && !trend) {
             0
         } else {
-            let min_table_height = if wide { 4 } else { 8 };
             let trend_height = if trend { constants::TREND_HEIGHT } else { 0 };
-            let inner = usize::from(coverage_width.saturating_sub(2)).max(1);
-            let rows: usize = coverage
-                .iter()
-                .map(|line| line.width().div_ceil(inner).max(1))
-                .sum();
-            (rows as u16 + 2).max(trend_height).min(
-                area.height
-                    .saturating_sub(metric_height + min_table_height + 2),
-            )
+            wrapped_height(&coverage, coverage_width)
+                .max(trend_height)
+                .min(panel_limit)
         };
         let main = Layout::vertical([
             Constraint::Length(1),
@@ -330,7 +335,9 @@ impl Dashboard {
                     .areas(main[2]);
                     coverage_area = right;
                     self.trend_visible = true;
-                    let title = format!(" Usage over time · {} ", self.history.range.label());
+                    let stale = if self.history.stale { " · Stale" } else { "" };
+                    let title =
+                        format!(" Usage over time · {}{stale} ", self.history.range.label());
                     let lines = trend_lines(&self.history, trend.width.saturating_sub(2), theme);
                     frame.render_widget(
                         Paragraph::new(lines).block(theme.panel().title(title)),
@@ -338,7 +345,9 @@ impl Dashboard {
                     );
                 }
                 let coverage = if coverage.is_empty() {
-                    vec![if self.accounting_loaded {
+                    vec![if report.is_some() {
+                        Line::styled("No provider coverage", theme.muted())
+                    } else if self.accounting_loaded {
                         Line::styled("Accounting unavailable", theme.error())
                     } else {
                         Line::styled("Loading accounting", theme.muted())
@@ -546,12 +555,26 @@ fn coverage_lines(
 
     if let Some(model) = report.top_model_today.as_deref() {
         lines.push(Line::from(format!(
-            "Top model today · {} ({})",
-            terminal_label(model),
-            usd(report.top_model_today_accounted_usd)
+            "Top model today · {} · {}",
+            usd(report.top_model_today_accounted_usd),
+            terminal_label(model)
         )));
     }
     lines
+}
+
+/// Height of a bordered panel whose lines wrap. The first word of a wrapped
+/// name moves to the next row, so each long line counts one spare row.
+fn wrapped_height(lines: &[Line<'_>], width: u16) -> u16 {
+    let inner = usize::from(width.saturating_sub(2)).max(1);
+    let rows: usize = lines
+        .iter()
+        .map(|line| match line.width().div_ceil(inner) {
+            0 | 1 => 1,
+            rows => rows + 1,
+        })
+        .sum();
+    u16::try_from(rows + 2).unwrap_or(u16::MAX)
 }
 
 fn terminal_label(name: &str) -> String {
@@ -1032,16 +1055,28 @@ mod tests {
         assert!(screen.contains("Unavailable"), "{screen}");
         assert!(screen.contains("Accounting unavailable"), "{screen}");
 
-        let model = "provider/a-very-long-model-name-that-needs-a-second-line";
+        let model = "provider/a-long-model-name-that-needs-a-second-line";
         let report = Some(AccountingReport {
             top_model_today: Some(model.to_owned()),
             top_model_today_accounted_usd: Some(12.34),
+            provider_coverage: (0..7)
+                .map(|index| SourceCoverage {
+                    agent: format!("provider-{index}"),
+                    state: CoverageState::Partial,
+                })
+                .collect(),
             ..Default::default()
         });
-        let screen = draw(&mut terminal, &mut dashboard, &state, &report);
-        assert!(screen.contains("No estimate"), "{screen}");
-        assert!(!screen.contains("N/A"), "{screen}");
-        assert!(screen.contains("($12.34)"), "{screen}");
+        for (width, height) in [(114, 40), (114, 19), (114, 16), (120, 24)] {
+            terminal.backend_mut().resize(width, height);
+            let screen = draw(&mut terminal, &mut dashboard, &state, &report);
+            assert!(screen.contains("No estimate"), "{screen}");
+            assert!(!screen.contains("N/A"), "{screen}");
+            assert!(screen.contains("$12.34"), "{width}×{height}\n{screen}");
+            assert!(screen.contains("second-line"), "{width}×{height}\n{screen}");
+            assert!(screen.contains("provider-6"), "{width}×{height}\n{screen}");
+            assert_eq!(screen.contains("Usage over time"), height >= 19, "{height}");
+        }
 
         // Another screen does not keep the history fresh for a hidden chart.
         let mut state = state;

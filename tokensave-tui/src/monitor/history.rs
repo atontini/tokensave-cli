@@ -337,20 +337,35 @@ pub(super) fn trend_lines(history: &HistoryView, width: u16, theme: Theme) -> Ve
         (caption_width, width),
         theme,
     );
-    let freshness = if history.stale { " | Stale" } else { "" };
+    let end = report.end_unix_seconds_exclusive;
     lines.push(Line::styled(
         format!(
-            "{} from {} UTC{freshness}",
+            "{}, {} to {} UTC",
             cadence(report.bucket_seconds),
-            utc_stamp(report.start_unix_seconds)
+            utc_stamp(report.start_unix_seconds),
+            utc_stamp(end - end % 60)
         ),
-        if history.stale {
-            theme.warning()
-        } else {
-            theme.muted()
-        },
+        theme.muted(),
+    ));
+    let last = if has_partial_bucket(report) {
+        " | last bin partial"
+    } else {
+        ""
+    };
+    lines.push(Line::styled(
+        format!(". none, 0 zero{last} | coverage unmeasured"),
+        theme.muted(),
     ));
     lines
+}
+
+fn has_partial_bucket(report: &HistoryReport) -> bool {
+    report.buckets.last().is_some_and(|bucket| {
+        bucket
+            .end_unix_seconds_exclusive
+            .saturating_sub(bucket.start_unix_seconds)
+            < report.bucket_seconds
+    })
 }
 
 fn cadence(bucket_seconds: u64) -> String {
@@ -393,12 +408,7 @@ fn chart_lines(
     let mut lines = vec![Line::styled("Recorded ledger observations", theme.accent())];
 
     let last = report.buckets.last();
-    let partial = last.is_some_and(|bucket| {
-        bucket
-            .end_unix_seconds_exclusive
-            .saturating_sub(bucket.start_unix_seconds)
-            < report.bucket_seconds
-    });
+    let partial = has_partial_bucket(report);
     let legend = if partial {
         ". missing | 0 zero | * partial last bin"
     } else {
@@ -590,18 +600,22 @@ mod tests {
             tool_count: 0,
             performance: Vec::new(),
         });
-        history.stale = true;
         let lines: Vec<_> = trend_lines(&history, 55, Theme::Monochrome)
             .iter()
             .map(ToString::to_string)
             .collect();
-        assert_eq!(lines.len(), 3, "{lines:?}");
+        assert_eq!(lines.len(), 4, "{lines:?}");
+        assert!(lines.iter().all(|line| line.len() <= 55), "{lines:?}");
         assert!(
             lines[0].starts_with("Est. USD peak $1450.00  ."),
             "{lines:?}"
         );
         assert!(lines[1].starts_with("Tokens peak 29"), "{lines:?}");
-        assert_eq!(lines[2], "1d bins from 1970-01-01 00:00 UTC | Stale");
+        assert_eq!(
+            lines[2],
+            "1d bins, 1970-01-01 00:00 to 1970-01-31 00:00 UTC"
+        );
+        assert_eq!(lines[3], ". none, 0 zero | coverage unmeasured");
         history.report.as_mut().unwrap().buckets.truncate(10);
         let lines = trend_lines(&history, 55, Theme::Monochrome);
         assert_eq!(lines[0].to_string().len(), lines[1].to_string().len());
