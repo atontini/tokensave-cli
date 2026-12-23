@@ -26,7 +26,8 @@ mod constants {
     ];
     pub(super) const COUNT_HEADING: &str = "Est. tokens";
     pub(super) const SHORT_COUNT_HEADING: &str = "Est.";
-    /// Name columns to keep before counts are shortened.
+    /// Name columns to keep, besides the one in the frame, before counts are
+    /// shortened.
     pub(super) const NAME_COLUMNS: usize = 8;
     /// Borders, the selection marker, and one name column.
     pub(super) const TABLE_FRAME_WIDTH: u16 = 5;

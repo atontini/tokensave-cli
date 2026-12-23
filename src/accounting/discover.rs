@@ -58,7 +58,9 @@
 /// recoverable column, and the addressable figure stands on its own.
 pub const RECOVERABLE_FRACTION: f64 = 0.5;
 
-use crate::accounting::constants::{BASH_SEARCH_EXCLUDED_PREFIX, BASH_SEARCH_TOOL};
+use crate::accounting::constants::{
+    BASH_SEARCH_EXCLUDED_PREFIX, BASH_SEARCH_TOOL, DISCOVER_BUSY_TIMEOUT,
+};
 use crate::hooks::BashSearchExclusion;
 
 /// Which tokensave graph query would have replaced a navigation tool.
@@ -300,15 +302,14 @@ async fn read_turns(
     db_path: &std::path::Path,
     since: u64,
 ) -> crate::errors::Result<Vec<(String, u64)>> {
-    const BUSY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
-
-    crate::db::compatibility::preflight_with_busy_timeout(db_path, 0, BUSY_TIMEOUT).await?;
+    crate::db::compatibility::preflight_with_busy_timeout(db_path, 0, DISCOVER_BUSY_TIMEOUT)
+        .await?;
     let db = libsql::Builder::new_local(db_path)
         .flags(libsql::OpenFlags::SQLITE_OPEN_READ_ONLY)
         .build()
         .await?;
     let conn = db.connect()?;
-    conn.busy_timeout(BUSY_TIMEOUT)?;
+    conn.busy_timeout(DISCOVER_BUSY_TIMEOUT)?;
     // One transaction, so that another process cannot migrate the table
     // between the two reads and leave the query without its agent filter.
     let snapshot = conn.transaction().await?;

@@ -90,15 +90,16 @@ unchanged.
 
 ## Inventory summary
 
-- SQL-bearing source files: **43**.
-- SQL literal/template occurrences: **397**.
-- Functions retained for construction/binding context: **184**.
+- SQL-bearing source files: **44**.
+- SQL literal/template occurrences: **400**.
+- Functions retained for construction/binding context: **187**.
 
 ## Source file index
 
 | Source file | SQL occurrences |
 | --- | ---: |
 | [src/accounting/codex.rs](../src/accounting/codex.rs) | 1 |
+| [src/accounting/discover.rs](../src/accounting/discover.rs) | 3 |
 | [src/agents/hooks.rs](../src/agents/hooks.rs) | 4 |
 | [src/agents/mod.rs](../src/agents/mod.rs) | 1 |
 | [src/blame_engine.rs](https://github.com/tokensave-dev/tokensave-core/blob/97ae508cc47ce648079dce7f88c7f6ad3f6cb250/src/blame_engine.rs) | 16 |
