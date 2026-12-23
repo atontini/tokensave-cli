@@ -410,8 +410,11 @@ impl InstallView {
                         .line_count(body.width)
                 };
                 let height = usize::from(body.height);
-                // The scope, then one line for each change.
-                let summary = rows(&text[..=changes.len()]);
+                // The scope, one line for each change, then the backup warning.
+                let installing = changes
+                    .iter()
+                    .any(|change| change.action != InstallAction::Remove);
+                let summary = rows(&text[..=changes.len() + usize::from(installing)]);
                 let total = rows(&text);
                 *offset = scroll_text(frame, body, text, *offset);
                 // Notes name effects that the summary does not, so with notes
@@ -609,6 +612,12 @@ fn review_lines(
             .iter()
             .map(|(agent, action)| format!("{} {} {}", action.mark(), action.label(), agent.name)),
     );
+    let installing = marked
+        .iter()
+        .any(|(_, action)| *action != InstallAction::Remove);
+    if installing {
+        lines.push("Can replace older FILE.bak backups.".to_owned());
+    }
     for (agent, action) in marked {
         lines.push(String::new());
         lines.push(agent.name.clone());
@@ -640,10 +649,7 @@ fn review_lines(
         lines.extend(notes.iter().map(|note| format!("{NOTE_PREFIX}{note}")));
     }
     lines.push(String::new());
-    if marked
-        .iter()
-        .any(|(_, action)| *action != InstallAction::Remove)
-    {
+    if installing {
         lines.push(inventory.executable.as_ref().map_or_else(
             || "The tokensave executable was not found, so installs will fail.".to_owned(),
             |path| format!("Registers: {path}, unless an existing registration still works."),
@@ -984,6 +990,7 @@ mod tests {
         press(&mut view, KeyCode::Enter);
         let review = screen(&mut view, 44, 6);
         assert!(review.contains("[+] Install Beta"), "{review}");
+        assert!(review.contains("Can replace older FILE.bak"), "{review}");
         press(&mut view, KeyCode::Char('y'));
         assert!(view.is_applying());
     }

@@ -64,6 +64,12 @@ pub trait AgentIntegration {
         None
     }
 
+    /// Files that an install can write and [`Self::plan_uninstall`] can leave
+    /// out. Reviews name their link targets and notice when they change.
+    fn install_paths(&self, _ctx: &InstallContext) -> Vec<PathBuf> {
+        Vec::new()
+    }
+
     /// The single config file this agent rewrites on install / uninstall, if
     /// any. Returning `Some(path)` lets tests (and any future external tool)
     /// ask the integration for its own path instead of re-deriving it via

@@ -353,6 +353,14 @@ impl AgentIntegration for AntigravityIntegration {
         Ok(())
     }
 
+    fn install_paths(&self, ctx: &InstallContext) -> Vec<PathBuf> {
+        if ctx.is_local() {
+            Vec::new()
+        } else {
+            vec![cli_settings_path(&ctx.home)]
+        }
+    }
+
     fn install_note(&self, ctx: &InstallContext) -> Option<String> {
         (!ctx.is_local() && permissions_management_enabled(&ctx.home)).then(|| {
             format!(
