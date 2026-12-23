@@ -755,7 +755,10 @@ impl AppHost for RatatuiHost {
                 QualityRequest::Branches => {
                     self.quality_load.spawn_blocking(move || {
                         let branches = crate::branches_report::collect_project(&root)?;
-                        Ok(QualityUpdate::Branches(branches.into_quality()))
+                        Ok(QualityUpdate::Branches {
+                            project: root.display().to_string(),
+                            branches: branches.into_quality(),
+                        })
                     });
                 }
                 QualityRequest::Compare { base, target } => {

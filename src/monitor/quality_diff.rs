@@ -52,8 +52,8 @@ pub(super) fn describe(options: &QualityOptions) -> Vec<String> {
         format!("Cyclomatic complexity: {}", options.cyclomatic),
         format!("Cognitive complexity: {}", options.cognitive),
         format!("Function lines: {}", options.function_lines),
-        format!("Fan-out: {}", options.fan_out),
-        format!("Smallest reported increase: {}", options.min_increase),
+        format!("Fan-in and fan-out: {}", options.fan_out),
+        format!("Increase that counts as worsened: {}", options.min_increase),
         format!(
             "Stale indexes: {}",
             if options.allow_stale {
@@ -100,13 +100,15 @@ async fn run(
         command.arg("--allow-stale");
     }
     let output = command.output().await?;
-    decode(&output.stdout, output.status.code()).map_err(|error| {
+    let mut report = decode(&output.stdout, output.status.code()).map_err(|error| {
         let stderr = String::from_utf8_lossy(&output.stderr);
         match stderr.trim() {
             "" => error,
             details => failure(format!("{error}\n{details}")),
         }
-    })
+    })?;
+    report.project = root.display().to_string();
+    Ok(report)
 }
 
 fn decode(stdout: &[u8], code: Option<i32>) -> Result<QualityReport> {
@@ -143,6 +145,7 @@ fn decode(stdout: &[u8], code: Option<i32>) -> Result<QualityReport> {
         })
         .collect::<Result<_>>()?;
     Ok(QualityReport {
+        project: String::new(),
         base: report.base,
         target: report.target,
         base_commit: report.base_commit,

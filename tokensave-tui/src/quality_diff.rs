@@ -100,6 +100,8 @@ impl QualityFinding {
 
 /// A finished comparison. An incomplete one must not read as a clean result.
 pub struct QualityReport {
+    /// Root of the compared project.
+    pub project: String,
     pub base: String,
     pub target: String,
     pub base_commit: String,
@@ -132,7 +134,10 @@ pub struct QualityBranch {
 }
 
 pub enum QualityUpdate {
-    Branches(Vec<QualityBranch>),
+    Branches {
+        project: String,
+        branches: Vec<QualityBranch>,
+    },
     Report(QualityReport),
 }
 
@@ -191,6 +196,8 @@ pub(crate) struct QualityDiffView {
     settings: Vec<String>,
     step: Step,
     branches: Option<Result<Vec<QualityBranch>, String>>,
+    /// Root of the project that the branches belong to.
+    project: String,
     report: Option<Result<QualityReport, String>>,
     filter: Filter,
     search: String,
@@ -211,6 +218,7 @@ impl QualityDiffView {
                 .unwrap_or_else(|| constants::CHECKOUT.to_owned()),
             settings: options.settings,
             branches: None,
+            project: String::new(),
             report: None,
             filter: Filter::Changes,
             search: String::new(),
@@ -252,7 +260,10 @@ impl QualityDiffView {
         let comparing = matches!(request, QualityRequest::Compare { .. });
         match load(request) {
             None => return false,
-            Some(Ok(QualityUpdate::Branches(branches))) => self.branches = Some(Ok(branches)),
+            Some(Ok(QualityUpdate::Branches { project, branches })) => {
+                self.project = project;
+                self.branches = Some(Ok(branches));
+            }
             Some(Ok(QualityUpdate::Report(mut report))) => {
                 report.findings.sort_by_key(|finding| finding.status as u8);
                 self.report = Some(Ok(report));
@@ -512,9 +523,15 @@ impl QualityDiffView {
                 _ => "Choose the base branch to compare against".to_owned(),
             },
         };
+        // A short terminal keeps its rows for the branches.
+        let title_height = if area.height > 5 { 2 } else { 1 };
         let [title, list] =
-            Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(area);
-        frame.render_widget(Paragraph::new(Line::styled(heading, theme.accent())), title);
+            Layout::vertical([Constraint::Length(title_height), Constraint::Min(0)]).areas(area);
+        let heading = vec![
+            Line::styled(heading, theme.accent()),
+            Line::raw(format!("Project: {}", self.project)),
+        ];
+        frame.render_widget(Paragraph::new(heading), title);
         let rows = self
             .options()
             .into_iter()
@@ -604,6 +621,7 @@ impl QualityDiffView {
             )),
             Line::raw(counts.join(" | ")),
             Line::raw(shown),
+            Line::raw(format!("Project: {}", report.project)),
         ])
         .wrap(Wrap { trim: true });
         let height = u16::try_from(summary.line_count(area.width)).unwrap_or(u16::MAX);
@@ -616,7 +634,14 @@ impl QualityDiffView {
 
         let selected = visible.get(self.cursor).copied();
         if let (Step::Detail(offset), Some(finding), false) = (&self.step, selected, wide) {
-            let offset = scroll_text(frame, area, detail_lines(finding, report, theme), *offset);
+            let [verdict, body] = Layout::vertical([
+                Constraint::Length(u16::from(!report.complete)),
+                Constraint::Min(0),
+            ])
+            .areas(area);
+            let incomplete = Line::styled("INCOMPLETE comparison", theme.warning());
+            frame.render_widget(Paragraph::new(incomplete), verdict);
+            let offset = scroll_text(frame, body, detail_lines(finding, report, theme), *offset);
             self.step = Step::Detail(offset);
             return;
         }
@@ -695,12 +720,7 @@ fn detail_lines<'a>(
         || finding.file.clone(),
         |line| format!("{}:{line}", finding.file),
     );
-    let mut lines = Vec::new();
-    if !report.complete {
-        // Narrow details cover the verdict of the report.
-        lines.push(Line::styled("INCOMPLETE comparison", theme.warning()));
-    }
-    lines.extend([
+    vec![
         Line::styled(finding.subject(), theme.accent()),
         Line::raw(location),
         Line::raw(format!("{} | {}", finding.status.label(), finding.code)),
@@ -721,8 +741,7 @@ fn detail_lines<'a>(
         Line::raw(format!("Severity: {}", finding.severity)),
         Line::raw(format!("Confidence: {}", finding.confidence)),
         Line::raw(finding.explanation.as_str()),
-    ]);
-    lines
+    ]
 }
 
 fn render_error(frame: &mut Frame<'_>, area: Rect, title: &str, error: &str, theme: Theme) {
@@ -796,6 +815,7 @@ mod tests {
 
     fn report(complete: bool, findings: Vec<QualityFinding>) -> QualityUpdate {
         QualityUpdate::Report(QualityReport {
+            project: "/demo/project".to_owned(),
             base: "main".to_owned(),
             target: "HEAD".to_owned(),
             base_commit: "0123456789abcdef".to_owned(),
@@ -854,14 +874,18 @@ mod tests {
         assert!(!press(&mut view, KeyCode::Enter));
         assert!(view.poll(|request| {
             assert!(matches!(request, QualityRequest::Branches));
-            Some(Ok(QualityUpdate::Branches(vec![
-                branch("feature", true),
-                branch("main", true),
-                branch("stale", false),
-            ])))
+            Some(Ok(QualityUpdate::Branches {
+                project: "/demo/project".to_owned(),
+                branches: vec![
+                    branch("feature", true),
+                    branch("main", true),
+                    branch("stale", false),
+                ],
+            }))
         }));
         assert!(!view.poll(|_| panic!("no comparison before a choice")));
         press(&mut view, KeyCode::End);
+        assert!(screen(&mut view, 60, 8).contains("Project: /demo/project"));
         assert!(screen(&mut view, 60, 8).contains("> stale (index file missing)"));
         assert!(!press(&mut view, KeyCode::Enter));
         press(&mut view, KeyCode::Home);
@@ -967,7 +991,10 @@ mod tests {
             settings: Vec::new(),
         });
         let branches = vec![branch("feature", true), branch("main", true)];
-        assert!(view.poll(|_| Some(Ok(QualityUpdate::Branches(branches)))));
+        assert!(view.poll(|_| Some(Ok(QualityUpdate::Branches {
+            project: String::new(),
+            branches,
+        }))));
         press(&mut view, KeyCode::End);
         press(&mut view, KeyCode::Enter);
         assert!(screen(&mut view, 60, 10).contains("> refs/heads/feature"));
@@ -1008,8 +1035,12 @@ mod tests {
         for (width, height) in [(80, 24), (36, 3)] {
             let text = screen(&mut view, width, height);
             assert!(text.contains("INCOMPLETE"), "{width}x{height}\n{text}");
+            press(&mut view, KeyCode::Down);
+            let text = screen(&mut view, width, height);
+            assert!(text.contains("INCOMPLETE"), "{width}x{height}\n{text}");
         }
         press(&mut view, KeyCode::Esc);
+        assert!(screen(&mut view, 80, 24).contains("Project: /demo/project"));
         press(&mut view, KeyCode::Char('l'));
         let notes = screen(&mut view, 60, 8);
         assert!(notes.find("stale indexed") < notes.find("Tip-to-tip"));

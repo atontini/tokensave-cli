@@ -107,6 +107,9 @@ pub fn collect(home: &Path, scope: &InstallScope) -> Inventory {
     }
 }
 
+/// Marks a file that an install writes and a removal leaves alone.
+const INSTALL_ONLY_LABEL: &str = "written by an install only";
+
 fn entry(
     agent: &dyn AgentIntegration,
     context: &InstallContext,
@@ -152,7 +155,12 @@ fn entry(
                 };
             if let Finding::Kept(reason) | Finding::Failed(reason) = finding {
                 let place = path.map_or_else(String::new, |path| format!(" ({})", path.display()));
-                notes.push(format!("{label}{place}: {reason}"));
+                let outcome = if [USER_APPROVALS, USER_TRUST].contains(&reason) {
+                    ". A removal keeps this entry"
+                } else {
+                    ""
+                };
+                notes.push(format!("{label}{place}: {reason}{outcome}"));
             }
             if let Some(path) = path {
                 notes.extend(link_note(path, base));
@@ -172,6 +180,11 @@ fn entry(
             places.push(agents::uninstall::place_fingerprint(&path));
             if !files.iter().any(|file| Path::new(&file.path) == path) {
                 install_notes.extend(link_note(&path, base));
+                files.push(ManagedFile {
+                    label: INSTALL_ONLY_LABEL.to_owned(),
+                    path: path.display().to_string(),
+                    has_tokensave_content: None,
+                });
             }
         }
     }
@@ -557,6 +570,9 @@ pub(crate) mod presentation {
         // Not killed on timeout: stopping an installer halfway through a write
         // could leave the agent's configuration incomplete.
         command.stdin(Stdio::null()).kill_on_drop(false);
+        // Closing the terminal signals its foreground process group.
+        #[cfg(unix)]
+        command.process_group(0);
         // The task holds the guard until the command ends, even past the limit.
         let task = tokio::spawn(async move {
             let output = capture(command).await;
