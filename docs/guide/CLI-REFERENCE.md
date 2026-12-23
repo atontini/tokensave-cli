@@ -256,8 +256,8 @@ the checked-out branch. If that branch borrows another index, or the project has
 no branch tracking, the view shows the result and notes that it was not cached.
 
 `tokensave tui vuln-reachability [PATH] [--online] --json` outputs the same JSON
-report as `tokensave vuln-reachability` and works without Ratatui.
-[Dependency advisory reachability](#dependency-advisory-reachability)
+report as `tokensave vuln-reachability` and works without Ratatui. See
+[Dependency advisory reachability](#dependency-advisory-reachability).
 
 Run `tokensave tui gain` to open Usage → Gain. Use `T` to cycle date ranges,
 `P` to switch between the selected project and all projects, `Tab` to switch
