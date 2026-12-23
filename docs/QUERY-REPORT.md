@@ -14045,3 +14045,29 @@ INSERT INTO conversation_summaries (conversation_id, workspace_uris) VALUES (?1,
 ```
 
 Binds `?1` (`conversation_id`) and `?2` (`workspace_uris` JSON array) inside unit tests only.
+
+### Discover report (`src/accounting/discover.rs`)
+
+#### Q0444 — `turn_columns`: Columns of the recorded turns table
+
+```sql
+PRAGMA table_info(turns)
+```
+
+#### Q0445 — `select_turns`: Recorded Claude Code navigation turns
+
+```sql
+SELECT tool_names, {tool_result_tokens | 0} FROM turns WHERE timestamp >= ?1[ AND agent = 'claude']
+```
+
+Both run in [`src/accounting/discover.rs`](../src/accounting/discover.rs) in one read transaction on the global database, opened with `OpenFlags::SQLITE_OPEN_READ_ONLY` after the compatibility preflight. `?1` is the first Unix timestamp of the window, in seconds. A legacy table without `tool_result_tokens` reads as `0` (unmeasured). One without `agent` holds only Claude Code turns, so the filter is left out. A missing table yields no turns. Neither statement creates, migrates or writes the database.
+
+#### Q0446 — `tests::a_concurrent_migration_cannot_change_a_running_report` (inline test): Migrate a legacy table during a read
+
+```sql
+PRAGMA journal_mode = WAL;
+CREATE TABLE turns (timestamp INTEGER, tool_names TEXT);
+INSERT INTO turns VALUES (1, 'Read');
+ALTER TABLE turns ADD COLUMN agent TEXT NOT NULL DEFAULT 'claude';
+INSERT INTO turns VALUES (2, 'Read', 'codex');
+```

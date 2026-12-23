@@ -309,12 +309,29 @@ async fn read_turns(
         .await?;
     let conn = db.connect()?;
     conn.busy_timeout(BUSY_TIMEOUT)?;
+    // One transaction, so that another process cannot migrate the table
+    // between the two reads and leave the query without its agent filter.
+    let snapshot = conn.transaction().await?;
+    let columns = turn_columns(&snapshot).await?;
+    select_turns(&snapshot, &columns, since).await
+}
 
+async fn turn_columns(
+    conn: &libsql::Connection,
+) -> crate::errors::Result<std::collections::HashSet<String>> {
     let mut columns = std::collections::HashSet::new();
     let mut rows = conn.query("PRAGMA table_info(turns)", ()).await?;
     while let Some(row) = rows.next().await? {
         columns.insert(row.get::<String>(1)?);
     }
+    Ok(columns)
+}
+
+async fn select_turns(
+    conn: &libsql::Connection,
+    columns: &std::collections::HashSet<String>,
+    since: u64,
+) -> crate::errors::Result<Vec<(String, u64)>> {
     if columns.is_empty() {
         return Ok(Vec::new());
     }
@@ -351,7 +368,7 @@ async fn read_turns(
 /// Analyze `(tool_names, input_tokens)` rows into a ranked [`DiscoverReport`].
 ///
 /// Pure function over already-fetched rows: deterministic, no I/O, no LLM. The
-/// caller supplies rows via [`crate::global_db::GlobalDb::nav_turns_since`].
+/// caller supplies rows via [`recorded_turns`].
 pub fn analyze(turns: &[(String, u64)]) -> DiscoverReport {
     let mut read = BucketStat {
         bucket: NavBucket::Read,
@@ -425,6 +442,41 @@ pub fn analyze(turns: &[(String, u64)]) -> DiscoverReport {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_concurrent_migration_cannot_change_a_running_report() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let db = libsql::Builder::new_local(dir.path().join("ledger.db"))
+            .build()
+            .await
+            .unwrap();
+        let writer = db.connect().unwrap();
+        writer
+            .execute_batch(
+                "PRAGMA journal_mode = WAL;
+                 CREATE TABLE turns (timestamp INTEGER, tool_names TEXT);
+                 INSERT INTO turns VALUES (1, 'Read');",
+            )
+            .await
+            .unwrap();
+        let reader = db.connect().unwrap();
+        let snapshot = reader.transaction().await.unwrap();
+        let columns = turn_columns(&snapshot).await.unwrap();
+        writer
+            .execute_batch(
+                "ALTER TABLE turns ADD COLUMN agent TEXT NOT NULL DEFAULT 'claude';
+                 INSERT INTO turns VALUES (2, 'Read', 'codex');",
+            )
+            .await
+            .unwrap();
+        let turns = select_turns(&snapshot, &columns, 0).await.unwrap();
+        assert_eq!(turns, [("Read".to_owned(), 0)]);
+        drop(snapshot);
+
+        let columns = turn_columns(&reader).await.unwrap();
+        let turns = select_turns(&reader, &columns, 0).await.unwrap();
+        assert_eq!(turns.len(), 1, "other agents stay out of the report");
+    }
 
     fn t(tools: &str, input: u64) -> (String, u64) {
         (tools.to_string(), input)
