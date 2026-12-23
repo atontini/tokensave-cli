@@ -697,6 +697,32 @@ pub(crate) mod presentation {
             assert_eq!(changed_since_review(&home, &scope, &changes), ["cursor"]);
         }
 
+        #[test]
+        fn agents_that_share_a_project_registration_report_the_same_file() {
+            let directory = tempfile::tempdir().unwrap();
+            let project_path = directory.path().join("project");
+            std::fs::create_dir_all(&project_path).unwrap();
+            let registration = project_path.join(".mcp.json");
+            std::fs::write(
+                &registration,
+                r#"{"mcpServers":{"tokensave":{"command":"tokensave","args":["serve"]}}}"#,
+            )
+            .unwrap();
+            let scope = InstallScope::Local { project_path };
+            let agents = collect(&directory.path().join("home"), &scope).agents;
+            // The review compares these paths to warn before a removal.
+            for id in ["claude", "plank"] {
+                let agent = agents.iter().find(|agent| agent.id == id).unwrap();
+                assert!(
+                    agent.files.iter().any(|file| {
+                        Path::new(&file.path) == registration
+                            && file.has_tokensave_content == Some(true)
+                    }),
+                    "{id}"
+                );
+            }
+        }
+
         #[cfg(unix)]
         #[test]
         fn a_review_is_refused_after_a_link_changed_its_target() {
@@ -732,6 +758,10 @@ pub(crate) mod presentation {
                 ),
             ] {
                 std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
+                // The fixture cannot stand in for a directory outside its home.
+                if id == "claude" && std::env::var_os("CLAUDE_CONFIG_DIR").is_some() {
+                    continue;
+                }
                 // One target exists and one does not.
                 for (first, second) in [("one", "two"), ("two", "three")] {
                     std::fs::write(home.join("one"), "{}").unwrap();
