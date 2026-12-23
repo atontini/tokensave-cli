@@ -557,7 +557,7 @@ tokensave tui          # open the dashboard
 tokensave tui gain     # open one view directly
 ```
 
-The terminal app is a preview of 8.0. The commands above need `8.0.0-rc.8` or later with the default `tui` feature: enable release candidates with `upgrade_prerelease = true` or `TOKENSAVE_UPGRADE_PRERELEASE=1` before running `tokensave upgrade`, or install with `cargo install tokensave --version 8.0.0-rc.8 --locked`.
+The terminal app is a preview of 8.0. The commands above need `8.0.0-rc.8` or later with the default `tui` feature. If you manage tokensave with Homebrew or Scoop, install the candidate separately, for example with `cargo install tokensave --version 8.0.0-rc.8 --locked`. Other installs can follow [Release candidates](docs/guide/INSTALLATION.md#release-candidates). Candidates keep their own project indexes, so run `tokensave init` in each project first. See the [release notes](CHANGELOG.md) for details.
 
 Browse savings, costs, projects, branch indexes and installation health in one terminal app. Press `Ctrl+P` to choose a view and `?` for its keys. The Gain view shows estimated savings by day and by tool:
 
@@ -613,7 +613,7 @@ tokensave reset-counter            # reset the session counter
 tokensave status                   # shows project + global lifetime totals + cost
 ```
 
-`tokensave status` renders the project index stats, language breakdown, cost row (today / 7d / efficiency), and project + worldwide lifetime totals:
+`tokensave status` renders the project index stats, language breakdown, cost row (today / 7d / efficiency), and project + worldwide lifetime totals. This example comes from an isolated demo without network access, so it shows only the project total:
 
 <p align="center">
   <img src="src/resources/status-screenshot.png" alt="tokensave status output for a demo index: savings, cost, sync times and files per language" width="640">

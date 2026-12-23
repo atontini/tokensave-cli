@@ -284,7 +284,7 @@ tokensave reset-counter            # reset the session counter
 tokensave status                   # shows project + global lifetime totals + cost
 ```
 
-`tokensave status` renders the project index stats, language breakdown, cost row (today / 7d / efficiency), and project + worldwide lifetime totals:
+`tokensave status` renders the project index stats, language breakdown, cost row (today / 7d / efficiency), and project + worldwide lifetime totals. This example comes from an isolated demo without network access, so it shows only the project total:
 
 <p align="center">
   <img src="../../src/resources/status-screenshot.png" alt="tokensave status output" width="640">
