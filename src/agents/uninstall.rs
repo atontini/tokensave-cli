@@ -372,6 +372,36 @@ impl UninstallPlan {
         })
     }
 
+    /// Identifies the inspected places, their real paths and their contents.
+    /// It changes when a plan made later would differ.
+    #[cfg(feature = "tui")]
+    pub(crate) fn fingerprint(&self) -> [u8; 32] {
+        let mut hash = Sha256::new();
+        let mut add = |part: &[u8]| {
+            hash.update((part.len() as u64).to_le_bytes());
+            hash.update(part);
+        };
+        for entry in &self.entries {
+            add(entry.label.as_bytes());
+            let path = entry.path.as_deref().unwrap_or(Path::new(""));
+            add(path.as_os_str().as_encoded_bytes());
+            match &entry.change {
+                Change::Absent => add(b"absent"),
+                Change::Skipped(reason) => add(reason.as_bytes()),
+                Change::Failed(error) => add(error.as_bytes()),
+                Change::Edit {
+                    fingerprint,
+                    canonical,
+                    ..
+                } => {
+                    add(fingerprint);
+                    add(canonical.as_os_str().as_encoded_bytes());
+                }
+            }
+        }
+        hash.finalize().into()
+    }
+
     pub fn print(&self, output: UninstallOutput) {
         if !output.quiet {
             for entry in &self.entries {
@@ -502,6 +532,13 @@ impl Entry {
         }
         Ok(())
     }
+}
+
+/// The text of a settings file, following links. `None` when it is absent, not
+/// a regular file (a pipe would block), too large or not UTF-8.
+pub(crate) fn read_settings(path: &Path) -> Option<String> {
+    let path = fs::canonicalize(path).ok()?;
+    read_config(&path).ok().flatten()
 }
 
 fn read_config(path: &Path) -> io::Result<Option<String>> {

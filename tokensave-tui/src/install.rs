@@ -1,5 +1,7 @@
 //! Choose agent integrations, review every change, and apply after confirmation.
 
+use std::path::{Path, PathBuf};
+
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -12,6 +14,8 @@ mod constants {
     pub(super) const DETAIL_PANEL_WIDTH: u16 = 92;
     /// A heading, two lines of the review and the controls.
     pub(super) const REVIEW_HEIGHT: u16 = 4;
+    /// The shortest controls that name both answers.
+    pub(super) const REVIEW_WIDTH: u16 = 17;
 }
 
 pub(crate) const SHORTCUTS: &[&str] = &[
@@ -66,11 +70,13 @@ pub struct InstallAgent {
     pub state: InstallState,
     pub files: Vec<InstallFile>,
     pub notes: Vec<String>,
+    /// Identifies what was inspected. Copied into the reviewed changes.
+    pub fingerprint: [u8; 32],
 }
 
 /// Every supported agent in one scope. A project selects the project scope.
 pub struct InstallInventory {
-    pub project: Option<String>,
+    pub project: Option<PathBuf>,
     pub executable: Option<String>,
     pub agents: Vec<InstallAgent>,
 }
@@ -106,6 +112,8 @@ pub struct InstallChange {
     pub id: String,
     pub name: String,
     pub action: InstallAction,
+    /// The agent's state in the review. The host refuses a different one.
+    pub fingerprint: [u8; 32],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -131,7 +139,7 @@ pub enum InstallRequest<'a> {
     },
     Apply {
         /// The reviewed project, or `None` for the global scope.
-        project: Option<&'a str>,
+        project: Option<&'a Path>,
         changes: &'a [InstallChange],
     },
 }
@@ -147,15 +155,17 @@ enum Step {
     Detail(u16),
     /// The changes are fixed here, so what is applied is what was shown.
     Confirming {
-        project: Option<String>,
+        project: Option<PathBuf>,
         changes: Vec<InstallChange>,
         lines: Vec<String>,
         offset: u16,
-        /// Whether the last frame had room for the review.
+        /// Whether the last frame accepted an answer.
         shown: bool,
+        /// Whether the scope and every action, or the end, have been visible.
+        read: bool,
     },
     Applying {
-        project: Option<String>,
+        project: Option<PathBuf>,
         changes: Vec<InstallChange>,
     },
     Results {
@@ -341,10 +351,12 @@ impl InstallView {
                     id: agent.id.clone(),
                     name: agent.name.clone(),
                     action: *action,
+                    fingerprint: agent.fingerprint,
                 })
                 .collect(),
             offset: 0,
             shown: false,
+            read: false,
         };
         true
     }
@@ -370,7 +382,10 @@ impl InstallView {
                 );
                 frame.render_widget(Paragraph::new(text).wrap(Wrap { trim: true }), body);
             }
-            Step::Confirming { shown, .. } if area.height < constants::REVIEW_HEIGHT => {
+            Step::Confirming { shown, .. }
+                if area.height < constants::REVIEW_HEIGHT
+                    || area.width < constants::REVIEW_WIDTH =>
+            {
                 *shown = false;
                 frame.render_widget(Paragraph::new("Enlarge the terminal to review"), body);
             }
@@ -379,20 +394,33 @@ impl InstallView {
                 lines,
                 offset,
                 shown,
+                read,
                 ..
             } => {
-                *shown = true;
                 heading = Line::styled(
                     format!("Apply these {} changes?", changes.len()),
                     theme.warning(),
                 );
-                controls = if area.width >= 58 {
-                    "Y Apply  Up/Down Scroll  Any other key cancels"
-                } else {
-                    "Y Apply  Other keys cancel"
+                let text: Vec<_> = lines.iter().map(|line| Line::raw(line.as_str())).collect();
+                let rows = |lines: &[Line<'_>]| {
+                    Paragraph::new(lines.to_vec())
+                        .wrap(Wrap { trim: false })
+                        .line_count(body.width)
                 };
-                let text = lines.iter().map(|line| Line::raw(line.as_str())).collect();
+                let height = usize::from(body.height);
+                // The scope, then one line for each change.
+                let summary = rows(&text[..=changes.len()]);
+                let total = rows(&text);
                 *offset = scroll_text(frame, body, text, *offset);
+                *read |= summary <= height || usize::from(*offset) + height >= total;
+                *shown = *read;
+                controls = match (*read, area.width) {
+                    (true, 58..) => "Y Apply  Up/Down Scroll  Any other key cancels",
+                    (true, 26..) => "Y Apply  Other keys cancel",
+                    (true, _) => "Y Apply  N Cancel",
+                    (false, 31..) => "Down Read on  Other keys cancel",
+                    (false, _) => "Down On  N Cancel",
+                };
             }
             Step::Results { results, offset } => {
                 let applied = results
@@ -419,10 +447,10 @@ impl InstallView {
                     controls = "R Reload  G Scope";
                 } else if let Some(inventory) = &self.inventory {
                     let marked = self.marks.iter().flatten().count();
-                    let scope = inventory
-                        .project
-                        .as_ref()
-                        .map_or_else(|| "Global".to_owned(), |path| format!("Project {path}"));
+                    let scope = inventory.project.as_ref().map_or_else(
+                        || "Global".to_owned(),
+                        |path| format!("Project {}", path.display()),
+                    );
                     heading = Line::raw(format!("{marked} marked | Scope: {scope}"));
                     let agent = inventory.agents.get(self.cursor);
                     if let Step::Detail(offset) = &mut self.step {
@@ -560,16 +588,17 @@ fn review_lines(
 ) -> Vec<String> {
     let mut lines = vec![inventory.project.as_ref().map_or_else(
         || "Scope: Global (your user configuration)".to_owned(),
-        |path| format!("Scope: Project {path}"),
+        |path| format!("Scope: Project {}", path.display()),
     )];
+    // The renderer relies on these lines following the scope.
+    lines.extend(
+        marked
+            .iter()
+            .map(|(agent, action)| format!("{} {} {}", action.mark(), action.label(), agent.name)),
+    );
     for (agent, action) in marked {
         lines.push(String::new());
-        lines.push(format!(
-            "{} {} {}",
-            action.mark(),
-            action.label(),
-            agent.name
-        ));
+        lines.push(agent.name.clone());
         if !agent.detected && *action != InstallAction::Remove {
             lines.push("  This agent was not detected on this machine.".to_owned());
         }
@@ -611,6 +640,9 @@ fn review_lines(
                     .to_owned(),
             );
         }
+    }
+    if inventory.project.is_none() {
+        lines.push("Updates TokenSave's own list of installed agents.".to_owned());
     }
     lines.push("Git hooks are not changed.".to_owned());
     lines
@@ -687,12 +719,13 @@ mod tests {
                 has_tokensave_content: Some(state == InstallState::Installed),
             }],
             notes: Vec::new(),
+            fingerprint: [7; 32],
         }
     }
 
     fn inventory(local: bool) -> InstallUpdate {
         InstallUpdate::Inventory(InstallInventory {
-            project: local.then(|| "/demo/project".to_owned()),
+            project: local.then(|| PathBuf::from("/demo/project")),
             executable: Some("/demo/bin/tokensave".to_owned()),
             agents: vec![
                 agent("Alpha", InstallState::Installed),
@@ -743,6 +776,7 @@ mod tests {
             id: name.to_lowercase(),
             name: name.to_owned(),
             action,
+            fingerprint: [7; 32],
         }
     }
 
@@ -889,18 +923,45 @@ mod tests {
             assert!(matches!(
                 request,
                 InstallRequest::Apply {
-                    project: Some("/demo/project"),
+                    project: Some(project),
                     changes: [InstallChange {
                         action: InstallAction::Reinstall,
                         ..
                     }]
-                }
+                } if project == Path::new("/demo/project")
             ));
             Some(Err("task failed".to_owned()))
         }));
         let error = screen(&mut view, 80, 10);
         assert!(error.contains("task failed"), "{error}");
         assert!(error.contains("may have been applied"), "{error}");
+    }
+
+    #[test]
+    fn confirming_needs_every_action_or_the_end_on_the_screen() {
+        let mut view = loaded(false);
+        press(&mut view, KeyCode::Char(' '));
+        press(&mut view, KeyCode::Down);
+        press(&mut view, KeyCode::Char(' '));
+        for (width, height) in [(20, 4), (20, 5), (16, 24)] {
+            press(&mut view, KeyCode::Enter);
+            let review = screen(&mut view, width, height);
+            assert!(!review.contains("Y Apply"), "{review}");
+            press(&mut view, KeyCode::Char('y'));
+            assert!(!view.is_applying(), "{width}x{height}");
+        }
+        press(&mut view, KeyCode::Enter);
+        while !screen(&mut view, 20, 5).contains("Y Apply") {
+            assert!(press(&mut view, KeyCode::Down));
+        }
+        assert!(screen(&mut view, 20, 5).contains("changed."));
+        // A larger terminal shows every action at once.
+        press(&mut view, KeyCode::Esc);
+        press(&mut view, KeyCode::Enter);
+        let review = screen(&mut view, 44, 6);
+        assert!(review.contains("[+] Install Beta"), "{review}");
+        press(&mut view, KeyCode::Char('y'));
+        assert!(view.is_applying());
     }
 
     #[test]

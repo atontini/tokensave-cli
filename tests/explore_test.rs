@@ -225,3 +225,49 @@ fn missing_query_or_index_fails_without_creating_state() {
     assert!(!fixture.project.join(".tokensave").exists());
     assert!(!fixture.home.join(".tokensave").exists());
 }
+
+#[test]
+fn an_index_without_branch_tracking_reports_commits_since_indexing() {
+    let fixture = Fixture::new();
+    let git = |args: &[&str]| {
+        let status = Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+            .args(args)
+            .current_dir(&fixture.project)
+            .env("GIT_COMMITTER_DATE", "2090-01-01T00:00:00Z")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .expect("run git");
+        assert!(status.success(), "git {args:?}");
+    };
+    git(&["init", "-q", "-b", "main"]);
+    fixture.init(SOURCE);
+    let metadata = fixture.index_dir().join("branch-meta.json");
+    if metadata.exists() {
+        std::fs::remove_file(metadata).expect("remove branch tracking");
+    }
+    git(&["add", "fixture.rs"]);
+    git(&["commit", "-q", "-m", "after indexing"]);
+    let index = &fixture.report(&["explore", "leaf", "--json"])["index"];
+    assert!(index["branch"].is_null());
+    assert_eq!(index["checkout_branch"], "main");
+    assert_eq!(index["commits_since_index"], 1);
+}
+
+#[test]
+fn a_utf_16_source_has_a_preview() {
+    let fixture = Fixture::new();
+    let bytes: Vec<u8> = "\u{feff}fn inspect_widget() {}\n"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    let path = fixture.project.join("wide.rs");
+    std::fs::write(path, bytes).expect("write UTF-16 fixture");
+    fixture.init("fn leaf() {}\n");
+    let report = fixture.report(&["explore", "inspect_widget", "--json"]);
+    let preview = &report["top_match"]["preview"];
+    assert_eq!(preview["status"], "available", "{preview}");
+    assert_eq!(preview["lines"][0], "fn inspect_widget() {}");
+}

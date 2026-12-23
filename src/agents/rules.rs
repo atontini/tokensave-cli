@@ -79,12 +79,13 @@ pub fn rules_management_enabled() -> bool {
 fn manage_rules_setting() -> bool {
     let from_agent_home = crate::agents::home_dir()
         .map(|home| home.join(".tokensave").join("config.toml"))
-        .and_then(|path| std::fs::read_to_string(path).ok())
+        .and_then(|path| crate::agents::uninstall::read_settings(&path))
         .and_then(|contents| contents.parse::<toml::Table>().ok())
         .and_then(|table| table.get("manage_rules").and_then(toml::Value::as_bool));
     from_agent_home
         .or_else(|| {
-            let contents = std::fs::read_to_string(crate::user_config::config_path()?).ok()?;
+            let contents =
+                crate::agents::uninstall::read_settings(&crate::user_config::config_path()?)?;
             let table = contents.parse::<toml::Table>().ok()?;
             table.get("manage_rules").and_then(toml::Value::as_bool)
         })

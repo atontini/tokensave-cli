@@ -142,6 +142,18 @@ impl AgentIntegration for OpenCodeIntegration {
         Ok(())
     }
 
+    fn install_note(&self, ctx: &InstallContext) -> Option<String> {
+        let current = opencode_prompt_path_for(ctx);
+        // The install creates the configuration directory first, and then the
+        // rules go next to the configuration.
+        let written = match &ctx.scope {
+            InstallScope::Global => opencode_config_path(&ctx.home).with_file_name("AGENTS.md"),
+            InstallScope::Local { .. } => current.clone(),
+        };
+        (written != current)
+            .then(|| format!("An install writes its rules to {}.", written.display()))
+    }
+
     fn plan_uninstall(
         &self,
         ctx: &InstallContext,

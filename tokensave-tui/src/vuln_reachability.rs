@@ -545,6 +545,16 @@ impl VulnReachabilityView {
         };
         frame.render_widget(Paragraph::new(controls), footer);
 
+        let filter = self.filter_line(theme);
+        let [filter_area, body] = Layout::vertical([
+            Constraint::Length(u16::from(filter.is_some() && body.height > 0)),
+            Constraint::Min(0),
+        ])
+        .areas(body);
+        if let Some(filter) = filter {
+            frame.render_widget(Paragraph::new(filter), filter_area);
+        }
+
         let summary_lines = self.summary_lines(report, theme);
         let summary = Paragraph::new(summary_lines).wrap(Wrap { trim: true });
         let summary_height = u16::try_from(summary.line_count(body.width)).unwrap_or(u16::MAX);
@@ -655,23 +665,27 @@ impl VulnReachabilityView {
         if let Some(note) = &report.note {
             lines.push(Line::raw(format!("Note: {note}")));
         }
-        if self.original_filter.is_some()
-            || !self.filter.is_empty()
-            || self.verdict_filter.is_some()
-        {
-            let verdict = self
-                .verdict_filter
-                .map_or("all verdicts", VulnVerdict::label);
-            let text = if self.original_filter.is_some() {
-                format!("Search: {}_ | Verdict: {verdict}", self.filter)
-            } else if self.filter.is_empty() {
-                format!("Verdict filter: {verdict}")
-            } else {
-                format!("Filter: {} | Verdict: {verdict}", self.filter)
-            };
-            lines.push(Line::styled(text, theme.accent()));
-        }
         lines
+    }
+
+    /// The search or filter in use. It has its own row, so that a short
+    /// terminal never hides what limits the findings.
+    fn filter_line(&self, theme: Theme) -> Option<Line<'static>> {
+        if self.original_filter.is_none() && self.filter.is_empty() && self.verdict_filter.is_none()
+        {
+            return None;
+        }
+        let verdict = self
+            .verdict_filter
+            .map_or("all verdicts", VulnVerdict::label);
+        let text = if self.original_filter.is_some() {
+            format!("Search: {}_ | Verdict: {verdict}", self.filter)
+        } else if self.filter.is_empty() {
+            format!("Verdict filter: {verdict}")
+        } else {
+            format!("Filter: {} | Verdict: {verdict}", self.filter)
+        };
+        Some(Line::styled(text, theme.accent()))
     }
 
     fn render_list(
@@ -1115,6 +1129,38 @@ mod tests {
         assert!(view.cancel(key(KeyCode::Esc)));
         assert!(!view.poll(|_| Some((in_flight.unwrap(), Err("stale failure".to_owned())))));
         assert!(draw(&mut view, 120, 22).contains("DEMO-001"));
+    }
+
+    #[test]
+    fn a_short_terminal_keeps_the_active_filter_visible() {
+        // The shared shell leaves fewer rows than this at 80x12.
+        for height in [12, 8, 6] {
+            let mut view = VulnReachabilityView::new(false);
+            let mut report = clean_report();
+            report.borrowed_index = Some("main".to_owned());
+            report.note = Some("A long synthetic note about the cache. ".repeat(6));
+            report.findings = vec![VulnFinding {
+                advisory: "DEMO-009".to_owned(),
+                ecosystem: "PyPI".to_owned(),
+                package: "demo-pkg".to_owned(),
+                version: "1.0.0".to_owned(),
+                approximate_version: false,
+                verdict: VulnVerdict::Unknown,
+                call_path: None,
+            }];
+            view.poll(|request| Some((request, Ok(report.clone()))));
+            view.handle(key(KeyCode::Char('/')));
+            view.handle(key(KeyCode::Char('d')));
+            assert!(
+                draw(&mut view, 80, height).contains("Search: d_"),
+                "{height}"
+            );
+            view.handle(key(KeyCode::Enter));
+            assert!(
+                draw(&mut view, 80, height).contains("Filter: d |"),
+                "{height}"
+            );
+        }
     }
 
     #[test]

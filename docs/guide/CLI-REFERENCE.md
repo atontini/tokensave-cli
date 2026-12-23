@@ -72,6 +72,7 @@ tokensave tui doctor [--json]            # Inspect installation health
 tokensave tui servers [--json]           # Inspect local MCP server processes and indexes
 tokensave tui gain [--project PATH | --all] [--range RANGE] [--json]  # Explore recorded savings
 tokensave tui cost [--range RANGE] [--json]  # Explore local session costs and usage
+tokensave tui discover [--since RANGE] [--json]  # Browse missed navigation opportunities
 tokensave tui list [--json]             # Browse registered projects and tracked branch indexes
 tokensave tui branch list [--path PATH] [--json]  # Inspect tracked branch indexes for one project
 tokensave monitor                  # Live dashboard for activity across projects
@@ -194,8 +195,10 @@ on the current directory's project configuration instead.
 
 Nothing is marked at first. Space marks an install, reinstall, or removal, and
 `D` shows the files that the integration manages. Enter opens a review of
-every marked change with its scope and known paths. Only `Y` applies it. Any
-key other than Up/Down cancels.
+every marked change with its scope and known paths. Only `Y` applies it, once
+every action or the end of the review has been on the screen. Any key other than
+Up/Down cancels. If an agent's files changed after the review, nothing is
+applied.
 
 Each change runs `tokensave install` or `tokensave uninstall` for that agent
 with its default tool permissions, and reports its own result and messages. A
@@ -256,7 +259,9 @@ selected in Projects or Branches when you open it from the shell.
 Press `/` to edit the search query and Enter to submit it. Tab cycles through
 Results, Callers, Callees, Impact, and Dead code. Use Up/Down to select a row,
 Enter to open details or follow a relationship, and Esc or Backspace to go
-back. Press `R` to reload. The details show indexed complexity, edge
+back. Press `D` in any list to read the details and the selected row in full.
+Press `R` to reload. When the index changes while the view is open, Explore
+repeats the search and says so, so rows of two index versions never mix. The details show indexed complexity, edge
 provenance, and unresolved call sites that name the symbol as a candidate.
 Source previews require matching indexed content. Dead-code rows are
 candidates because the graph cannot observe all dynamic uses.
@@ -309,7 +314,9 @@ finding, and Esc to cancel a check, leave details, or clear filters. The view
 states that `unknown` is not safe and `not reachable` reflects static evidence
 only, and distinguishes unavailable advisory data from a snapshot with no
 matching advisories. When an OSV refresh fails, it says that the advisories come
-from older cached data.
+from older cached data. A lookup from the view is cached only in the index of
+the checked-out branch. If that branch borrows another index, or the project has
+no branch tracking, the view shows the result and notes that it was not cached.
 
 `tokensave tui vuln-reachability [PATH] [--online] --json` outputs the same JSON
 report as `tokensave vuln-reachability` and works without Ratatui.

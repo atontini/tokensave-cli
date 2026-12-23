@@ -349,18 +349,39 @@ async fn an_online_view_writes_its_cache_without_branch_maintenance() {
     git(&["switch", "-q", "-c", "untracked"]);
 
     let tracked = TokenSave::list_tracked_branches(root).expect("branch tracking");
-    let served = open_for_view(root, false).await.expect("open offline");
-    assert!(served.is_fallback());
-    drop(served);
-
-    let view = open_for_view(root, true).await.expect("open online");
-    view.db()
-        .set_metadata(constants::OSV_CACHE_KEY, "refreshed")
-        .await
-        .expect("write the advisory cache");
-    drop(view);
+    let cache = async |online, value: Option<&str>| {
+        let (view, borrowed) = open_for_view(root, online).await.expect("open the view");
+        if let Some(value) = value {
+            let written = view
+                .db()
+                .set_metadata(constants::OSV_CACHE_KEY, value)
+                .await;
+            return (written.is_ok(), borrowed, None);
+        }
+        let stored = view.db().get_metadata(constants::OSV_CACHE_KEY).await;
+        (true, borrowed, stored.expect("read the cache"))
+    };
+    let main = Some("main".to_owned());
+    // The index belongs to main, so its cache must not change.
+    assert_eq!(
+        cache(true, Some("other")).await,
+        (false, main.clone(), None)
+    );
+    assert_eq!(cache(false, None).await, (true, main, None));
     assert_eq!(TokenSave::list_tracked_branches(root), Some(tracked));
-    let cached = open_for_view(root, false).await.expect("reopen offline");
-    let value = cached.db().get_metadata(constants::OSV_CACHE_KEY).await;
-    assert_eq!(value.expect("read cache").as_deref(), Some("refreshed"));
+
+    git(&["switch", "-q", "main"]);
+    // An interrupted index run must not be repaired by an advisory lookup.
+    let state = tokensave::config::get_tokensave_dir(root);
+    std::fs::write(state.join("dirty"), "").expect("mark an interrupted run");
+    assert_eq!(cache(true, Some("fresh")).await, (true, None, None));
+    let stored = Some("fresh".to_owned());
+    assert_eq!(cache(false, None).await, (true, None, stored.clone()));
+    assert!(state.join("dirty").exists());
+
+    // Without branch tracking the view stays read-only.
+    std::fs::remove_file(state.join("branch-meta.json")).expect("remove branch tracking");
+    assert_eq!(cache(true, Some("other")).await, (false, None, None));
+    assert_eq!(cache(false, None).await, (true, None, stored));
+    assert!(state.join("dirty").exists());
 }

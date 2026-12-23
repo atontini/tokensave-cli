@@ -35,8 +35,8 @@ pub use dashboard::overview_destinations;
 pub use discover::{DiscoverExclusion, DiscoverOpportunity, DiscoverReport};
 pub use doctor::{CheckStatus, DoctorCheck, DoctorSection};
 pub use explore::{
-    ExploreDetail, ExploreFailure, ExploreIndex, ExplorePoll, ExploreRequest, ExploreRow,
-    ExploreRows, ExploreUpdate,
+    ExploreDetail, ExploreFailure, ExploreIndex, ExplorePoll, ExploreRelation, ExploreRequest,
+    ExploreRow, ExploreRows, ExploreUpdate,
 };
 pub use gain::{GainFilter, GainOptions, GainReport, GainRow};
 pub use install::{

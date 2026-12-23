@@ -149,6 +149,13 @@ impl AgentIntegration for KiroIntegration {
         Ok(())
     }
 
+    fn install_note(&self, ctx: &InstallContext) -> Option<String> {
+        Some(format!(
+            "An install can also set the default agent in {}.",
+            cli_config_path_in(&kiro_base(ctx)).display()
+        ))
+    }
+
     fn plan_uninstall(
         &self,
         ctx: &InstallContext,
