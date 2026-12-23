@@ -191,6 +191,16 @@ in their original units. Efficiency is unavailable because the savings and
 usage sources cover different windows. Local accounting refreshes in the
 background every 30 seconds.
 
+Terminals at least 114 columns wide also chart estimated USD and recorded tokens
+over time beside provider coverage. The chart uses the range last chosen in
+History, starting with today, and refreshes every 30 seconds. A `.` marks a
+bucket without a recorded value and `0` a recorded zero. `last bin partial` means
+that the final bucket is still in progress. Cards without a value
+say `Loading`, `Unavailable` when accounting could not be read, or `No estimate`
+when accounting returned none for that window. In a narrower or very short terminal,
+press `H` to see the charts. The provider panel also keeps the full width when
+half of it would hide a line.
+
 In the Ratatui Monitor, press `H` for historical charts, `T` to cycle Today, 7 days, 30 days and
 lifetime, and `Tab` to switch between provider, model, tool and performance
 breakdowns. Press `Esc` to return to live activity. Today uses UTC hours.
