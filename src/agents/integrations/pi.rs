@@ -472,7 +472,7 @@ fn install_prompt_rules(ctx: &InstallContext) -> Result<()> {
 /// targets.
 fn uninstall_prompt_rules(ctx: &InstallContext) {
     let rules_path = pi_instructions_path(ctx);
-    remove_rules_block(&rules_path).ok();
+    remove_rules_block(&rules_path, "pi").ok();
     remove_legacy_rules_block(&rules_path, LEGACY_RULES_MARKER, &[]).ok();
 }
 

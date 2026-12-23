@@ -237,7 +237,7 @@ fn uninstall_mcp_server(settings_path: &Path) {
 /// Remove tokensave rules from GEMINI.md (both managed-block and
 /// legacy heading-guarded forms).
 fn uninstall_prompt_rules(gemini_md: &Path) {
-    remove_rules_block(gemini_md).ok();
+    remove_rules_block(gemini_md, "gemini").ok();
     remove_legacy_rules_block(gemini_md, LEGACY_RULES_MARKER, &[]).ok();
 }
 

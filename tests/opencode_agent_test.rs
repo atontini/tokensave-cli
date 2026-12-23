@@ -1159,3 +1159,51 @@ fn local_install_writes_no_project_plugin() {
     OpenCodeIntegration.install(&ctx).unwrap();
     assert!(!proj.path().join(".opencode").exists());
 }
+
+/// Droid, Pi and OpenCode read the same `AGENTS.md` in a project (#1521).
+#[test]
+fn installing_in_a_project_keeps_the_rules_of_other_agents() {
+    use tokensave::agents::{DroidIntegration, PiIntegration};
+
+    for v2 in [false, true] {
+        let _env = if v2 { env_v2() } else { env_v1() };
+        let home = TempDir::new().unwrap();
+        let project = TempDir::new().unwrap();
+        let mut ctx = make_ctx(home.path());
+        ctx.scope = InstallScope::Local {
+            project_path: project.path().to_path_buf(),
+        };
+        let rules = project.path().join("AGENTS.md");
+        std::fs::write(&rules, "# Project rules\n").unwrap();
+        let owners = || {
+            let contents = std::fs::read_to_string(&rules).unwrap();
+            assert!(contents.starts_with("# Project rules\n"), "{contents}");
+            ["droid", "pi", "opencode"]
+                .map(|id| contents.matches(&format!("(agent: {id},")).count())
+        };
+
+        DroidIntegration.install(&ctx).unwrap();
+        PiIntegration.install(&ctx).unwrap();
+        assert_eq!(owners(), [1, 1, 0]);
+        // OpenCode V1 keeps its rules in another file.
+        let opencode = usize::from(v2);
+        OpenCodeIntegration.install(&ctx).unwrap();
+        assert_eq!(owners(), [1, 1, opencode]);
+        let installed = std::fs::read_to_string(&rules).unwrap();
+        for agent in [
+            &DroidIntegration as &dyn AgentIntegration,
+            &PiIntegration,
+            &OpenCodeIntegration,
+        ] {
+            agent.install(&ctx).unwrap();
+        }
+        assert_eq!(std::fs::read_to_string(&rules).unwrap(), installed);
+
+        OpenCodeIntegration.uninstall(&ctx).unwrap();
+        assert_eq!(owners(), [1, 1, 0]);
+        DroidIntegration.uninstall(&ctx).unwrap();
+        assert_eq!(owners(), [0, 1, 0]);
+        PiIntegration.uninstall(&ctx).unwrap();
+        assert_eq!(owners(), [0, 0, 0]);
+    }
+}

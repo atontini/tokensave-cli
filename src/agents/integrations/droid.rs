@@ -389,7 +389,7 @@ fn uninstall_mcp_server(mcp_path: &Path) {
 /// Remove tokensave rules from AGENTS.md (both managed-block and legacy
 /// heading-guarded forms).
 fn uninstall_prompt_rules(agents_md: &Path) {
-    remove_rules_block(agents_md).ok();
+    remove_rules_block(agents_md, "droid").ok();
     remove_legacy_rules_block(agents_md, LEGACY_RULES_MARKER, &[]).ok();
 }
 

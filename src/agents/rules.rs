@@ -612,7 +612,31 @@ fn find_rules_block(contents: &str) -> Option<(String, usize, usize)> {
     Some((body, start_line_start, end_line_end))
 }
 
-/// Write or refresh a tokensave rules block in a shared file.
+/// Whether the start line of `block` names `agent_id`.
+fn block_belongs_to(block: &str, agent_id: &str) -> bool {
+    block.lines().next().is_some_and(|line| {
+        line.strip_prefix(BLOCK_START_PREFIX)
+            .and_then(|rest| rest.strip_prefix(" (agent: "))
+            .and_then(|rest| rest.strip_prefix(agent_id))
+            .is_some_and(|rest| rest.starts_with(','))
+    })
+}
+
+/// Like [`find_rules_block`], for the first block that `agent_id` owns.
+/// Agents can share a file, and each keeps its own block in it.
+fn find_agent_rules_block(contents: &str, agent_id: &str) -> Option<(String, usize, usize)> {
+    let mut offset = 0;
+    while let Some((body, start, end)) = find_rules_block(&contents[offset..]) {
+        if block_belongs_to(&contents[offset + start..offset + end], agent_id) {
+            return Some((body, offset + start, offset + end));
+        }
+        offset += end;
+    }
+    None
+}
+
+/// Write or refresh the tokensave rules block of `agent_id` in a shared file.
+/// Blocks of other agents are kept.
 ///
 /// If the block is already present with the exact expected body, the file is
 /// left untouched and `Ok(false)` is returned. Otherwise the block is
@@ -640,7 +664,9 @@ pub fn write_rules_block(path: &Path, agent_id: &str, body: &str) -> Result<bool
         String::new()
     };
 
-    let new_contents = if let Some((installed_body, start, end)) = find_rules_block(&contents) {
+    let new_contents = if let Some((installed_body, start, end)) =
+        find_agent_rules_block(&contents, agent_id)
+    {
         // Already current?
         if installed_body.trim_end() == body.trim_end() {
             return Ok(false);
@@ -650,19 +676,19 @@ pub fn write_rules_block(path: &Path, agent_id: &str, body: &str) -> Result<bool
         // Only later duplicate blocks and stale legacy heading blocks outside
         // the markers are migrated away.
         let mut prefix = contents[..start].to_string();
-        if prefix.contains(LEGACY_RULES_MARKER) {
+        if has_legacy_rules(&prefix, LEGACY_RULES_MARKER) {
             // Migration trims whitespace; restore a blank line before the block.
             prefix = remove_legacy_rules_block_from_contents(&prefix, LEGACY_RULES_MARKER, &[]);
             if !prefix.is_empty() {
                 prefix = format!("{}\n\n", prefix.trim_end());
             }
         }
-        let mut suffix = remove_rules_block_from_contents(&contents[end..]);
+        let mut suffix = remove_rules_block_from_contents(&contents[end..], agent_id);
         if suffix != contents[end..] && !suffix.is_empty() && !suffix.ends_with('\n') {
             // Collapsing a trailing duplicate block trims the final newline.
             suffix.push('\n');
         }
-        if suffix.contains(LEGACY_RULES_MARKER) {
+        if has_legacy_rules(&suffix, LEGACY_RULES_MARKER) {
             // Migration trims whitespace; restore a blank line after the block.
             suffix = remove_legacy_rules_block_from_contents(&suffix, LEGACY_RULES_MARKER, &[]);
             if !suffix.is_empty() {
@@ -689,17 +715,17 @@ pub fn write_rules_block(path: &Path, agent_id: &str, body: &str) -> Result<bool
     Ok(true)
 }
 
-/// Remove a tokensave rules block from a shared file. Returns `Ok(true)` if a
+/// Remove the rules block of `agent_id` from a shared file. Returns `Ok(true)` if a
 /// block was removed and the file was modified (or removed because it became
 /// empty). Returns `Ok(false)` if there was nothing to remove.
-pub fn remove_rules_block(path: &Path) -> Result<bool> {
+pub fn remove_rules_block(path: &Path, agent_id: &str) -> Result<bool> {
     if !rules_management_enabled() || !path.exists() {
         return Ok(false);
     }
     let contents = std::fs::read_to_string(path).map_err(|e| TokenSaveError::Config {
         message: format!("failed to read {} for rules removal: {e}", path.display()),
     })?;
-    let new_contents = remove_rules_block_from_contents(&contents);
+    let new_contents = remove_rules_block_from_contents(&contents, agent_id);
     if new_contents == contents {
         return Ok(false);
     }
@@ -740,12 +766,7 @@ pub(crate) fn strip_uninstall_rules(
     while let Some((_, start, end)) = find_rules_block(remaining) {
         stripped.push_str(&remaining[..start]);
         let block = &remaining[start..end];
-        let belongs_to_agent = agent.is_some_and(|id| {
-            block.lines().next().is_some_and(|line| {
-                line.starts_with(&format!("{BLOCK_START_PREFIX} (agent: {id},"))
-            })
-        });
-        if !belongs_to_agent {
+        if !agent.is_some_and(|id| block_belongs_to(block, id)) {
             stripped.push_str(block);
         }
         remaining = &remaining[end..];
@@ -771,13 +792,13 @@ pub(crate) fn strip_managed_rules(contents: &str) -> Option<super::uninstall::Re
     }
 }
 
-/// Remove a tokensave rules block from `contents` in memory, returning the
-/// content outside the markers with surrounding whitespace normalized. All
-/// marker-delimited blocks are removed, so a file that ever accumulated
+/// Remove the rules blocks of `agent_id` from `contents` in memory, returning
+/// the other content with the whitespace around them normalized. All of the
+/// agent's blocks are removed, so a file that ever accumulated
 /// duplicates is collapsed to a single block on the next install.
-fn remove_rules_block_from_contents(contents: &str) -> String {
+fn remove_rules_block_from_contents(contents: &str, agent_id: &str) -> String {
     let mut contents = contents.to_string();
-    while let Some((_, start, end)) = find_rules_block(&contents) {
+    while let Some((_, start, end)) = find_agent_rules_block(&contents, agent_id) {
         let prefix = contents[..start].trim_end();
         let suffix = contents[end..].trim_start();
         contents = if prefix.is_empty() && suffix.is_empty() {
@@ -797,13 +818,34 @@ fn remove_rules_block_from_contents(contents: &str) -> String {
 // Legacy block migration (pre-#256 / pre-#441 inline append)
 // ---------------------------------------------------------------------------
 
+/// Find `marker` outside the managed blocks, whose bodies can carry the same
+/// heading, and the start of the next managed block after it.
+fn find_legacy_rules(contents: &str, marker: &str) -> Option<(usize, usize)> {
+    let mut offset = 0;
+    loop {
+        let (limit, next) = find_rules_block(&contents[offset..])
+            .map_or((contents.len(), None), |(_, start, end)| {
+                (offset + start, Some(offset + end))
+            });
+        if let Some(start) = contents[offset..limit].find(marker) {
+            return Some((offset + start, limit));
+        }
+        offset = next?;
+    }
+}
+
+fn has_legacy_rules(contents: &str, marker: &str) -> bool {
+    find_legacy_rules(contents, marker).is_some()
+}
+
 /// Remove a heading-guarded legacy rules block from `contents` in memory.
+/// Managed blocks are kept.
 fn remove_legacy_rules_block_from_contents(
     contents: &str,
     marker: &str,
     own_subheadings: &[&str],
 ) -> String {
-    let Some(start) = contents.find(marker) else {
+    let Some((start, limit)) = find_legacy_rules(contents, marker) else {
         return contents.to_string();
     };
     let after_marker = start + marker.len();
@@ -811,7 +853,7 @@ fn remove_legacy_rules_block_from_contents(
     let end = {
         let mut search_from = after_marker;
         loop {
-            match contents[search_from..].find("\n## ") {
+            match contents[search_from..limit].find("\n## ") {
                 Some(pos) => {
                     let abs = search_from + pos;
                     let heading_start = abs + 1; // skip the leading '\n'
@@ -822,7 +864,7 @@ fn remove_legacy_rules_block_from_contents(
                         break abs;
                     }
                 }
-                None => break contents.len(),
+                None => break limit,
             }
         }
     };
@@ -868,7 +910,7 @@ pub fn remove_legacy_rules_block(
     let contents = std::fs::read_to_string(path).map_err(|e| TokenSaveError::Config {
         message: format!("failed to read {} for migration: {e}", path.display()),
     })?;
-    if !contents.contains(marker) {
+    if !has_legacy_rules(&contents, marker) {
         return Ok(());
     }
 
@@ -995,15 +1037,18 @@ pub fn check_shared_rules_block(dc: &mut DoctorCounters, path: &Path, agent_id: 
 
     let contents = std::fs::read_to_string(path).unwrap_or_default();
 
-    let block_count = contents.matches(BLOCK_START_PREFIX).count();
+    let block_count = contents
+        .lines()
+        .filter(|line| block_belongs_to(line, agent_id))
+        .count();
     if block_count > 1 {
         dc.warn(&format!(
-            "found {block_count} tokensave rules blocks in {} — run `tokensave install --agent {agent_id}` to collapse duplicates",
+            "found {block_count} tokensave rules blocks for {agent_id} in {} — run `tokensave install --agent {agent_id}` to collapse duplicates",
             path.display()
         ));
     }
 
-    if let Some((installed_body, _, _)) = find_rules_block(&contents) {
+    if let Some((installed_body, _, _)) = find_agent_rules_block(&contents, agent_id) {
         if installed_body.trim_end() == expected.trim_end() {
             dc.pass(&format!(
                 "rules block up to date in {} (version {})",
@@ -1025,7 +1070,7 @@ pub fn check_shared_rules_block(dc: &mut DoctorCounters, path: &Path, agent_id: 
     }
 
     // No managed block, but a legacy heading-guarded block is still there.
-    if contents.contains(LEGACY_RULES_MARKER) {
+    if has_legacy_rules(&contents, LEGACY_RULES_MARKER) {
         dc.warn(&format!(
             "legacy rules block found in {} — run `tokensave install --agent {agent_id}` to migrate to the refreshed block",
             path.display()
@@ -1483,7 +1528,7 @@ mod tests {
         .unwrap();
         let body = expected_rules_markdown("droid").unwrap();
         write_rules_block(&path, "droid", &body).unwrap();
-        assert!(remove_rules_block(&path).unwrap());
+        assert!(remove_rules_block(&path, "droid").unwrap());
         let contents = std::fs::read_to_string(&path).unwrap();
         assert!(contents.contains("# Keep me"));
         assert!(!contents.contains(BLOCK_START_PREFIX));
@@ -1493,7 +1538,7 @@ mod tests {
     fn remove_rules_block_noop_when_missing() {
         let dir = TempDir::new().unwrap();
         let path = dir.path().join("AGENTS.md");
-        assert!(!remove_rules_block(&path).unwrap());
+        assert!(!remove_rules_block(&path, "droid").unwrap());
     }
 
     #[test]
@@ -1721,6 +1766,79 @@ mod tests {
             contents,
             format!("# Top\n\n{new_marker}\n\n{body}\n\n{BLOCK_END_MARKER}\n\n## Mine\n\nKeep.\n")
         );
+    }
+
+    #[test]
+    fn agents_sharing_a_file_keep_their_own_blocks() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("AGENTS.md");
+        let read = || std::fs::read_to_string(&path).unwrap();
+        let body = |id| expected_rules_markdown(id).unwrap();
+        std::fs::write(&path, "# Mine\n").unwrap();
+        for id in ["droid", "pi", "opencode"] {
+            assert!(write_rules_block(&path, id, &body(id)).unwrap(), "{id}");
+        }
+        for id in ["droid", "pi", "opencode"] {
+            // Current blocks are left alone, whatever their order.
+            assert!(!write_rules_block(&path, id, &body(id)).unwrap(), "{id}");
+            let mut dc = DoctorCounters::new();
+            check_shared_rules_block(&mut dc, &path, id);
+            assert_eq!((dc.issues, dc.warnings), (0, 0), "{id}");
+        }
+
+        // Refreshing the middle block keeps every other byte.
+        let before = read();
+        assert!(write_rules_block(&path, "pi", "New text.").unwrap());
+        assert!(write_rules_block(&path, "pi", &body("pi")).unwrap());
+        assert_eq!(read(), before);
+
+        assert!(remove_rules_block(&path, "pi").unwrap());
+        // The old-format cleanup must not read the other blocks' headings.
+        remove_legacy_rules_block(&path, LEGACY_RULES_MARKER, &[]).unwrap();
+        assert!(!remove_rules_block(&path, "pi").unwrap());
+        let contents = read();
+        assert!(contents.starts_with("# Mine\n"));
+        for id in ["droid", "opencode"] {
+            let (installed, _, _) = find_agent_rules_block(&contents, id).unwrap();
+            assert_eq!(installed, body(id).trim(), "{id}");
+        }
+        let mut dc = DoctorCounters::new();
+        check_shared_rules_block(&mut dc, &path, "pi");
+        assert_eq!(dc.issues, 1, "another agent's block is not Pi's");
+    }
+
+    #[test]
+    fn migrating_an_old_unfenced_block_keeps_the_managed_blocks_around_it() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("AGENTS.md");
+        let body = expected_rules_markdown("droid").unwrap();
+        let droid = format!(
+            "{}\n\n{body}\n\n{BLOCK_END_MARKER}\n",
+            block_start_marker("droid", &body)
+        );
+        let old = format!("{LEGACY_RULES_MARKER}\n\nOld text.\n");
+        for contents in [
+            format!("{droid}\n{old}"),
+            format!("{old}\n{droid}"),
+            format!("{old}\n{droid}\n## Mine\n\nKeep.\n"),
+        ] {
+            std::fs::write(&path, &contents).unwrap();
+            assert!(write_rules_block(&path, "pi", "Pi rules.").unwrap());
+            let result = std::fs::read_to_string(&path).unwrap();
+            assert!(!result.contains("Old text."), "{result}");
+            assert!(result.contains(&droid), "{result}");
+            assert!(find_agent_rules_block(&result, "pi").is_some(), "{result}");
+            assert_eq!(result.contains("Keep."), contents.contains("Keep."));
+        }
+    }
+
+    #[test]
+    fn a_block_belongs_only_to_the_exact_agent_name() {
+        let block = |id| block_start_marker(id, "text");
+        assert!(block_belongs_to(&block("pi"), "pi"));
+        assert!(!block_belongs_to(&block("pi-next"), "pi"));
+        assert!(!block_belongs_to(&block("omp"), "pi"));
+        assert!(!block_belongs_to(BLOCK_START_PREFIX, "pi"));
     }
 
     #[test]

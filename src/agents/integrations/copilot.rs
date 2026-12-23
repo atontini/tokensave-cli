@@ -771,7 +771,7 @@ fn install_prompt_rules(instructions_path: &Path) -> Result<()> {
 /// Remove tokensave rules from a copilot-instructions.md file (both
 /// managed-block and legacy heading-guarded forms).
 fn uninstall_prompt_rules(instructions_path: &Path) {
-    remove_rules_block(instructions_path).ok();
+    remove_rules_block(instructions_path, "copilot").ok();
     remove_legacy_rules_block(instructions_path, LEGACY_RULES_MARKER, &[]).ok();
 }
 

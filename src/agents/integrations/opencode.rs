@@ -88,7 +88,7 @@ impl AgentIntegration for OpenCodeIntegration {
         // Managed-block removal runs before the legacy strip: the strip is
         // heading-based and the managed body carries the same heading, so
         // stripping first would gut the block and strand its markers.
-        remove_rules_block(&prompt_path).ok();
+        remove_rules_block(&prompt_path, "opencode").ok();
         // Migration: strip any pre-#256 inline block from AGENTS.md, then
         // write the rules for the detected OpenCode major. A migration
         // failure must fail the install rather than be swallowed — silently
@@ -131,7 +131,7 @@ impl AgentIntegration for OpenCodeIntegration {
             .chain(previous_global_prompt_path(ctx, &prompt_path).as_ref())
         {
             // Remove the managed block before the heading-based legacy strip.
-            remove_rules_block(path).ok();
+            remove_rules_block(path, "opencode").ok();
             uninstall_prompt_rules(path).ok(); // legacy pre-#256 installs
         }
         remove_managed_rules_file(&rules_path);

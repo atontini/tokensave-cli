@@ -283,7 +283,7 @@ fn uninstall_mcp_server(config_path: &Path) {
 /// Remove tokensave rules from cli.md (both managed-block and
 /// legacy heading-guarded forms).
 fn uninstall_prompt_rules(prompt_path: &Path) {
-    remove_rules_block(prompt_path).ok();
+    remove_rules_block(prompt_path, "vibe").ok();
     remove_legacy_rules_block(prompt_path, LEGACY_RULES_MARKER, &[]).ok();
 }
 
