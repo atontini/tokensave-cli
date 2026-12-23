@@ -1107,6 +1107,50 @@ mod tests {
     }
 
     #[test]
+    fn discover_keeps_its_totals_in_short_shells() {
+        use crate::discover::{DiscoverOpportunity, DiscoverReport, DiscoverView};
+
+        let nav = Navigation::new(View::Discover);
+        let mut view = DiscoverView::new(&["month"], "month");
+        assert!(view.poll(|_| {
+            Some(Ok(DiscoverReport {
+                examined: 20_000,
+                replaceable: 12_300,
+                measured: 8_100,
+                addressable: 2_400_000,
+                recoverable: 1_200_000,
+                recoverable_fraction: 0.5,
+                opportunities: vec![DiscoverOpportunity {
+                    tool: "Read",
+                    suggestion: "read",
+                    turns: 12_300,
+                    measured: 8_100,
+                    addressable: 2_400_000,
+                    recoverable: 1_200_000,
+                }],
+                exclusions: Vec::new(),
+            }))
+        }));
+        for (width, height) in [(36, 8), (36, 9), (80, 24), (100, 30), (120, 40), (160, 50)] {
+            let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+            terminal
+                .draw(|frame| {
+                    if let Some(area) = nav.render(frame, Theme::Monochrome) {
+                        view.render(frame, area, Theme::Monochrome);
+                    }
+                })
+                .unwrap();
+            let screen = terminal.backend().to_string();
+            assert!(screen.contains("> Read"), "{screen}");
+            if height < 10 {
+                assert!(screen.contains("8.1k/12.3k measured | ~1.2M"), "{screen}");
+            } else {
+                assert!(screen.contains("8100/12300 measured"), "{screen}");
+            }
+        }
+    }
+
+    #[test]
     fn doctor_remains_browsable_in_short_shell_at_36x8() {
         use crate::doctor::{CheckStatus, DoctorCheck, DoctorSection, DoctorView};
 

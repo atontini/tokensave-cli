@@ -68,25 +68,30 @@ impl HostServices for CliHostServices {
     }
 
     fn http_json(&self, request: HttpJsonRequest<'_>) -> Option<Result<Value, HttpJsonError>> {
-        if requests_cancelled() {
-            return Some(Err(HttpJsonError::Request));
-        }
         let agent = crate::cloud::agent_with_timeout_no_redirect(request.timeout);
-        let response = match request.method {
-            HttpMethod::Get => agent.get(request.url).call(),
-            HttpMethod::Post => agent
-                .post(request.url)
-                .send_json(request.body.unwrap_or(&Value::Null)),
-        };
-        Some(match response {
-            Ok(mut response) => response
-                .body_mut()
-                .with_config()
-                .limit(request.max_response_bytes)
-                .read_json()
-                .map_err(|_| HttpJsonError::Body),
-            Err(_) => Err(HttpJsonError::Request),
-        })
+        Some(send_json(&agent, &request))
+    }
+}
+
+/// Send one bounded request, unless the check it belongs to was cancelled.
+fn send_json(agent: &ureq::Agent, request: &HttpJsonRequest<'_>) -> Result<Value, HttpJsonError> {
+    if requests_cancelled() {
+        return Err(HttpJsonError::Request);
+    }
+    let response = match request.method {
+        HttpMethod::Get => agent.get(request.url).call(),
+        HttpMethod::Post => agent
+            .post(request.url)
+            .send_json(request.body.unwrap_or(&Value::Null)),
+    };
+    match response {
+        Ok(mut response) => response
+            .body_mut()
+            .with_config()
+            .limit(request.max_response_bytes)
+            .read_json()
+            .map_err(|_| HttpJsonError::Body),
+        Err(_) => Err(HttpJsonError::Request),
     }
 }
 
@@ -124,11 +129,13 @@ pub fn install() -> bool {
 #[cfg(all(test, feature = "tui"))]
 #[allow(clippy::unwrap_used)]
 mod tests {
-    use std::io::{Read, Write};
+    use std::io::{ErrorKind, Read, Write};
     use std::net::TcpListener;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     use super::*;
+
+    const DEADLINE: Duration = Duration::from_secs(10);
 
     #[test]
     fn cancelling_a_lookup_prevents_its_next_request() {
@@ -137,21 +144,39 @@ mod tests {
         let flag = Arc::new(AtomicBool::new(false));
         let runtime = cancellable_runtime(&flag).unwrap();
         let lookup = runtime.spawn_blocking(move || {
+            // No proxy: the environment must not redirect the loopback request.
+            let agent: ureq::Agent = ureq::Agent::config_builder()
+                .timeout_global(Some(DEADLINE))
+                .proxy(None)
+                .build()
+                .into();
             let get = || {
-                CliHostServices
-                    .http_json(HttpJsonRequest {
-                        method: HttpMethod::Get,
-                        url: &url,
-                        body: None,
-                        timeout: Duration::from_secs(10),
-                        max_response_bytes: 1024,
-                    })
-                    .unwrap()
+                let request = HttpJsonRequest {
+                    method: HttpMethod::Get,
+                    url: &url,
+                    body: None,
+                    timeout: DEADLINE,
+                    max_response_bytes: 1024,
+                };
+                send_json(&agent, &request).is_ok()
             };
-            (get().is_ok(), get().is_ok())
+            (get(), get())
         });
 
-        let (mut stream, _) = listener.accept().unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let started = Instant::now();
+        let mut stream = loop {
+            match listener.accept() {
+                Ok((stream, _)) => break stream,
+                Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                    assert!(started.elapsed() < DEADLINE, "no request arrived");
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Err(error) => panic!("accept failed: {error}"),
+            }
+        };
+        stream.set_nonblocking(false).unwrap();
+        stream.set_read_timeout(Some(DEADLINE)).unwrap();
         let _ = stream.read(&mut [0; 1024]).unwrap();
         flag.store(true, Ordering::Relaxed);
         stream
@@ -160,7 +185,6 @@ mod tests {
         drop(stream);
 
         assert_eq!(runtime.block_on(lookup).unwrap(), (true, false));
-        listener.set_nonblocking(true).unwrap();
         assert!(listener.accept().is_err(), "a cancelled lookup connected");
     }
 }
