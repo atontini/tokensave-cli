@@ -1088,6 +1088,7 @@ navigation a graph query could have served more cheaply.
 tokensave discover                 # last 30 days
 tokensave discover --since 7d      # today, 7d, 30d, month, all
 tokensave discover --json
+tokensave tui discover             # browse the same report
 ```
 
 A turn is counted only when **every** tool it used was `Read`, `Grep` or

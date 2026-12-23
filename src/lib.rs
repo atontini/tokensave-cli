@@ -45,6 +45,7 @@ pub use tokensave_core::debug_log;
 pub use tokensave_core::derive_table;
 pub use tokensave_core::diagnose;
 pub use tokensave_core::diagnostics;
+pub mod discover_report;
 pub mod display;
 pub use tokensave_core::docs;
 pub mod doctor;

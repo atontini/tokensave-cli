@@ -129,3 +129,149 @@ async fn empty_db_yields_empty_report() {
     assert!(report.buckets.is_empty());
     assert_eq!(report.total_recoverable_input_tokens(), 0);
 }
+
+#[tokio::test]
+async fn tui_snapshot_matches_the_discover_report_and_preserves_coverage() {
+    use serde_json::Value;
+    use std::process::{Command, Stdio};
+
+    let home = TempDir::new().unwrap();
+    let db_path = tokensave::config::get_global_tokensave_dir(home.path()).join("global.db");
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_tokensave"))
+            .args(args)
+            .current_dir(home.path())
+            .env("HOME", home.path())
+            .env("USERPROFILE", home.path())
+            .env_remove("CODEX_HOME")
+            .env("CLAUDE_CONFIG_DIR", home.path().join("claude"))
+            .env("TOKENSAVE_SKIP_AGENT_MAINTENANCE", "1")
+            .env("TOKENSAVE_TELEMETRY", "0")
+            .stdin(Stdio::null())
+            .output()
+            .expect("run Discover")
+    };
+    let snapshot = || {
+        let output = run(&["tui", "discover", "--since", "all", "--json"]);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        serde_json::from_slice::<Value>(&output.stdout).expect("Discover snapshot JSON")
+    };
+    assert_eq!(snapshot()["total_turns"], 0);
+    assert!(
+        !db_path.exists(),
+        "an empty snapshot must not create the database"
+    );
+
+    let db = GlobalDb::open_at(&db_path)
+        .await
+        .expect("seed accounting database");
+    let timestamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    assert!(seed(&db, "measured", timestamp, 1000, "Read").await);
+    assert!(seed(&db, "legacy", 1, 0, "Read").await);
+    assert!(seed(&db, "excluded", timestamp, 2000, "Bash:grep,Edit").await);
+    let mut other = turn("other-agent", timestamp, 0, "Read");
+    other.agent = "droid".to_owned();
+    assert!(db.insert_turn(&other).await);
+    drop(db);
+
+    // Turns of other agents stay out of the Claude Code totals.
+    let report = snapshot();
+    assert_eq!(report["total_turns"], 3);
+    assert_eq!(report["replaceable_turns"], 2);
+    assert_eq!(report["turns_with_measured_sizes"], 1);
+    assert_eq!(report["total_recoverable_input_tokens"], 500);
+    assert_eq!(
+        report["excluded_bash_searches"][0]["reason"],
+        "mixed_with_other_tools"
+    );
+
+    let output = run(&["discover", "--since", "all", "--json"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        report,
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()
+    );
+
+    // Older databases lack the columns that later versions add. A report must
+    // read them without migrating, and must fail when the rows are unreadable.
+    let raw = libsql::Builder::new_local(&db_path).build().await.unwrap();
+    let conn = raw.connect().unwrap();
+    conn.execute_batch(
+        "DROP TABLE turns;
+         CREATE TABLE turns (message_id TEXT, timestamp INTEGER, tool_names TEXT);
+         INSERT INTO turns VALUES ('old', 1, 'Read');
+         INSERT INTO projects (path) VALUES ('relative/project');",
+    )
+    .await
+    .unwrap();
+    let legacy = snapshot();
+    assert_eq!(legacy["replaceable_turns"], 1);
+    assert_eq!(legacy["turns_with_measured_sizes"], 0);
+    let count = async |sql: &str| {
+        let mut rows = conn.query(sql, ()).await.unwrap();
+        rows.next().await.unwrap().unwrap().get::<i64>(0).unwrap()
+    };
+    assert_eq!(
+        count("SELECT COUNT(*) FROM pragma_table_info('turns')").await,
+        3
+    );
+    assert_eq!(
+        count("SELECT COUNT(*) FROM projects WHERE path = 'relative/project'").await,
+        1
+    );
+    for invalid in ["x'ff'", "CAST(x'ff' AS TEXT)", "NULL"] {
+        conn.execute_batch(&format!(
+            "DELETE FROM turns; INSERT INTO turns VALUES ('empty', 1, ''), ('bad', 1, {invalid})"
+        ))
+        .await
+        .unwrap();
+        let output = run(&["tui", "discover", "--since", "all", "--json"]);
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{invalid}");
+        assert!(output.stdout.is_empty(), "{invalid}");
+        assert!(error.contains("accounting database"), "{invalid}: {error}");
+        assert!(!error.contains("panicked"), "{invalid}: {error}");
+    }
+    conn.execute_batch("DELETE FROM turns WHERE message_id = 'bad'")
+        .await
+        .unwrap();
+    assert_eq!(snapshot()["total_turns"], 1);
+    conn.execute_batch("DROP TABLE turns").await.unwrap();
+    drop((conn, raw));
+    let db = GlobalDb::open_at(&db_path).await.expect("recreate turns");
+    assert!(seed(&db, "measured", timestamp, 1000, "Read").await);
+    assert!(seed(&db, "legacy", 1, 0, "Read").await);
+    drop(db);
+
+    let output = run(&["tui", "discover", "--since", "7d", "--json"]);
+    let recent: Value = serde_json::from_slice(&output.stdout).expect("recent snapshot JSON");
+    assert_eq!(recent["replaceable_turns"], 1);
+    assert_eq!(recent["turns_with_measured_sizes"], 1);
+
+    // Keep this test isolated from the real global database on all platforms.
+    let broken_home = TempDir::new().unwrap();
+    let broken_db =
+        tokensave::config::get_global_tokensave_dir(broken_home.path()).join("global.db");
+    std::fs::create_dir_all(&broken_db).unwrap();
+    let failure = Command::new(env!("CARGO_BIN_EXE_tokensave"))
+        .args(["tui", "discover", "--json"])
+        .env("HOME", broken_home.path())
+        .env("USERPROFILE", broken_home.path())
+        .stdin(Stdio::null())
+        .output()
+        .expect("run Discover against an unusable accounting database");
+    assert!(!failure.status.success());
+    assert!(failure.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&failure.stderr).contains("accounting database"));
+}

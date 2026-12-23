@@ -278,7 +278,7 @@ fn turn_exclusions(tools: &[&str], counted: bool) -> Vec<ExclusionReason> {
 /// Analyze `(tool_names, input_tokens)` rows into a ranked [`DiscoverReport`].
 ///
 /// Pure function over already-fetched rows: deterministic, no I/O, no LLM. The
-/// caller supplies rows via [`crate::global_db::GlobalDb::nav_turns_since`].
+/// caller supplies rows via [`crate::global_db::GlobalDb::read_nav_turns`].
 pub fn analyze(turns: &[(String, u64)]) -> DiscoverReport {
     let mut read = BucketStat {
         bucket: NavBucket::Read,

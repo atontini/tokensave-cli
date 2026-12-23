@@ -82,6 +82,15 @@ pub enum TuiView {
         #[command(subcommand)]
         action: TuiProfileAction,
     },
+    /// Browse missed navigation opportunities in recorded Claude Code sessions
+    Discover {
+        /// Time range to inspect
+        #[arg(long, value_parser = PossibleValuesParser::new(tokensave::discover_report::RANGES.iter().copied()), default_value = tokensave::discover_report::DEFAULT_RANGE)]
+        since: String,
+        /// Print a finite JSON snapshot without opening the dashboard
+        #[arg(long)]
+        json: bool,
+    },
     /// Inspect read-only index integrity findings
     Verify {
         /// Project directory (defaults to the current project)
@@ -813,7 +822,7 @@ pub enum Commands {
     /// Find navigation turns a tokensave query could have served more cheaply
     Discover {
         /// Time range: "today", "7d", "30d", "month" (UTC calendar month), or "all"
-        #[arg(long, default_value = "30d")]
+        #[arg(long, default_value = tokensave::discover_report::DEFAULT_RANGE)]
         since: String,
         /// Output as JSON
         #[arg(long)]

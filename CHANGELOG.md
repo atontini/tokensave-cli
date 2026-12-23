@@ -7,8 +7,13 @@ and this project uses [maintenance-based versioning](TOKENSAVE-VERSIONING.md), n
 
 ## [Unreleased]
 
+### Added
+
+- Browse missed navigation opportunities in Ratatui with `tokensave tui discover`: recorded Claude Code turns that TokenSave queries could have served, with estimated recoverable input tokens and excluded Bash searches. Add `--json` for a finite report. (Refs #1444, #1502)
+
 ### Changed
 
+- `tokensave discover` fails with an error when recorded turns cannot be read, instead of reporting lower totals. (Refs #1502)
 - Monitor uses the shared terminal theme for its cards, coverage states, focus, and selection, with ANSI-256, ANSI-16, and monochrome fallbacks. Numeric table columns are right-aligned, and narrow tables shorten counts instead of clipping them. (Refs #1445)
 
 ### Fixed

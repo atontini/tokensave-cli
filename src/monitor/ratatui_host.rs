@@ -115,6 +115,7 @@ struct ReportOptions {
     verify_deep: bool,
     tools_all: bool,
     profile: report_view::Options,
+    discover_since: Option<&'static str>,
 }
 
 /// Open Clean with the scope provided by the CLI.
@@ -189,6 +190,27 @@ pub fn run_app_with_profile(profile: report_view::Options) -> io::Result<()> {
     )
 }
 
+/// Open Discover for the requested time window.
+pub fn run_app_with_discover(since: &str) -> io::Result<()> {
+    let discover_since = crate::discover_report::RANGES
+        .iter()
+        .copied()
+        .find(|&range| range == since);
+    run_app_with_filters(
+        View::Discover,
+        None,
+        GainFilter {
+            all: false,
+            range: crate::gain_report::DEFAULT_RANGE,
+        },
+        crate::cost_report::DEFAULT_RANGE,
+        ReportOptions {
+            discover_since,
+            ..ReportOptions::default()
+        },
+    )
+}
+
 fn run_app_with_filters(
     view: View,
     project: Option<&str>,
@@ -218,6 +240,10 @@ fn run_app_with_filters(
             initial_range: cost_range,
         },
         verify_deep: report_options.verify_deep,
+        discover_ranges: crate::discover_report::RANGES,
+        discover_since: report_options
+            .discover_since
+            .unwrap_or(crate::discover_report::DEFAULT_RANGE),
     };
     let mut host = RatatuiHost {
         project: project.map(str::to_owned),
@@ -236,6 +262,7 @@ fn run_app_with_filters(
         tools_all: report_options.tools_all,
         profile_options: report_options.profile,
         profile_load: tokio::task::JoinSet::new(),
+        discover_load: tokio::task::JoinSet::new(),
         tool_load: tokio::task::JoinSet::new(),
         gain_load: tokio::task::JoinSet::new(),
         gain_in_flight: None,
@@ -265,6 +292,7 @@ struct RatatuiHost {
     tools_all: bool,
     profile_options: report_view::Options,
     profile_load: tokio::task::JoinSet<crate::errors::Result<tokensave_tui::ProfileReport>>,
+    discover_load: tokio::task::JoinSet<crate::errors::Result<tokensave_tui::DiscoverReport>>,
     tool_load: tokio::task::JoinSet<crate::errors::Result<ToolUpdate>>,
     gain_load: tokio::task::JoinSet<crate::errors::Result<crate::gain_report::GainReport>>,
     gain_in_flight: Option<GainFilter>,
@@ -477,6 +505,22 @@ impl AppHost for RatatuiHost {
 
     fn cancel_tool_read(&mut self) {
         self.tool_load = tokio::task::JoinSet::new();
+    }
+
+    fn poll_discover(
+        &mut self,
+        since: &'static str,
+    ) -> Option<Result<tokensave_tui::DiscoverReport, String>> {
+        if self.discover_load.is_empty() {
+            self.discover_load
+                .spawn(crate::discover_report::collect_tui(since));
+        }
+        self.discover_load
+            .try_join_next()
+            .map(|result| match result {
+                Ok(report) => report.map_err(|error| error.to_string()),
+                Err(error) => Err(format!("Discover report task failed: {error}")),
+            })
     }
 
     fn poll_profile(&mut self) -> Option<Result<tokensave_tui::ProfileReport, String>> {

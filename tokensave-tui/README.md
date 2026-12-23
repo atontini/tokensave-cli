@@ -46,6 +46,7 @@ tokensave tui tool
 tokensave tui profile report
 tokensave tui gain
 tokensave tui cost
+tokensave tui discover
 tokensave tui list
 tokensave tui branch list
 ```
@@ -94,6 +95,10 @@ for a finite snapshot.
 Cost summarizes machine-wide UTC usage trends and model, agent/coverage, and
 task breakdowns from local session transcripts. Use `tokensave tui cost --json`
 for a finite snapshot.
+
+Discover ranks recorded navigation turns that a TokenSave query could have served,
+with a date-range filter. Use `tokensave tui discover --json` for a finite
+snapshot.
 
 List searches registered project paths and tracked branch indexes. Select an
 on-disk index to open it in Status. Use `tokensave tui list --json` for the
