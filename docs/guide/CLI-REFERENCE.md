@@ -72,6 +72,7 @@ tokensave tui doctor [--json]            # Inspect installation health
 tokensave tui servers [--json]           # Inspect local MCP server processes and indexes
 tokensave tui gain [--project PATH | --all] [--range RANGE] [--json]  # Explore recorded savings
 tokensave tui cost [--range RANGE] [--json]  # Explore local session costs and usage
+tokensave tui discover [--since RANGE] [--json]  # Browse missed navigation opportunities
 tokensave tui list [--json]             # Browse registered projects and tracked branch indexes
 tokensave tui branch list [--path PATH] [--json]  # Inspect tracked branch indexes for one project
 tokensave monitor                  # Live dashboard for activity across projects
@@ -271,7 +272,9 @@ finding, and Esc to cancel a check, leave details, or clear filters. The view
 states that `unknown` is not safe and `not reachable` reflects static evidence
 only, and distinguishes unavailable advisory data from a snapshot with no
 matching advisories. When an OSV refresh fails, it says that the advisories come
-from older cached data.
+from older cached data. A lookup from the view is cached only in the index of
+the checked-out branch. If that branch borrows another index, or the project has
+no branch tracking, the view shows the result and notes that it was not cached.
 
 `tokensave tui vuln-reachability [PATH] [--online] --json` outputs the same JSON
 report as `tokensave vuln-reachability` and works without Ratatui.

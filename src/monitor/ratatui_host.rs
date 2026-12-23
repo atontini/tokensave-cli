@@ -4,7 +4,7 @@ use std::io::{self, IsTerminal};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self as std_mpsc, TryRecvError};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use tokensave_tui::{
     AccountingReport, AccountingWindow, Activity, ActivityRow, AppHost, AppOptions, BranchReport,
@@ -70,12 +70,12 @@ struct VulnLoad {
 }
 
 impl VulnLoad {
-    /// `online_lookup` lets one online check run at a time, including one that
-    /// was cancelled but still waits for its last request.
+    /// The thread holds `online_slot` until its last request has ended, also
+    /// when the check was cancelled.
     fn spawn(
         request: VulnRequest,
         project: Option<String>,
-        online_lookup: Arc<Mutex<()>>,
+        online_slot: Option<Arc<()>>,
     ) -> io::Result<Self> {
         let (cancel, cancel_rx) = tokio::sync::oneshot::channel();
         let (sender, receiver) = std_mpsc::sync_channel(1);
@@ -85,11 +85,6 @@ impl VulnLoad {
             .name("tokensave-tui-vuln".to_owned())
             .spawn(move || {
                 // Declared before the runtime, whose drop waits for its lookup.
-                let _online = request.online.then(|| {
-                    online_lookup
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                });
                 if flag.load(Ordering::Relaxed) {
                     return;
                 }
@@ -113,6 +108,9 @@ impl VulnLoad {
                 if let Some(result) = outcome {
                     let _ = sender.send((request, result));
                 }
+                // Waits for a request that is still running.
+                drop(runtime);
+                drop(online_slot);
             })?;
         Ok(Self {
             request,
@@ -121,6 +119,11 @@ impl VulnLoad {
             receiver,
         })
     }
+}
+
+/// A clone of `slot`, unless an earlier one is still in use.
+fn free_slot(slot: &Arc<()>) -> Option<Arc<()>> {
+    (Arc::strong_count(slot) == 1).then(|| Arc::clone(slot))
 }
 
 impl Drop for VulnLoad {
@@ -382,7 +385,7 @@ fn run_app_with_filters(
         explore_branch: report_options.explore_branch,
         explore_load: tokio::task::JoinSet::new(),
         explore_generation: 0,
-        vuln_online_lookup: Arc::default(),
+        vuln_online_slot: Arc::default(),
         tool_load: tokio::task::JoinSet::new(),
         gain_load: tokio::task::JoinSet::new(),
         gain_in_flight: None,
@@ -418,7 +421,8 @@ struct RatatuiHost {
     explore_load:
         tokio::task::JoinSet<Result<tokensave_tui::ExploreUpdate, tokensave_tui::ExploreFailure>>,
     explore_generation: u64,
-    vuln_online_lookup: Arc<Mutex<()>>,
+    /// Cloned by the one online check that may run at a time.
+    vuln_online_slot: Arc<()>,
     tool_load: tokio::task::JoinSet<crate::errors::Result<ToolUpdate>>,
     gain_load: tokio::task::JoinSet<crate::errors::Result<crate::gain_report::GainReport>>,
     gain_in_flight: Option<GainFilter>,
@@ -701,11 +705,13 @@ impl AppHost for RatatuiHost {
             self.vuln_load = None;
         }
         if self.vuln_load.is_none() {
-            match VulnLoad::spawn(
-                request,
-                self.project.clone(),
-                Arc::clone(&self.vuln_online_lookup),
-            ) {
+            let slot = if request.online {
+                // Wait for a cancelled check without starting another thread.
+                Some(free_slot(&self.vuln_online_slot)?)
+            } else {
+                None
+            };
+            match VulnLoad::spawn(request, self.project.clone(), slot) {
                 Ok(load) => self.vuln_load = Some(load),
                 Err(error) => {
                     return Some((
@@ -917,5 +923,22 @@ fn accounting_window(window: LocalWindow) -> AccountingWindow {
         reported_augment_subagent_cost_usd: window.reported_augment_subagent_cost_usd,
         droid_credits: window.droid_credits,
         copilot_nano_aiu: window.copilot_nano_aiu,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retries_wait_until_a_cancelled_online_check_has_ended() {
+        let slot = Arc::default();
+        let running = free_slot(&slot);
+        assert!(running.is_some());
+        for _ in 0..3 {
+            assert!(free_slot(&slot).is_none());
+        }
+        drop(running);
+        assert!(free_slot(&slot).is_some());
     }
 }
