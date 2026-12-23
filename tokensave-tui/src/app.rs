@@ -277,11 +277,15 @@ pub trait AppHost {
     /// Stop a pending index verification.
     fn cancel_verify(&mut self);
     /// Poll the current Explore request. Results carry their original generation.
+    /// Reads after a search report [`ExploreFailure::IndexChanged`] when the
+    /// index no longer has `revision`.
+    ///
+    /// [`ExploreFailure::IndexChanged`]: crate::ExploreFailure::IndexChanged
     fn poll_explore(
         &mut self,
         generation: u64,
         request: ExploreRequest,
-        served_branch: Option<&str>,
+        revision: Option<&str>,
     ) -> ExplorePoll;
     /// Poll the missed navigation opportunities for the selected range.
     fn poll_discover(&mut self, since: &'static str) -> Option<Result<DiscoverReport, String>>;
@@ -659,8 +663,9 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
             dirty |= memory.poll(Instant::now(), &mut || host.poll_memory());
         }
         if navigation.view() == Some(View::Explore) {
-            dirty |= explore
-                .poll(|generation, request, branch| host.poll_explore(generation, request, branch));
+            dirty |= explore.poll(|generation, request, revision| {
+                host.poll_explore(generation, request, revision)
+            });
         }
         if navigation.view() == Some(View::Discover) {
             dirty |= discover.poll(|since| host.poll_discover(since));

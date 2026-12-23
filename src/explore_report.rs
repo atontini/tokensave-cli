@@ -1,6 +1,5 @@
 //! Read-only graph reports for Explore and its finite JSON mode.
 
-use std::io::Read;
 use std::path::Path;
 
 use serde::Serialize;
@@ -138,8 +137,16 @@ enum Preview {
     },
 }
 
-#[derive(Serialize)]
 struct Focus {
+    symbol: Symbol,
+    signature: Option<String>,
+    preview: Preview,
+    complexity: Complexity,
+    ambiguous_calls: Listing<Ambiguity>,
+}
+
+#[derive(Serialize)]
+struct TopMatch {
     symbol: Symbol,
     signature: Option<String>,
     preview: Preview,
@@ -172,7 +179,15 @@ struct ExploreReport<'a> {
     index: IndexContext,
     query: &'a str,
     matches: Listing<Symbol>,
-    top_match: Option<Focus>,
+    top_match: Option<TopMatch>,
+}
+
+/// Open the index and hold one read transaction, so that every part of a
+/// report describes the same index even when a sync commits meanwhile.
+async fn open_snapshot(root: &Path, branch: Option<&str>) -> Result<TokenSave> {
+    let graph = TokenSave::open_read_only(root, branch).await?;
+    graph.db().conn().execute("BEGIN", ()).await?;
+    Ok(graph)
 }
 
 async fn index_context(graph: &TokenSave, root: &Path) -> Result<IndexContext> {
@@ -195,7 +210,12 @@ async fn index_context(graph: &TokenSave, root: &Path) -> Result<IndexContext> {
     let checkout = crate::branch::current_branch(root);
     let commits_since_index = last_index_at
         .filter(|_| {
-            !sync_in_progress && !graph.is_fallback() && checkout.is_some() && checkout == branch
+            // An index without branch tracking has no serving branch and
+            // describes whatever is checked out.
+            !sync_in_progress
+                && !graph.is_fallback()
+                && checkout.is_some()
+                && (branch.is_none() || checkout == branch)
         })
         .map(|_| graph.git_commits_since(timestamp));
     Ok(IndexContext {
@@ -221,27 +241,28 @@ async fn search(graph: &TokenSave, query: &str) -> Result<Vec<Node>> {
         .collect())
 }
 
-async fn focus(graph: &TokenSave, root: &Path, node: Node) -> Result<Focus> {
-    let callers = graph.get_callers(&node.id, 1).await?;
-    let callers = Listing::new(
-        callers
-            .into_iter()
+fn relationships(rows: Vec<(Node, Edge)>) -> Listing<Relationship> {
+    Listing::new(
+        rows.into_iter()
             .map(|(node, edge)| Relationship::new(node, edge)),
         GRAPH_LIMIT,
-    );
-    let callees = graph.get_callees(&node.id, 1).await?;
-    let callees = Listing::new(
-        callees
-            .into_iter()
-            .map(|(node, edge)| Relationship::new(node, edge)),
-        GRAPH_LIMIT,
-    );
+    )
+}
 
+async fn callers(graph: &TokenSave, id: &str) -> Result<Listing<Relationship>> {
+    Ok(relationships(graph.get_callers(id, 1).await?))
+}
+
+async fn callees(graph: &TokenSave, id: &str) -> Result<Listing<Relationship>> {
+    Ok(relationships(graph.get_callees(id, 1).await?))
+}
+
+async fn impact(graph: &TokenSave, id: &str) -> Result<Listing<Relationship>> {
     // The engine's impact radius uses incoming BFS. Use its bounded form so
     // we can stop after one extra row instead of retaining the entire radius.
     let impact = crate::graph::traversal::GraphTraverser::new(graph.db())
         .traverse_bfs(
-            &node.id,
+            id,
             &TraversalOptions {
                 max_depth: IMPACT_DEPTH,
                 direction: TraversalDirection::Incoming,
@@ -261,15 +282,17 @@ async fn focus(graph: &TokenSave, root: &Path, node: Node) -> Result<Focus> {
             by_source.insert(edge.source.clone(), edge);
         }
     }
-    let impact = Listing::new(
+    Ok(Listing::new(
         impact.nodes.into_iter().filter_map(|node| {
             by_source
                 .remove(&node.id)
                 .map(|edge| Relationship::new(node, edge))
         }),
         GRAPH_LIMIT,
-    );
+    ))
+}
 
+async fn focus(graph: &TokenSave, root: &Path, node: Node) -> Result<Focus> {
     let ambiguous_calls = graph.db().get_ambiguous_calls_naming(&node.id).await?;
     let ambiguous_calls = Listing::new(
         ambiguous_calls.into_iter().map(|call| Ambiguity {
@@ -301,11 +324,23 @@ async fn focus(graph: &TokenSave, root: &Path, node: Node) -> Result<Focus> {
         signature,
         complexity,
         preview,
-        callers,
-        callees,
-        impact,
-        impact_depth: IMPACT_DEPTH,
         ambiguous_calls,
+    })
+}
+
+async fn top_match(graph: &TokenSave, root: &Path, node: Node) -> Result<TopMatch> {
+    let id = node.id.clone();
+    let focus = focus(graph, root, node).await?;
+    Ok(TopMatch {
+        symbol: focus.symbol,
+        signature: focus.signature,
+        preview: focus.preview,
+        complexity: focus.complexity,
+        callers: callers(graph, &id).await?,
+        callees: callees(graph, &id).await?,
+        impact: impact(graph, &id).await?,
+        impact_depth: IMPACT_DEPTH,
+        ambiguous_calls: focus.ambiguous_calls,
     })
 }
 
@@ -346,21 +381,19 @@ fn read_preview(
     if !path.starts_with(root) || !path.is_file() {
         return Err("Indexed source is not a regular file inside the project".into());
     }
-    let file = std::fs::File::open(path)
-        .map_err(|error| format!("Cannot open indexed source: {error}"))?;
-    let mut bytes = Vec::new();
-    file.take(PREVIEW_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|error| format!("Cannot read indexed source: {error}"))?;
-    if bytes.len() as u64 > PREVIEW_BYTES {
+    let size = path
+        .metadata()
+        .map_err(|error| format!("Cannot read indexed source: {error}"))?
+        .len();
+    if size > PREVIEW_BYTES {
         return Err(format!(
             "Source exceeds the {PREVIEW_BYTES}-byte verification limit"
         ));
     }
-    let text =
-        std::str::from_utf8(&bytes).map_err(|_| "Source preview requires UTF-8".to_owned())?;
-    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    if crate::sync::content_hash(text) != indexed_hash {
+    // Decode as the indexer does, UTF-16 included, so that the hashes compare.
+    let text = crate::sync::read_source_file(&path)
+        .map_err(|error| format!("Cannot read indexed source: {error}"))?;
+    if crate::sync::content_hash(&text) != indexed_hash {
         return Err("Source changed since indexing".into());
     }
     if start == 0 || end < start {
@@ -402,11 +435,11 @@ pub async fn write_snapshot(
         });
     }
     let root = crate::config::resolve_path_with_discovery(project);
-    let graph = TokenSave::open_read_only(&root, branch).await?;
+    let graph = open_snapshot(&root, branch).await?;
     let index = index_context(&graph, &root).await?;
     let matches = search(&graph, query).await?;
     let top_match = match matches.first() {
-        Some(node) => Some(focus(&graph, &root, node.clone()).await?),
+        Some(node) => Some(top_match(&graph, &root, node.clone()).await?),
         None => None,
     };
     let matches = Listing::new(matches.into_iter().map(Symbol::from), MATCH_LIMIT);
@@ -426,38 +459,40 @@ pub async fn write_snapshot(
 pub(crate) mod presentation {
     use std::path::Path;
 
-    use super::constants::DEAD_CODE_LIMIT;
+    use super::constants::{DEAD_CODE_LIMIT, IMPACT_DEPTH};
     use super::{Focus, IndexContext, Listing, Preview, Relationship, Symbol, MATCH_LIMIT};
     use crate::errors::TokenSaveError;
-    use crate::tokensave::TokenSave;
     use tokensave_tui::{
-        ExploreDetail, ExploreFailure, ExploreIndex, ExploreRequest, ExploreRow, ExploreUpdate,
+        ExploreDetail, ExploreFailure, ExploreIndex, ExploreRelation, ExploreRequest, ExploreRow,
+        ExploreUpdate,
     };
 
     pub(crate) async fn collect(
         root: &Path,
         branch: Option<&str>,
-        served_branch: Option<&str>,
+        revision: Option<&str>,
         request: ExploreRequest,
     ) -> Result<ExploreUpdate, ExploreFailure> {
-        let graph = TokenSave::open_read_only(root, branch)
+        let graph = super::open_snapshot(root, branch)
             .await
             .map_err(|error| match error {
                 TokenSaveError::Config { .. } => ExploreFailure::Unavailable(error.to_string()),
                 _ => failure(error),
             })?;
-        if !matches!(request, ExploreRequest::Search(_)) && graph.serving_branch() != served_branch
+        let index: ExploreIndex = super::index_context(&graph, root)
+            .await
+            .map_err(failure)?
+            .into();
+        if !matches!(request, ExploreRequest::Search(_))
+            && Some(index.revision.as_str()) != revision
         {
-            return Err(ExploreFailure::Error(
-                "Served branch changed. Press R to reload.".into(),
-            ));
+            return Err(ExploreFailure::IndexChanged);
         }
         match request {
             ExploreRequest::Search(query) => {
-                let index = super::index_context(&graph, root).await.map_err(failure)?;
                 let matches = super::search(&graph, &query).await.map_err(failure)?;
                 Ok(ExploreUpdate::Search {
-                    index: index.into(),
+                    index,
                     matches: Listing::new(matches.into_iter().map(Symbol::from), MATCH_LIMIT)
                         .present(Into::into),
                 })
@@ -470,6 +505,16 @@ pub(crate) mod presentation {
                 })?;
                 let detail = super::focus(&graph, root, node).await.map_err(failure)?;
                 Ok(ExploreUpdate::Focus(Box::new(detail.into())))
+            }
+            ExploreRequest::Related(id, relation) => {
+                let rows = match relation {
+                    ExploreRelation::Callers => super::callers(&graph, &id).await,
+                    ExploreRelation::Callees => super::callees(&graph, &id).await,
+                    ExploreRelation::Impact => super::impact(&graph, &id).await,
+                };
+                Ok(ExploreUpdate::Related(
+                    rows.map_err(failure)?.present(Into::into),
+                ))
             }
             ExploreRequest::DeadCode => {
                 use crate::types::NodeKind;
@@ -502,6 +547,10 @@ pub(crate) mod presentation {
 
     impl From<IndexContext> for ExploreIndex {
         fn from(index: IndexContext) -> Self {
+            let revision = format!(
+                "{:?} {:?} {}",
+                index.branch, index.last_index_at, index.sync_in_progress
+            );
             let mut warnings = Vec::new();
             if let Some(warning) = index.fallback_warning {
                 warnings.push(warning);
@@ -522,6 +571,7 @@ pub(crate) mod presentation {
                 project: index.project,
                 branch: index.branch,
                 last_index_at: index.last_index_at,
+                revision,
                 warnings,
             }
         }
@@ -610,11 +660,54 @@ pub(crate) mod presentation {
             Self {
                 title: symbol.title,
                 lines,
-                callers: focus.callers.present(Into::into),
-                callees: focus.callees.present(Into::into),
-                impact: focus.impact.present(Into::into),
-                impact_depth: focus.impact_depth,
+                impact_depth: IMPACT_DEPTH,
             }
+        }
+    }
+}
+
+#[cfg(all(test, feature = "tui"))]
+#[allow(clippy::unwrap_used, clippy::panic)]
+mod tests {
+    use tokensave_tui::{ExploreFailure, ExploreRelation, ExploreRequest, ExploreUpdate};
+
+    use super::{constants::LAST_SYNC_AT, open_snapshot, presentation::collect, TokenSave};
+
+    #[tokio::test]
+    async fn a_sync_between_reads_is_reported_and_never_enters_an_open_report() {
+        let project = tempfile::tempdir().unwrap();
+        let root = project.path();
+        std::fs::write(root.join("a.rs"), "fn leaf() {}\nfn caller() { leaf(); }\n").unwrap();
+        let graph = TokenSave::init(root).await.unwrap();
+        graph.index_all().await.unwrap();
+
+        let search = ExploreRequest::Search("leaf".into());
+        let Ok(ExploreUpdate::Search { index, matches }) = collect(root, None, None, search).await
+        else {
+            panic!("search failed");
+        };
+        let id = matches.rows[0].id.clone();
+        let related = || ExploreRequest::Related(id.clone(), ExploreRelation::Callers);
+        let read = collect(root, None, Some(&index.revision), related()).await;
+        assert!(matches!(read, Ok(ExploreUpdate::Related(rows)) if rows.rows.len() == 1));
+
+        let open = open_snapshot(root, None).await.unwrap();
+        let before = open.db().get_metadata(LAST_SYNC_AT).await.unwrap();
+        // The next sync, one second or more after the first.
+        graph
+            .db()
+            .set_metadata(LAST_SYNC_AT, "4102444800")
+            .await
+            .unwrap();
+        assert_eq!(open.db().get_metadata(LAST_SYNC_AT).await.unwrap(), before);
+
+        for request in [
+            related(),
+            ExploreRequest::Focus(id.clone()),
+            ExploreRequest::DeadCode,
+        ] {
+            let read = collect(root, None, Some(&index.revision), request).await;
+            assert!(matches!(read, Err(ExploreFailure::IndexChanged)));
         }
     }
 }

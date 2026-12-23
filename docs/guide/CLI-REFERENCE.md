@@ -233,7 +233,9 @@ selected in Projects or Branches when you open it from the shell.
 Press `/` to edit the search query and Enter to submit it. Tab cycles through
 Results, Callers, Callees, Impact, and Dead code. Use Up/Down to select a row,
 Enter to open details or follow a relationship, and Esc or Backspace to go
-back. Press `R` to reload. The details show indexed complexity, edge
+back. Press `D` in any list to read the details and the selected row in full.
+Press `R` to reload. When the index changes while the view is open, Explore
+repeats the search and says so, so rows of two index versions never mix. The details show indexed complexity, edge
 provenance, and unresolved call sites that name the symbol as a candidate.
 Source previews require matching indexed content. Dead-code rows are
 candidates because the graph cannot observe all dynamic uses.

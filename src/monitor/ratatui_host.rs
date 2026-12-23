@@ -637,7 +637,7 @@ impl AppHost for RatatuiHost {
         &mut self,
         generation: u64,
         request: tokensave_tui::ExploreRequest,
-        served_branch: Option<&str>,
+        revision: Option<&str>,
     ) -> tokensave_tui::ExplorePoll {
         if self.explore_generation != generation {
             // Drop an obsolete read so that it cannot delay this one.
@@ -647,7 +647,7 @@ impl AppHost for RatatuiHost {
             let index = self.status_index.clone();
             let project = self.project.clone();
             let branch = self.explore_branch.clone();
-            let served_branch = served_branch.map(str::to_owned);
+            let revision = revision.map(str::to_owned);
             self.explore_generation = generation;
             self.explore_load.spawn(async move {
                 let (root, branch) = index.map_or_else(
@@ -657,7 +657,7 @@ impl AppHost for RatatuiHost {
                 crate::explore_report::presentation::collect(
                     &root,
                     branch.as_deref(),
-                    served_branch.as_deref(),
+                    revision.as_deref(),
                     request,
                 )
                 .await
