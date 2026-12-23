@@ -787,6 +787,23 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_run_offers_another_run_beside_a_long_error() {
+        for rows in [0, 1] {
+            let mut view = ready();
+            press(&mut view, KeyCode::Char('s'));
+            let mut updates = vec![completed("find a", 300)];
+            updates.truncate(rows);
+            updates.push(BenchUpdate::Failed("a long reason ".repeat(20)));
+            deliver(&mut view, updates);
+            let failed = screen(&mut view, 60, 4);
+            assert!(failed.contains("S Run again"), "{failed}");
+            assert_eq!(failed.contains("Esc Rows"), rows > 0, "{failed}");
+            assert!(press(&mut view, KeyCode::Char('s')));
+            assert!(screen(&mut view, 60, 4).contains("Running"));
+        }
+    }
+
+    #[test]
     fn a_run_whose_plan_no_longer_holds_offers_only_a_reload() {
         let mut view = ready();
         press(&mut view, KeyCode::Char('s'));
