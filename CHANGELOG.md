@@ -14,6 +14,14 @@ and this project uses [maintenance-based versioning](TOKENSAVE-VERSIONING.md), n
 - Explore an existing index with `tokensave tui explore` or `tokensave explore`. Browse symbols, callers, callees, impact, and dead-code candidates, or add `--json QUERY` for a finite report. (Refs #1444)
 - Choose agent integrations in Ratatui with `tokensave tui install [--local]` under Settings → Install. Mark installs, reinstalls, and removals, review their paths, and apply them with `Y`. Add `--json` for a read-only inventory. (Refs #1444)
 
+### Changed
+
+- Monitor uses the shared terminal theme for its cards, coverage states, focus, and selection, with ANSI-256, ANSI-16, and monochrome fallbacks. Numeric table columns are right-aligned. (Refs #1445)
+
+### Fixed
+
+- Separate the language counts from the node kinds in the Ratatui Status view, which were printed without a gap. (Refs #1444)
+
 ## [8.0.0-rc.8] - 2026-12-23
 
 Eighth release candidate for 8.0.0, built on `tokensave-core` 0.1.11 and

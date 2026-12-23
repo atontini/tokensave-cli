@@ -117,6 +117,24 @@ pub async fn check_root(root: &Path, online: bool) -> Result<crate::vulnerabilit
     crate::vulnerability::check(&project, online).await
 }
 
+/// Open the project for one check from the terminal view. An online check
+/// writes only the advisory cache of the index that already serves the
+/// checkout: consent to an OSV lookup does not cover the branch tracking and
+/// cleanup that [`TokenSave::open`] may run.
+pub async fn open_for_view(root: &Path, online: bool) -> Result<TokenSave> {
+    let read_only = TokenSave::open_read_only(root, None).await?;
+    if !online {
+        return Ok(read_only);
+    }
+    let branch = read_only.serving_branch().map(str::to_owned);
+    drop(read_only);
+    match branch {
+        Some(branch) => TokenSave::open_branch(root, &branch).await,
+        // Without tracked branches there is nothing to track or clean up.
+        None => TokenSave::open(root).await,
+    }
+}
+
 /// Print the JSON vulnerability reachability report to stdout.
 pub async fn write_snapshot(path: Option<String>, online: bool) -> Result<()> {
     let report = check(path, online).await?;
@@ -196,9 +214,15 @@ impl ParsedVerdict {
 
 #[cfg(feature = "tui")]
 impl ParsedReport {
-    fn into_tui(self, project_root: String, online: bool) -> tokensave_tui::VulnReachabilityReport {
+    fn into_tui(
+        self,
+        project_root: String,
+        borrowed_index: Option<String>,
+        online: bool,
+    ) -> tokensave_tui::VulnReachabilityReport {
         tokensave_tui::VulnReachabilityReport {
             project_root,
+            borrowed_index,
             online,
             advisory_data_available: self.advisory_data_available,
             advisory_data_age_seconds: self.advisory_data_age_seconds,
@@ -235,7 +259,14 @@ pub(crate) async fn collect_tui(
     online: bool,
 ) -> Result<tokensave_tui::VulnReachabilityReport> {
     let root = crate::config::resolve_path_with_discovery(path);
-    let report = check_root(&root, online).await?;
+    // The index of an untracked branch is borrowed from an ancestor.
+    let served = TokenSave::open_read_only(&root, None).await?;
+    let borrowed_index = served
+        .is_fallback()
+        .then(|| served.serving_branch().unwrap_or("unknown").to_owned());
+    drop(served);
+    let project = open_for_view(&root, online).await?;
+    let report = crate::vulnerability::check(&project, online).await?;
     let parsed = decode_report(&report)?;
-    Ok(parsed.into_tui(root.to_string_lossy().into_owned(), online))
+    Ok(parsed.into_tui(root.to_string_lossy().into_owned(), borrowed_index, online))
 }

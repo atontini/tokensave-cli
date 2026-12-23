@@ -4,8 +4,9 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::Line;
-use ratatui::widgets::{Paragraph, Wrap};
+use ratatui::widgets::{Clear, Paragraph, Wrap};
 
+use crate::display::format_token_count;
 use crate::theme::Theme;
 
 mod constants {
@@ -148,11 +149,8 @@ impl DiscoverView {
             Constraint::Length(u16::from(area.height > 3)),
         ])
         .areas(area);
-        frame.render_widget(
-            Paragraph::new(format!("Claude Code navigation | {}", self.range()))
-                .style(theme.accent()),
-            title,
-        );
+        let heading = format!("Claude Code navigation | {}", self.range());
+        frame.render_widget(Paragraph::new(heading).style(theme.accent()), title);
         let report = match &self.report {
             None => {
                 frame.render_widget(Paragraph::new("Loading recorded turns..."), body);
@@ -188,8 +186,15 @@ impl DiscoverView {
         let summary = vec![Line::raw(coverage), Line::raw(estimate)];
         let summary = Paragraph::new(summary).wrap(Wrap { trim: true });
         let height = u16::try_from(summary.line_count(body.width)).unwrap_or(u16::MAX);
+        let available = body.height.saturating_sub(2);
+        if height > available {
+            // Keep the totals on screen when the summary has no room.
+            let totals = Paragraph::new(self.compact_totals(report)).style(theme.accent());
+            frame.render_widget(Clear, title);
+            frame.render_widget(totals, title);
+        }
         let [summary_area, content] = Layout::vertical([
-            Constraint::Length(height.min(body.height.saturating_sub(2))),
+            Constraint::Length(if height > available { 0 } else { height }),
             Constraint::Min(0),
         ])
         .areas(body);
@@ -222,6 +227,21 @@ impl DiscoverView {
                 self.detail_scroll,
             );
         }
+    }
+
+    /// Range, coverage, and estimate in one line of at most 36 columns.
+    fn compact_totals(&self, report: &DiscoverReport) -> String {
+        let estimate = if report.measured == 0 {
+            "no sizes".to_owned()
+        } else {
+            format!("~{} est.", format_token_count(report.recoverable))
+        };
+        format!(
+            "{} | {}/{} measured | {estimate}",
+            self.range(),
+            format_token_count(report.measured),
+            format_token_count(report.replaceable),
+        )
     }
 
     fn render_rows(

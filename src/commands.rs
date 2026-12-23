@@ -1382,7 +1382,7 @@ pub async fn handle_discover(since: &str, json_output: bool) -> tokensave::error
         );
     }
 
-    let report = tokensave::discover_report::analyze(&gdb, since).await;
+    let report = tokensave::discover_report::collect(since).await?;
     if json_output {
         return tokensave::discover_report::write_report(&report, since);
     }
