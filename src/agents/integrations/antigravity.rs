@@ -362,12 +362,26 @@ impl AgentIntegration for AntigravityIntegration {
     }
 
     fn install_note(&self, ctx: &InstallContext) -> Option<String> {
-        (!ctx.is_local() && permissions_management_enabled(&ctx.home)).then(|| {
-            format!(
-                "An install also allows read-only tools in {}.",
-                cli_settings_path(&ctx.home).display()
-            )
-        })
+        if ctx.is_local() {
+            return None;
+        }
+        let mut effects = Vec::new();
+        if permissions_management_enabled(&ctx.home) {
+            let settings = cli_settings_path(&ctx.home);
+            effects.push(format!("allows read-only tools in {}", settings.display()));
+        }
+        for legacy in [
+            legacy_ide_mcp_config_path(&ctx.home),
+            legacy_cli_plugin_path(&ctx.home),
+        ] {
+            if legacy.exists() {
+                effects.push(format!(
+                    "removes TokenSave from {}, and deletes the file if nothing else is left",
+                    legacy.display()
+                ));
+            }
+        }
+        (!effects.is_empty()).then(|| format!("An install also {}.", effects.join("; ")))
     }
 
     fn plan_uninstall(&self, ctx: &InstallContext, plan: &mut UninstallPlan) -> Result<()> {

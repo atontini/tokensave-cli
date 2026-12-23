@@ -622,7 +622,9 @@ fn review_lines(
         lines.push(String::new());
         lines.push(agent.name.clone());
         if !agent.detected && *action != InstallAction::Remove {
-            lines.push("  This agent was not detected on this machine.".to_owned());
+            lines.push(format!(
+                "{NOTE_PREFIX}This agent was not detected on this machine."
+            ));
         }
         let removing = *action == InstallAction::Remove;
         let paths: Vec<_> = agent
@@ -651,7 +653,7 @@ fn review_lines(
     lines.push(String::new());
     if installing {
         lines.push(inventory.executable.as_ref().map_or_else(
-            || "The tokensave executable was not found, so installs will fail.".to_owned(),
+            || "  Note: The tokensave executable was not found, so installs will fail.".to_owned(),
             |path| format!("Registers: {path}, unless an existing registration still works."),
         ));
         lines.push(

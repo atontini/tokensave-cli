@@ -200,9 +200,11 @@ on the current directory's project configuration instead.
 Nothing is marked at first. Space marks an install, reinstall, or removal, and
 `D` shows the files that the integration manages. Enter opens a review of
 every marked change with its scope and known paths. Only `Y` applies it, once
-every action and the backup warning have been on the screen. When the review has notes, you must first
-read to its end. Any key other than Up/Down cancels. If a file of a marked agent,
-the target of a link or a note changed after the review, nothing is applied.
+every action and the backup warning have been on the screen. When the review has
+notes, you must first read to its end. Any key other than Up/Down cancels. If a
+listed file of a marked agent, the target of a link or a note changed after the
+review, nothing is applied. For OMP, only the profiles shown in the review are
+checked, because reading the active one would start OMP.
 Installing can save the previous content of a file as `FILE.bak` and replaces an
 older backup.
 

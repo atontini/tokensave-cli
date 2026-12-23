@@ -232,13 +232,8 @@ fn every_file_an_install_writes_is_announced() {
                     .expect("files")
                     .iter()
                     .any(|file| file["path"] == name);
-                let noted = ["notes", "install_notes"].iter().any(|field| {
-                    let notes = entry[field].as_array().expect("notes");
-                    notes
-                        .iter()
-                        .any(|note| note.as_str().expect("note").contains(name))
-                });
-                if !listed && !noted {
+                // A note alone would leave the file out of the change check.
+                if !listed {
                     missing.push(format!("{id} local={local}: {name}"));
                 }
             }
