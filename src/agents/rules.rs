@@ -604,8 +604,9 @@ fn marker_text(line: &str) -> &str {
 /// byte order mark), and the byte index of the end of the end-marker line (so
 /// callers can replace or remove the block).
 ///
-/// Markers count only at the start of a line. A start marker without its own
-/// end marker is not a block, so the text after it is never taken for one.
+/// A start marker counts only at the start of a line, and an end marker also
+/// after the last rules text on its line. A start marker without its own end
+/// marker is not a block, so the text after it is never taken for one.
 fn find_rules_block(contents: &str) -> Option<(String, usize, usize)> {
     let mut open = None;
     let mut line_start = 0;
@@ -615,11 +616,16 @@ fn find_rules_block(contents: &str) -> Option<(String, usize, usize)> {
         if text.starts_with(BLOCK_START_PREFIX) {
             let mark = line.len() - line.trim_start_matches('\u{feff}').len();
             open = Some((line_start + mark, line_end));
-        } else if text.starts_with(BLOCK_END_MARKER) {
-            if let Some((start, body_start)) = open {
-                let body = contents[body_start..line_start].trim().to_string();
-                return Some((body, start, line_end));
-            }
+        } else if let (Some((start, body_start)), Some(at)) = (open, line.find(BLOCK_END_MARKER)) {
+            let body = contents[body_start..line_start + at].trim().to_string();
+            let marker_end = line_start + at + BLOCK_END_MARKER.len();
+            // Text after the marker on its line belongs to the owner.
+            let end = if contents[marker_end..line_end].trim().is_empty() {
+                line_end
+            } else {
+                marker_end
+            };
+            return Some((body, start, end));
         }
         line_start = line_end;
     }
@@ -649,6 +655,20 @@ fn find_agent_rules_block(contents: &str, agent_id: &str) -> Option<(String, usi
         offset += end;
     }
     None
+}
+
+/// Whether `contents` has a start marker of `agent_id` outside a complete
+/// block. Where its rules end is unknown, so they are never removed.
+fn has_damaged_block(contents: &str, agent_id: &str) -> bool {
+    let marker = format!("{BLOCK_START_PREFIX}{BLOCK_AGENT}{agent_id},");
+    let mut rest = contents;
+    while let Some((_, start, end)) = find_rules_block(rest) {
+        if rest[..start].contains(&marker) {
+            return true;
+        }
+        rest = &rest[end..];
+    }
+    rest.contains(&marker)
 }
 
 /// Write or refresh the tokensave rules block of `agent_id` in a shared file.
@@ -747,7 +767,11 @@ pub fn remove_rules_block(path: &Path, agent_id: &str) -> Result<bool> {
     if new_contents == contents {
         return Ok(false);
     }
-    if new_contents.trim().is_empty() {
+    if new_contents
+        .trim_start_matches('\u{feff}')
+        .trim()
+        .is_empty()
+    {
         let real_path = resolve_symlink_target(path).map_err(|e| TokenSaveError::Config {
             message: format!(
                 "cannot safely resolve symlink {}: {e}\n  \
@@ -815,21 +839,32 @@ pub(crate) fn strip_managed_rules(contents: &str) -> Option<super::uninstall::Re
 /// agent's blocks are removed, so a file that ever accumulated
 /// duplicates is collapsed to a single block on the next install.
 fn remove_rules_block_from_contents(contents: &str, agent_id: &str) -> String {
-    let mut contents = contents.to_string();
-    while let Some((_, start, end)) = find_agent_rules_block(&contents, agent_id) {
-        let prefix = contents[..start].trim_end();
-        let suffix = contents[end..].trim_start();
-        contents = if prefix.is_empty() && suffix.is_empty() {
-            String::new()
-        } else if prefix.is_empty() {
-            suffix.to_string()
-        } else if suffix.is_empty() {
-            prefix.to_string()
-        } else {
-            format!("{prefix}\n\n{suffix}")
-        };
+    // One pass over the original, so that markers left around a removed block
+    // are never paired with each other.
+    let mut kept = Vec::new();
+    let mut rest = contents;
+    while let Some((_, start, end)) = find_agent_rules_block(rest, agent_id) {
+        kept.push(&rest[..start]);
+        rest = &rest[end..];
     }
-    contents
+    if kept.is_empty() {
+        return contents.to_string();
+    }
+    kept.push(rest);
+    let last = kept.len() - 1;
+    kept.iter()
+        .enumerate()
+        .map(|(i, text)| {
+            let text = if i > 0 { text.trim_start() } else { text };
+            if i < last {
+                text.trim_end()
+            } else {
+                text
+            }
+        })
+        .filter(|text| !text.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n\n")
 }
 
 // ---------------------------------------------------------------------------
@@ -837,7 +872,10 @@ fn remove_rules_block_from_contents(contents: &str, agent_id: &str) -> String {
 // ---------------------------------------------------------------------------
 
 /// Find `marker` outside the managed blocks, whose bodies can carry the same
-/// heading, and the start of the next managed block after it.
+/// heading, and where the text that can belong to it ends at the latest.
+///
+/// Text between a start marker without an end marker and the next block is
+/// skipped: it can hold managed rules followed by the owner's own text.
 fn find_legacy_rules(contents: &str, marker: &str) -> Option<(usize, usize)> {
     let mut offset = 0;
     loop {
@@ -845,8 +883,12 @@ fn find_legacy_rules(contents: &str, marker: &str) -> Option<(usize, usize)> {
             .map_or((contents.len(), None), |(_, start, end)| {
                 (offset + start, Some(offset + end))
             });
-        if let Some(start) = contents[offset..limit].find(marker) {
-            return Some((offset + start, limit));
+        let text = &contents[offset..limit];
+        let text = text.find(BLOCK_START_PREFIX).map_or(text, |at| {
+            &text[..text[..at].rfind('\n').map_or(0, |i| i + 1)]
+        });
+        if let Some(start) = text.find(marker) {
+            return Some((offset + start, offset + text.len()));
         }
         offset = next?;
     }
@@ -1064,6 +1106,13 @@ pub fn check_shared_rules_block(dc: &mut DoctorCounters, path: &Path, agent_id: 
     if block_count > 1 {
         dc.warn(&format!(
             "found {block_count} tokensave rules blocks for {agent_id} in {} — run `tokensave install --agent {agent_id}` to collapse duplicates",
+            path.display()
+        ));
+    }
+
+    if has_damaged_block(&contents, agent_id) {
+        dc.warn(&format!(
+            "a tokensave rules block for {agent_id} in {} has a damaged start or end marker, so it is left untouched — delete it by hand, then run `tokensave install --agent {agent_id}`",
             path.display()
         ));
     }
@@ -1865,11 +1914,27 @@ mod tests {
         };
         let (droid, pi) = (block("droid"), block("pi"));
         let orphan = block_start_marker("droid", "old");
+        // Droid's block without its end marker, and with a marker that shares
+        // its line with other text.
+        let unended = droid.replace(BLOCK_END_MARKER, "");
+        let joined = droid.replace(&format!("\n\n{BLOCK_END_MARKER}"), BLOCK_END_MARKER);
+        assert_ne!(joined, droid);
         // Contents, and text that has to survive every step.
         let cases = [
             // The end marker of Droid's block is missing.
             (format!("{orphan}\n\nMine.\n\n{pi}"), vec!["Mine."]),
             (format!("{pi}\n{orphan}\n\nMine.\n"), vec!["Mine."]),
+            (format!("{unended}\nMine.\n\n{pi}"), vec!["Mine."]),
+            (format!("{pi}\n{unended}\nMine.\n"), vec!["Mine."]),
+            (format!("{joined}\nMine.\n\n{pi}"), vec!["Mine."]),
+            (
+                format!("{} Same line.\n\nMine.\n\n{pi}", joined.trim_end()),
+                vec!["Same line.", "Mine."],
+            ),
+            (
+                format!("Before {droid}\nMine.\n\n{pi}"),
+                vec!["Before", "Mine."],
+            ),
             // Prose names the marker.
             (
                 format!("About `{BLOCK_START_PREFIX}`.\n\n{pi}\nMine.\n"),
@@ -1906,6 +1971,13 @@ mod tests {
                 count
             };
             let intact = || kept.iter().all(|text| read().contains(text));
+            let planned = strip_uninstall_rules(&contents, Some("droid"), LEGACY_RULES_MARKER, &[])
+                .unwrap_or_else(|| contents.clone());
+            assert!(kept.iter().all(|text| planned.contains(text)), "{contents}");
+            assert!(
+                find_agent_rules_block(&planned, "pi").is_some(),
+                "{contents}"
+            );
 
             let body = |id| expected_rules_markdown(id).unwrap();
             write_rules_block(&path, "droid", &body("droid")).unwrap();
@@ -1914,13 +1986,49 @@ mod tests {
             for id in ["droid", "pi"] {
                 let mut dc = DoctorCounters::new();
                 check_shared_rules_block(&mut dc, &path, id);
-                assert_eq!((dc.issues, dc.warnings), (0, 0), "{id}: {contents}");
+                let damaged = u32::from(has_damaged_block(&read(), id));
+                assert_eq!((dc.issues, dc.warnings), (0, damaged), "{id}: {contents}");
                 assert!(!write_rules_block(&path, id, &body(id)).unwrap(), "{id}");
             }
             assert!(remove_rules_block(&path, "droid").unwrap());
             assert_eq!((count("droid"), count("pi")), (0, 1), "{contents}");
             assert!(intact(), "{contents}");
         }
+    }
+
+    #[test]
+    fn removing_a_block_inside_damaged_markers_keeps_the_text_around_it() {
+        let start = block_start_marker("droid", "old");
+        let block = format!("{start}\n\nRules.\n\n{BLOCK_END_MARKER}\n");
+        let contents = format!("{start}\n\nA.\n\n{block}\nB.\n\n{BLOCK_END_MARKER}\n");
+        let kept = format!("{start}\n\nA.\n\nB.\n\n{BLOCK_END_MARKER}\n");
+        assert_eq!(remove_rules_block_from_contents(&contents, "droid"), kept);
+    }
+
+    #[test]
+    fn doctor_reports_a_block_without_its_end_marker() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("AGENTS.md");
+        let body = expected_rules_markdown("droid").unwrap();
+        let start = block_start_marker("droid", &body);
+        std::fs::write(&path, format!("{start}\n\n{body}\n\nMine.\n")).unwrap();
+        for (id, damaged) in [("droid", 1), ("pi", 0)] {
+            let mut dc = DoctorCounters::new();
+            check_shared_rules_block(&mut dc, &path, id);
+            assert_eq!((dc.issues, dc.warnings), (1, damaged), "{id}");
+        }
+    }
+
+    #[test]
+    fn removing_the_only_block_after_a_byte_order_mark_deletes_the_file() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("AGENTS.md");
+        let body = expected_rules_markdown("droid").unwrap();
+        let start = block_start_marker("droid", &body);
+        let block = format!("\u{feff}{start}\n\n{body}\n\n{BLOCK_END_MARKER}\n");
+        std::fs::write(&path, block).unwrap();
+        assert!(remove_rules_block(&path, "droid").unwrap());
+        assert!(!path.exists());
     }
 
     #[test]
