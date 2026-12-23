@@ -130,6 +130,7 @@ the snapshot reports `ledger_present: false` without creating files under `$HOME
 tokensave discover                 # last 30 days (default)
 tokensave discover --since today   # today, 7d, 30d, month or all
 tokensave discover --json          # machine-readable report
+tokensave tui discover             # browse the same report
 ```
 
 For `cost`, `gain`, and `discover`, `month` starts at midnight UTC on the first day of the current calendar month. `30d` covers the preceding 30 days.
