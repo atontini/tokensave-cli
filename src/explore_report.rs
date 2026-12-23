@@ -498,11 +498,8 @@ pub(crate) mod presentation {
                 })
             }
             ExploreRequest::Focus(id) => {
-                let node = graph.get_node(&id).await.map_err(failure)?.ok_or_else(|| {
-                    ExploreFailure::Error(
-                        "Symbol no longer exists in this index. Press R to reload.".into(),
-                    )
-                })?;
+                let node = graph.get_node(&id).await.map_err(failure)?;
+                let node = node.ok_or(ExploreFailure::SymbolMissing)?;
                 let detail = super::focus(&graph, root, node).await.map_err(failure)?;
                 Ok(ExploreUpdate::Focus(Box::new(detail.into())))
             }

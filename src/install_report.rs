@@ -167,6 +167,13 @@ fn entry(
                 });
             }
         }
+        for path in agent.install_paths(context) {
+            #[cfg(feature = "tui")]
+            places.push(agents::uninstall::place_fingerprint(&path));
+            if !files.iter().any(|file| Path::new(&file.path) == path) {
+                install_notes.extend(link_note(&path, base));
+            }
+        }
     }
     if !local && id == "claude" {
         if let Ok(directory) = std::env::current_dir() {
@@ -177,7 +184,7 @@ fn entry(
                     .iter()
                     .map(|path| agents::uninstall::place_fingerprint(path)),
             );
-            install_notes.extend(claude_project_notes(&files));
+            install_notes.extend(claude_project_notes(&directory, &files));
         }
     }
     let state = if !supported {
@@ -237,10 +244,12 @@ fn holds_server(path: &Path) -> bool {
 /// Name the real file when a link leads out of its usual place, because
 /// installers write through links.
 fn link_note(path: &Path, base: &Path) -> Option<String> {
-    let expected = base
-        .canonicalize()
-        .ok()?
-        .join(path.strip_prefix(base).ok()?);
+    let expected = match path.strip_prefix(base) {
+        Ok(rest) => Some(base.canonicalize().ok()?.join(rest)),
+        // An environment variable placed the configuration elsewhere.
+        Err(_) if path.ancestors().any(Path::is_symlink) => None,
+        Err(_) => return None,
+    };
     let target = match agents::resolve_symlink_target(path) {
         Ok(target) => target,
         Err(error) => return Some(error),
@@ -252,7 +261,7 @@ fn link_note(path: &Path, base: &Path) -> Option<String> {
         actual.extend(rest);
         Some(actual)
     })?;
-    (actual != expected).then(|| {
+    (Some(&actual) != expected.as_ref()).then(|| {
         format!(
             "{} leads to {}. Changes are written there.",
             path.display(),
@@ -270,7 +279,7 @@ fn claude_project_files(directory: &Path) -> [PathBuf; 2] {
     ]
 }
 
-fn claude_project_notes(files: &[PathBuf]) -> Vec<String> {
+fn claude_project_notes(directory: &Path, files: &[PathBuf]) -> Vec<String> {
     files
     .iter()
     .filter(|path| {
@@ -280,11 +289,12 @@ fn claude_project_notes(files: &[PathBuf]) -> Vec<String> {
                 .as_array()
                 .is_some_and(|servers| servers.iter().any(|name| name == "tokensave"))
     })
-    .map(|path| {
-        format!(
+    .flat_map(|path| {
+        let note = format!(
             "A global install also removes TokenSave from {}, and deletes the file if nothing else is left.",
             path.display()
-        )
+        );
+        std::iter::once(note).chain(link_note(path, directory))
     })
     .collect()
 }
@@ -340,6 +350,8 @@ pub(crate) mod presentation {
 
         pub(super) const AGENT_TIMEOUT: Duration = Duration::from_secs(120);
         pub(super) const MAX_OUTPUT_LINES: usize = 40;
+        pub(super) const STILL_RUNNING: &str =
+            "An earlier change is still running. Try again when it has finished.";
         /// The end of each output stream that is shown.
         pub(super) const MAX_OUTPUT_BYTES: u64 = 16 * 1024;
     }
@@ -398,6 +410,10 @@ pub(crate) mod presentation {
         let scope = project.map_or(InstallScope::Global, |project| InstallScope::Local {
             project_path: project.to_owned(),
         });
+        // An earlier installer could still write after the check below.
+        if running.try_lock().is_err() {
+            return refuse(changes, |_| constants::STILL_RUNNING);
+        }
         let reviewed = changes.clone();
         let check = tokio::task::spawn_blocking(move || {
             agents::home_dir().map(|home| changed_since_review(&home, &scope, &reviewed))
@@ -523,10 +539,7 @@ pub(crate) mod presentation {
         let Ok(guard) = Arc::clone(running).try_lock_owned() else {
             return (
                 InstallOutcome::NotStarted,
-                vec![
-                    "An earlier change is still running. Try again when it has finished."
-                        .to_owned(),
-                ],
+                vec![constants::STILL_RUNNING.to_owned()],
             );
         };
         let mut command = Command::new(executable);
@@ -675,11 +688,9 @@ pub(crate) mod presentation {
 
             let directory = tempfile::tempdir().unwrap();
             let home = directory.path().join("home");
-            let settings = home.join(".claude").join("settings.json");
-            std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
-            let changes = || {
+            let changes = |id| {
                 let agents = collect(&home, &InstallScope::Global).agents;
-                let agent = agents.into_iter().find(|agent| agent.id == "claude");
+                let agent = agents.into_iter().find(|agent| agent.id == id);
                 agent
                     .map(|agent| InstallChange {
                         id: agent.id.to_owned(),
@@ -690,18 +701,75 @@ pub(crate) mod presentation {
                     .into_iter()
                     .collect::<Vec<_>>()
             };
-            // One target exists and one does not.
-            for (first, second) in [("one", "two"), ("two", "three")] {
-                std::fs::write(home.join("one"), "{}").unwrap();
-                let _ = std::fs::remove_file(&settings);
-                symlink(home.join(first), &settings).unwrap();
-                let reviewed = changes();
-                assert!(changed_since_review(&home, &InstallScope::Global, &reviewed).is_empty());
+            let changed = |reviewed: &[InstallChange]| {
+                changed_since_review(&home, &InstallScope::Global, reviewed)
+            };
+            // A removal has nothing to do in the last two files.
+            for (id, settings) in [
+                ("claude", home.join(".claude").join("settings.json")),
+                ("kiro", home.join(".kiro").join("settings").join("cli.json")),
+                (
+                    "antigravity",
+                    home.join(".gemini")
+                        .join("antigravity-cli")
+                        .join("settings.json"),
+                ),
+            ] {
+                std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
+                // One target exists and one does not.
+                for (first, second) in [("one", "two"), ("two", "three")] {
+                    std::fs::write(home.join("one"), "{}").unwrap();
+                    let _ = std::fs::remove_file(&settings);
+                    symlink(home.join(first), &settings).unwrap();
+                    let reviewed = changes(id);
+                    assert!(changed(&reviewed).is_empty());
+                    let agents = collect(&home, &InstallScope::Global).agents;
+                    let agent = agents.iter().find(|agent| agent.id == id).unwrap();
+                    let notes = [agent.notes.join(" "), agent.install_notes.join(" ")].join(" ");
+                    let named = format!("{} leads to", settings.display());
+                    assert!(notes.contains(&named), "{id}: {notes}");
+                    std::fs::remove_file(&settings).unwrap();
+                    symlink(home.join(second), &settings).unwrap();
+                    assert_eq!(changed(&reviewed), [id], "{first} to {second}");
+                }
                 std::fs::remove_file(&settings).unwrap();
-                symlink(home.join(second), &settings).unwrap();
-                let changed = changed_since_review(&home, &InstallScope::Global, &reviewed);
-                assert_eq!(changed, ["claude"], "{first} to {second}");
+                std::fs::write(&settings, "{}").unwrap();
+                let reviewed = changes(id);
+                std::fs::write(&settings, r#"{"theme":"dark"}"#).unwrap();
+                assert_eq!(changed(&reviewed), [id]);
             }
+        }
+
+        #[cfg(unix)]
+        #[test]
+        fn a_link_outside_the_home_directory_is_named() {
+            let directory = tempfile::tempdir().unwrap();
+            let base = directory.path().canonicalize().unwrap();
+            let (home, shared) = (base.join("home"), base.join("shared"));
+            std::fs::create_dir(&home).unwrap();
+            std::fs::create_dir(&shared).unwrap();
+            let config = base.join("claude");
+            let path = config.join("settings.json");
+            assert_eq!(super::super::link_note(&path, &home), None);
+            std::os::unix::fs::symlink(&shared, &config).unwrap();
+            let note = super::super::link_note(&path, &home).unwrap();
+            let target = shared.join("settings.json");
+            assert!(note.contains(target.to_str().unwrap()), "{note}");
+        }
+
+        #[tokio::test]
+        async fn nothing_is_checked_while_an_earlier_change_runs() {
+            let running: Arc<Mutex<()>> = Arc::default();
+            let _guard = Arc::clone(&running).lock_owned().await;
+            let change = InstallChange {
+                id: "demo".to_owned(),
+                name: "Demo".to_owned(),
+                action: InstallAction::Install,
+                fingerprint: [0; 32],
+            };
+            let results = apply(Path::new("unused"), None, vec![change], &running).await;
+            assert_eq!(results[0].outcome, InstallOutcome::NotStarted);
+            assert_eq!(results[0].output, [constants::STILL_RUNNING]);
         }
 
         #[test]
@@ -712,7 +780,10 @@ pub(crate) mod presentation {
                 let places = files
                     .each_ref()
                     .map(|path| agents::uninstall::place_fingerprint(path));
-                crate::install_report::fingerprint(&places, &[&claude_project_notes(&files)])
+                crate::install_report::fingerprint(
+                    &places,
+                    &[&claude_project_notes(directory.path(), &files)],
+                )
             };
             let absent = state();
             let server = r#"{"mcpServers":{"tokensave":{"command":"tokensave"}}}"#;

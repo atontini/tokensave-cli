@@ -94,6 +94,8 @@ pub enum ExploreUpdate {
 pub enum ExploreFailure {
     /// The index changed after the search that the request belongs to.
     IndexChanged,
+    /// The requested symbol is not in the index.
+    SymbolMissing,
     Unavailable(String),
     Error(String),
 }
@@ -179,7 +181,7 @@ pub(crate) struct ExploreView {
     /// Whether a sync replaced the rows the user was browsing.
     index_changed: bool,
     /// The list and symbol to open again after such a sync.
-    place: Option<(Panel, String)>,
+    place: Option<(Panel, Option<String>)>,
     /// Whether the focus comes from `place` and may no longer exist.
     restored: bool,
 }
@@ -267,15 +269,21 @@ impl ExploreView {
             Ok(ExploreUpdate::Search { index, matches }) => {
                 let mut id = matches.rows.first().map(|row| row.id.clone());
                 if let Some((panel, focus)) = self.place.take() {
-                    let result = matches.rows.iter().position(|row| row.id == focus);
-                    if result.is_some() || panel != Panel::Results {
-                        self.result_selected = result.unwrap_or(0);
+                    let result = matches
+                        .rows
+                        .iter()
+                        .position(|row| Some(&row.id) == focus.as_ref());
+                    self.result_selected = result.unwrap_or(0);
+                    // Only the relationship lists need the symbol.
+                    if focus.is_some() || panel == Panel::DeadCode {
                         self.panel = panel;
-                        self.restored = true;
-                        id = Some(focus);
                     }
-                    if panel == Panel::Results {
+                    if self.panel == Panel::Results {
                         self.selected = self.result_selected;
+                    }
+                    if focus.is_some() && (result.is_some() || panel != Panel::Results) {
+                        self.restored = true;
+                        id = focus;
                     }
                 }
                 self.index = Some(index);
@@ -292,18 +300,24 @@ impl ExploreView {
             }
             Ok(ExploreUpdate::DeadCode(rows)) => self.dead_code = Some(rows),
             Err(ExploreFailure::IndexChanged) => {
-                let place = self.focus.take().map(|id| (self.panel, id));
+                let place = (self.panel, self.focus.take());
                 self.reload();
                 self.index_changed = true;
-                self.place = place;
+                self.place = Some(place);
             }
-            Err(ExploreFailure::Error(_)) if self.restored && self.detail.is_none() => {
-                // The sync removed the symbol, so start from the first result.
+            Err(ExploreFailure::SymbolMissing) if self.restored => {
+                // The sync removed the symbol, so use the first result instead.
                 self.restored = false;
-                self.panel = Panel::Results;
-                self.selected = 0;
+                if self.panel != Panel::DeadCode {
+                    self.panel = Panel::Results;
+                    self.selected = 0;
+                }
                 self.result_selected = 0;
-                let id = self.row().map(|row| row.id.clone());
+                let first = self
+                    .matches
+                    .as_ref()
+                    .and_then(|matches| matches.rows.first());
+                let id = first.map(|row| row.id.clone());
                 self.set_focus(id);
             }
             Err(error) => self.failure = Some(error),
@@ -465,7 +479,18 @@ impl ExploreView {
             None if self.query.is_empty() => "/ Search symbols".into(),
             None => format!("Query  {}", self.query),
         };
-        frame.render_widget(Paragraph::new(query_text).style(theme.accent()), query);
+        // While typing, a long query scrolls so that its end stays visible.
+        let query_text = Line::raw(query_text);
+        let hidden = if self.edit.is_some() {
+            query_text.width().saturating_sub(usize::from(query.width))
+        } else {
+            0
+        };
+        let query_line = Paragraph::new(query_text).style(theme.accent());
+        frame.render_widget(
+            query_line.scroll((0, u16::try_from(hidden).unwrap_or(u16::MAX))),
+            query,
+        );
         let labels = Panel::ALL.map(|panel| {
             if panel == self.panel {
                 format!("[{}]", panel.label())
@@ -493,6 +518,9 @@ impl ExploreView {
             let text = match failure {
                 // `poll` reloads instead of storing this one.
                 ExploreFailure::IndexChanged => "The index changed. Press R to reload.".into(),
+                ExploreFailure::SymbolMissing => {
+                    "Symbol no longer exists in this index. Press R to reload.".into()
+                }
                 ExploreFailure::Unavailable(reason) => format!("Index unavailable: {reason}"),
                 ExploreFailure::Error(reason) => format!("Explore error: {reason}"),
             };
@@ -604,7 +632,7 @@ impl ExploreView {
         let mut lines = Vec::new();
         if self.panel == Panel::DeadCode {
             lines.push(Line::styled(
-                "Candidates | Dynamic use is outside graph coverage",
+                "Non-public functions/methods | Dynamic use not covered",
                 theme.accent(),
             ));
         }
@@ -870,7 +898,7 @@ mod tests {
             ExploreUpdate::DeadCode(rows(vec![row("unused")])),
         );
         let wide = draw(&mut view, 120);
-        assert!(wide.contains("Dynamic use is outside graph coverage"));
+        assert!(wide.contains("Dynamic use not covered"));
         assert!(wide.contains("> unused"));
     }
 
@@ -908,8 +936,7 @@ mod tests {
         // The symbol that was open is tried first, and no longer exists.
         assert!(view.poll(|generation, request, _| {
             assert_eq!(request, ExploreRequest::Focus("sample".into()));
-            let missing = "Symbol no longer exists".to_owned();
-            Some((generation, Err(ExploreFailure::Error(missing))))
+            Some((generation, Err(ExploreFailure::SymbolMissing)))
         }));
         load(
             &mut view,
@@ -951,8 +978,7 @@ mod tests {
         changed(&mut view);
         assert!(view.poll(|generation, request, _| {
             assert_eq!(request, ExploreRequest::Focus("sample".into()));
-            let missing = "Symbol no longer exists".to_owned();
-            Some((generation, Err(ExploreFailure::Error(missing))))
+            Some((generation, Err(ExploreFailure::SymbolMissing)))
         }));
         load(
             &mut view,
@@ -964,6 +990,69 @@ mod tests {
             screen.contains("[Results]") && screen.contains("> other"),
             "{screen}"
         );
+    }
+
+    #[test]
+    fn a_changed_index_keeps_dead_code_open_without_its_symbol() {
+        for has_results in [true, false] {
+            let mut view = view_with_callers();
+            for _ in 0..3 {
+                key(&mut view, KeyCode::Tab);
+            }
+            if !has_results {
+                view.set_focus(None);
+            }
+            assert!(
+                view.poll(|generation, _, _| Some((generation, Err(ExploreFailure::IndexChanged))))
+            );
+            load(
+                &mut view,
+                ExploreRequest::Search("sample".into()),
+                matches(has_results.then(|| row("other")).into_iter().collect()),
+            );
+            load(
+                &mut view,
+                ExploreRequest::DeadCode,
+                ExploreUpdate::DeadCode(rows(vec![row("unused")])),
+            );
+            if has_results {
+                assert!(view.poll(|generation, request, _| {
+                    assert_eq!(request, ExploreRequest::Focus("sample".into()));
+                    Some((generation, Err(ExploreFailure::SymbolMissing)))
+                }));
+                assert_eq!(view.request(), Some(ExploreRequest::Focus("other".into())));
+            }
+            let screen = draw(&mut view, 120);
+            assert!(screen.contains("[Dead code]"), "{screen}");
+            assert!(screen.contains("> unused"), "{screen}");
+        }
+
+        // Another failure is an error, not a missing symbol.
+        let mut view = view_with_callers();
+        key(&mut view, KeyCode::Tab);
+        assert!(
+            view.poll(|generation, _, _| Some((generation, Err(ExploreFailure::IndexChanged))))
+        );
+        load(
+            &mut view,
+            ExploreRequest::Search("sample".into()),
+            matches(vec![row("other")]),
+        );
+        assert!(view.poll(|generation, _, _| Some((
+            generation,
+            Err(ExploreFailure::Error("Database read failed".into()))
+        ))));
+        assert!(draw(&mut view, 120).contains("Database read failed"));
+    }
+
+    #[test]
+    fn a_long_query_shows_its_end_while_typing() {
+        let mut view = view_with_callers();
+        key(&mut view, KeyCode::Char('/'));
+        for character in "a".repeat(60).chars().chain("the_end".chars()) {
+            view.handle_query_key(KeyEvent::new(KeyCode::Char(character), KeyModifiers::NONE));
+        }
+        assert!(draw(&mut view, 40).contains("the_end_"));
     }
 
     #[test]
