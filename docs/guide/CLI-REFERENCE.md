@@ -77,6 +77,7 @@ tokensave tui vuln-reachability [PATH] [--online] [--json]  # Browse advisory re
 tokensave tui explore [--project PATH] [--branch NAME] [QUERY] [--json]  # Browse symbols and relationships in an existing index
 tokensave tui install [--local] [--json]  # Review and change agent integrations
 tokensave tui quality-diff [--base BRANCH] [--target BRANCH] [--json]  # Compare code quality at two indexed branches
+tokensave tui bench [--path PATH] [--queries FILE] [--max-nodes N] [--json]  # Run and compare the retrieval benchmark
 tokensave tui list [--json]             # Browse registered projects and tracked branch indexes
 tokensave tui branch list [--path PATH] [--json]  # Inspect tracked branch indexes for one project
 tokensave monitor                  # Live dashboard for activity across projects
@@ -307,6 +308,27 @@ view is open. Escape or selecting another project cancels it.
 `tokensave quality-diff --json`, with the same thresholds, `--fail-on`,
 `--allow-stale`, and exit codes.
 [Branch quality regressions](MULTI-BRANCH.md#branch-quality-regressions)
+
+Run `tokensave tui bench [--path PATH] [--queries FILE] [--max-nodes N]` to
+open Intelligence → Bench. It shows the project, query set, and settings, and
+starts only when you press Enter or `S`. Completed queries appear as they
+finish. The run continues while another view is open. Escape cancels it after
+the current query and keeps the finished rows, marked as partial. Selecting
+another project cancels the run and clears the results of the session. After
+selecting another branch, the results stay, marked `(not selected)`. Press `R`
+to load the new branch and clear the results, then Enter to run, or select the
+earlier branch again to continue.
+
+`S` runs the same queries again and compares them with the previous complete
+run of the session. Runs are not saved. Rows marked `!` have a caveat in their
+details: the baseline was raised to the context size, or referenced files
+could not be read. The savings are estimates from file sizes. This benchmark
+is a retrieval proxy, not an end-to-end evaluation, and does not measure
+correctness.
+
+`tokensave tui bench --json` runs once and prints the same report as
+`tokensave bench --json`. It needs an existing index, which it opens
+read-only. Without `--path`, it also finds the project from a subdirectory.
 
 Run `tokensave tui discover` to open Intelligence → Discover. Browse recorded
 Claude Code navigation turns and the TokenSave queries that could have served

@@ -2,6 +2,7 @@
 //! and accounting, and supplies their current values through [Activity].
 
 mod app;
+mod bench;
 mod branches;
 mod clean;
 mod cost;
@@ -26,6 +27,7 @@ mod verify;
 mod vuln_reachability;
 
 pub use app::{AppHost, AppOptions, IndexChange, View, run_app};
+pub use bench::{BenchPlan, BenchRequest, BenchRow, BenchTotals, BenchUpdate};
 pub use branches::{BranchReport, BranchRow};
 pub use clean::{CleanOutcome, CleanPreview, CleanRequest, CleanUpdate};
 pub use cost::{

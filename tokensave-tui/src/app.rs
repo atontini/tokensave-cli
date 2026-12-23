@@ -11,6 +11,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph, Wrap};
 
 use crate::Activity;
+use crate::bench::{self, BenchRequest, BenchUpdate, BenchView};
 use crate::branches::{BranchReport, BranchesView};
 use crate::clean::{CleanRequest, CleanUpdate, CleanView};
 use crate::cost::{CostOptions, CostReport, CostView};
@@ -42,7 +43,7 @@ const SECTIONS: [&str; 6] = [
     "System",
     "Settings",
 ];
-const VIEWS: [View; 19] = [
+const VIEWS: [View; 20] = [
     View::Overview,
     View::Status,
     View::Projects,
@@ -54,6 +55,7 @@ const VIEWS: [View; 19] = [
     View::VulnReachability,
     View::Explore,
     View::QualityDiff,
+    View::Bench,
     View::Doctor,
     View::Servers,
     View::Memory,
@@ -207,6 +209,7 @@ pub enum View {
     Clean,
     Install,
     QualityDiff,
+    Bench,
 }
 
 impl View {
@@ -215,7 +218,11 @@ impl View {
             Self::Overview | Self::Status => 0,
             Self::Projects | Self::Branches => 1,
             Self::Monitor | Self::Gain | Self::Cost => 2,
-            Self::Discover | Self::VulnReachability | Self::Explore | Self::QualityDiff => 3,
+            Self::Discover
+            | Self::VulnReachability
+            | Self::Explore
+            | Self::QualityDiff
+            | Self::Bench => 3,
             Self::Doctor | Self::Servers | Self::Memory | Self::ProfileReport | Self::Verify => 4,
             Self::Clean | Self::Tools | Self::Install => 5,
         }
@@ -242,6 +249,7 @@ impl View {
             Self::Clean => "Clean",
             Self::Install => "Install",
             Self::QualityDiff => "Quality Diff",
+            Self::Bench => "Bench",
         }
     }
 }
@@ -291,6 +299,10 @@ pub trait AppHost {
     fn poll_memory(&mut self) -> Option<Result<MemoryReport, String>>;
     /// Poll a cleanup preview or a previously confirmed selection.
     fn poll_clean(&mut self, request: CleanRequest<'_>) -> Option<Result<CleanUpdate, String>>;
+    /// Poll the benchmark plan or the requested run.
+    fn poll_bench(&mut self, request: BenchRequest<'_>) -> Option<BenchUpdate>;
+    /// Stop a running benchmark.
+    fn cancel_bench(&mut self);
     /// Poll the tracked branches or a comparison of two branch tips.
     fn poll_quality_diff(
         &mut self,
@@ -432,6 +444,7 @@ impl Navigation {
             Some(View::Clean) => CLEAN_SHORTCUTS,
             Some(View::Install) => install::SHORTCUTS,
             Some(View::QualityDiff) => quality_diff::SHORTCUTS,
+            Some(View::Bench) => bench::SHORTCUTS,
             Some(View::Gain) => GAIN_SHORTCUTS,
             Some(View::Cost) => COST_SHORTCUTS,
             Some(View::Discover) => discover::SHORTCUTS,
@@ -644,6 +657,7 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
             View::Clean => "tokensave tui clean --json",
             View::Install => "tokensave tui install --json",
             View::QualityDiff => "tokensave tui quality-diff --base BRANCH --json",
+            View::Bench => "tokensave tui bench --json",
             View::Gain => "tokensave tui gain --json",
             View::Cost => "tokensave tui cost --json",
             _ => "tokensave monitor --json",
@@ -674,6 +688,7 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
     let mut clean = CleanView::default();
     let mut install = InstallView::new(options.install_local);
     let mut quality = QualityDiffView::new(options.quality);
+    let mut bench = BenchView::default();
     let mut verify = VerifyView::new(options.verify_deep);
     let mut tools = ToolView::default();
     let mut gain = GainView::new(options.gain);
@@ -727,6 +742,9 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
         }
         if navigation.view() == Some(View::QualityDiff) {
             dirty |= quality.poll(|request| host.poll_quality_diff(request));
+        }
+        if navigation.view() == Some(View::Bench) {
+            dirty |= bench.poll(|request| host.poll_bench(request));
         }
         if navigation.view() == Some(View::Verify) {
             dirty |= verify.poll(|deep| host.poll_verify(deep));
@@ -789,6 +807,8 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
                         install.render(frame, content, theme);
                     } else if navigation.view() == Some(View::QualityDiff) {
                         quality.render(frame, content, theme);
+                    } else if navigation.view() == Some(View::Bench) {
+                        bench.render(frame, content, theme);
                     } else if navigation.view() == Some(View::Verify) {
                         verify.render(frame, content, theme);
                     } else if navigation.view() == Some(View::Tools) {
@@ -917,6 +937,12 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
                         if change == IndexChange::Project {
                             quality.project_changed();
                             host.cancel_quality_diff();
+                            bench.reload();
+                            host.cancel_bench();
+                        } else if change == IndexChange::Branch
+                            && bench.branch_changed(index.branch.as_deref())
+                        {
+                            host.cancel_bench();
                         }
                         navigation.open(View::Status);
                         dirty = true;
@@ -967,6 +993,14 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
                 }
                 Input::PassThrough if navigation.view() == Some(View::Clean) => {
                     dirty |= clean.handle(key);
+                }
+                Input::PassThrough if navigation.view() == Some(View::Bench) => {
+                    if bench.cancel(key) {
+                        host.cancel_bench();
+                        dirty = true;
+                    } else {
+                        dirty |= bench.handle(key);
+                    }
                 }
                 Input::PassThrough if navigation.view() == Some(View::QualityDiff) => {
                     if quality.cancel(key) {
@@ -1463,6 +1497,12 @@ mod tests {
         assert!(
             nav.help_shortcuts()
                 .any(|shortcut| shortcut.contains("limitations and settings"))
+        );
+        nav.handle(KeyEvent::new(KeyCode::Char(']'), KeyModifiers::NONE));
+        assert_eq!(nav.view(), Some(View::Bench));
+        assert!(
+            nav.help_shortcuts()
+                .any(|shortcut| shortcut.contains("Start the benchmark"))
         );
     }
 

@@ -7,6 +7,7 @@
 
 use std::fmt::Write as _;
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
@@ -47,6 +48,27 @@ pub struct AggregateReport {
 pub struct BenchReport {
     pub results: Vec<QueryResult>,
     pub aggregate: AggregateReport,
+}
+
+/// Facts about one completed query that the JSON report does not carry.
+pub struct QueryProgress<'a> {
+    /// Number of queries in the run.
+    pub total: usize,
+    /// Every completed result so far; the last entry is the new one.
+    pub completed: &'a [QueryResult],
+    pub baseline: Baseline,
+    /// Wall-clock time this machine spent on the query.
+    pub elapsed: Duration,
+}
+
+/// The baseline measurement for one query's referenced files.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Baseline {
+    pub tokens: u64,
+    /// The baseline was raised to the context size.
+    pub floor_applied: bool,
+    /// Referenced files that could not be read and count as zero tokens.
+    pub unreadable_files: usize,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -93,12 +115,60 @@ pub async fn run_bench_with_toml(
     toml_str: &str,
     opts: BenchOptions,
 ) -> Result<BenchReport> {
+    run_queries(cg, &parse_queries(toml_str)?, &opts, |_| {}).await
+}
+
+/// Parse a TOML query file into its queries.
+pub fn parse_queries(toml_str: &str) -> Result<Vec<Query>> {
     let parsed: QueryFile = toml::from_str(toml_str).map_err(|e| TokenSaveError::Config {
         message: format!("failed to parse query file as TOML: {e}"),
     })?;
+    Ok(parsed.query)
+}
 
-    let mut results = Vec::with_capacity(parsed.query.len());
-    for q in &parsed.query {
+/// Estimate the tokens an agent would spend reading every referenced file in full.
+pub fn measure_baseline(
+    project_root: &Path,
+    referenced_files: &[String],
+    context_tokens: u64,
+) -> Baseline {
+    let mut baseline = Baseline {
+        tokens: 0,
+        floor_applied: false,
+        unreadable_files: 0,
+    };
+    for path in referenced_files {
+        let full = project_root.join(path);
+        // Reading a named pipe would block.
+        let bytes = full.is_file().then(|| std::fs::read(&full).ok()).flatten();
+        if let Some(bytes) = bytes {
+            baseline.tokens += (bytes.len() / 4) as u64;
+        } else {
+            baseline.unreadable_files += 1;
+        }
+    }
+    // Safety floor: at least the context itself; prevents 100% savings when no files match.
+    if baseline.tokens < context_tokens {
+        baseline.tokens = context_tokens;
+        baseline.floor_applied = true;
+    }
+    baseline
+}
+
+/// Run parsed queries, calling `on_query` after each completed query.
+///
+/// The database calls can finish without suspending, so this yields before each
+/// query. An aborted task therefore stops after at most one query.
+pub async fn run_queries(
+    cg: &TokenSave,
+    queries: &[Query],
+    opts: &BenchOptions,
+    mut on_query: impl FnMut(QueryProgress<'_>),
+) -> Result<BenchReport> {
+    let mut results = Vec::with_capacity(queries.len());
+    for q in queries {
+        tokio::task::yield_now().await;
+        let started = Instant::now();
         let options = BuildContextOptions {
             max_nodes: opts.max_nodes,
             format: ContextFormat::Markdown,
@@ -110,17 +180,8 @@ pub async fn run_bench_with_toml(
 
         // `related_files` is the deduplicated set of files referenced by the context.
         let referenced_files = &ctx.related_files;
-        let mut baseline = 0u64;
-        for path in referenced_files {
-            let full = cg.project_root().join(path);
-            if let Ok(bytes) = std::fs::read(&full) {
-                baseline += (bytes.len() / 4) as u64;
-            }
-        }
-        // Safety floor: at least the context itself; prevents 100% savings when no files match.
-        if baseline < context_tokens {
-            baseline = context_tokens;
-        }
+        let measured = measure_baseline(cg.project_root(), referenced_files, context_tokens);
+        let baseline = measured.tokens;
 
         let savings_pct = if baseline == 0 {
             0.0
@@ -138,8 +199,23 @@ pub async fn run_bench_with_toml(
             files_referenced: referenced_files.len(),
             nodes_returned,
         });
+        on_query(QueryProgress {
+            total: queries.len(),
+            completed: &results,
+            baseline: measured,
+            elapsed: started.elapsed(),
+        });
     }
 
+    let report = BenchReport {
+        aggregate: aggregate(&results),
+        results,
+    };
+    Ok(report)
+}
+
+/// Summarize completed results.
+pub fn aggregate(results: &[QueryResult]) -> AggregateReport {
     let total_baseline: u64 = results.iter().map(|r| r.baseline_tokens).sum();
     let total_context: u64 = results.iter().map(|r| r.context_tokens).sum();
     let mean_savings_pct = if results.is_empty() {
@@ -147,17 +223,12 @@ pub async fn run_bench_with_toml(
     } else {
         results.iter().map(|r| r.savings_pct).sum::<f64>() / results.len() as f64
     };
-
-    let report = BenchReport {
-        aggregate: AggregateReport {
-            queries: results.len(),
-            total_baseline_tokens: total_baseline,
-            total_context_tokens: total_context,
-            mean_savings_pct,
-        },
-        results,
-    };
-    Ok(report)
+    AggregateReport {
+        queries: results.len(),
+        total_baseline_tokens: total_baseline,
+        total_context_tokens: total_context,
+        mean_savings_pct,
+    }
 }
 
 /// Format the report for the terminal: a fixed-width colored table.

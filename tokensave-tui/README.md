@@ -51,6 +51,7 @@ tokensave tui vuln-reachability
 tokensave tui explore
 tokensave tui install
 tokensave tui quality-diff
+tokensave tui bench
 tokensave tui list
 tokensave tui branch list
 ```
@@ -118,6 +119,9 @@ read-only inventory.
 
 Quality Diff compares code quality at two indexed branch tips. Use
 `tokensave tui quality-diff --base BRANCH --json` for a finite report.
+
+Bench runs the retrieval benchmark on request and compares runs. Use
+`tokensave tui bench --json` for a finite report.
 
 List searches registered project paths and tracked branch indexes. Select an
 on-disk index to open it in Status. Use `tokensave tui list --json` for the
