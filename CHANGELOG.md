@@ -7,8 +7,52 @@ and this project uses [maintenance-based versioning](TOKENSAVE-VERSIONING.md), n
 
 ## [Unreleased]
 
+### Added
+
+- Browse missed navigation opportunities in Ratatui with `tokensave tui discover`: recorded Claude Code turns that TokenSave queries could have served, with estimated recoverable input tokens and excluded Bash searches. Add `--json` for a finite report. (Refs #1444, #1502)
+
+## [8.0.0-rc.8] - 2026-12-23
+
+Eighth release candidate for 8.0.0, built on `tokensave-core` 0.1.11 and
+`tokensave-mcp` 0.2.10. Enable release candidates with `upgrade_prerelease = true`
+or `TOKENSAVE_UPGRADE_PRERELEASE=1` before running `tokensave upgrade`, or install
+with `cargo install tokensave --version 8.0.0-rc.8 --locked`.
+
+**Index rebuild:** this version changes the index format. The first command or
+MCP server that opens a project indexed by an earlier 8.0.0 candidate rebuilds
+its index from source, and waits until the rebuild finishes. Settings and
+recorded decisions are kept. Earlier candidates cannot open the new index.
+
+Release candidates keep their index in `.tokensave/beta/`, separate from the
+7.x index, which stays unchanged. If you come from 7.x, run `tokensave init` in
+each project. The final 8.0.0 will rebuild 7.x indexes in place.
+
+### Added
+
+- `tokensave tui` opens a terminal dashboard with an Overview and views for Monitor, Status, Projects, Branches, Doctor, Gain, Cost, Profile Report, Servers, Memory, Tools, Verify and Clean. Most views also open directly, for example `tokensave tui status` (Refs #1444).
+- `tokensave monitor` filters its Projects and Tools tables with `/` and shows usage and performance history with `H`. `tokensave monitor --json --range 7d` prints the same history (Refs #1445).
+- MCP tools `tokensave_init` and `tokensave_sync` create and refresh an index from the agent (tokensave-dev/tokensave-mcp#61), and `tokensave_verify` checks an index without changing it (tokensave-dev/tokensave-mcp#48).
+- Vue components written with the Options API expose their fields, methods and local calls (Refs #1452).
+- Rattle (`.rt`) files are indexed in the full build (Refs #1478).
+
+### Changed
+
+- Ask contributors to evaluate MCP support before adding or substantially changing a command or capability, and explain any adapter-only behavior (Refs #1443).
+
 ### Fixed
 
+- Java calls resolve through the receiver's type and its hierarchy, and calls on unindexed library types stay unresolved instead of linking to unrelated project methods. Calls in lambdas, method references, and local and anonymous classes, including those in initializers, are indexed under the right owner. A field takes precedence over a type with the same name (Refs #1437).
+- ABAP method calls and interface relationships are recovered (tokensave-dev/tokensave-core#53).
+- Extension methods, partial types and other members declared outside a type's body belong to that type (tokensave-dev/tokensave-core#94).
+- Rust calls no longer bind to a function with the same name in an inline test module (tokensave-dev/tokensave-core#113).
+- An incremental sync gives the same call targets as a full index in more cases, including C#, Swift and Go edits and equally good candidates (tokensave-dev/tokensave-core#124, tokensave-dev/tokensave-core#126).
+- Source that git tracks under `build`, `target`, `vendor`, `out` or a top-level `bin` is indexed, and skipped tracked files are explained. Built-in exclude globs move from `exclude` to the new `default_exclude` setting. Add a glob to `exclude` to keep a tracked directory out of the index (Refs #949).
+- An index that needs a rebuild after an upgrade is rebuilt even when the first open could not do it (tokensave-dev/tokensave-core#125).
+- `tokensave init` on a detached HEAD no longer records that commit as the default branch (tokensave-dev/tokensave-core#57).
+- `tokensave_search` on another project no longer writes to it, and a literal search refuses a branch that is not checked out there instead of returning another commit's text (Refs #1440, #1441). Known issue: when a session moves into another indexed project that is not one of the client's roots, a search that finds nothing there no longer unlocks one native search. A hook that blocks native searches keeps blocking that symbol. Set `TOKENSAVE_DISABLE_GREP_HOOK=1` to run the native search (Refs #1352).
+- `tokensave_callees` applies `path_include` before its candidate limit (Refs #1442).
+- Processes started by the MCP server no longer inherit its input, which could make `tokensave_init` hang on Windows (tokensave-dev/tokensave-mcp#78).
+- Preserve introductory notes and uncategorized entries when merging Unreleased into an existing release.
 - Claude Code's managed rules and SessionStart hook now use callable TokenSave MCP names. When TokenSave MCP can query the project, the rules direct Claude to start code research with TokenSave and include TokenSave guidance in requested Explore agents. The rules stay within their 1,381-byte limit. To refresh an existing installation, run `tokensave install --agent claude` (add `--local` for a project install) and start a new Claude Code session. (Refs tokensave-dev/tokensave-benchmarks#3)
 
 ## [8.0.0-rc.7] - 2026-12-18
