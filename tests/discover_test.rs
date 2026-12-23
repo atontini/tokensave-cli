@@ -199,6 +199,47 @@ async fn tui_snapshot_matches_the_discover_report_and_preserves_coverage() {
         serde_json::from_slice::<Value>(&output.stdout).unwrap()
     );
 
+    // Older databases lack the columns that later versions add. A report must
+    // read them without migrating, and must fail when the rows are unreadable.
+    let raw = libsql::Builder::new_local(&db_path).build().await.unwrap();
+    let conn = raw.connect().unwrap();
+    conn.execute_batch(
+        "DROP TABLE turns;
+         CREATE TABLE turns (message_id TEXT, timestamp INTEGER, tool_names TEXT);
+         INSERT INTO turns VALUES ('old', 1, 'Read');
+         INSERT INTO projects (path) VALUES ('relative/project');",
+    )
+    .await
+    .unwrap();
+    let legacy = snapshot();
+    assert_eq!(legacy["replaceable_turns"], 1);
+    assert_eq!(legacy["turns_with_measured_sizes"], 0);
+    let count = async |sql: &str| {
+        let mut rows = conn.query(sql, ()).await.unwrap();
+        rows.next().await.unwrap().unwrap().get::<i64>(0).unwrap()
+    };
+    assert_eq!(
+        count("SELECT COUNT(*) FROM pragma_table_info('turns')").await,
+        3
+    );
+    assert_eq!(
+        count("SELECT COUNT(*) FROM projects WHERE path = 'relative/project'").await,
+        1
+    );
+    conn.execute_batch("INSERT INTO turns VALUES ('bad', 1, x'ff')")
+        .await
+        .unwrap();
+    let output = run(&["tui", "discover", "--since", "all", "--json"]);
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("accounting database"));
+    conn.execute_batch("DROP TABLE turns").await.unwrap();
+    drop((conn, raw));
+    let db = GlobalDb::open_at(&db_path).await.expect("recreate turns");
+    assert!(seed(&db, "measured", timestamp, 1000, "Read").await);
+    assert!(seed(&db, "legacy", 1, 0, "Read").await);
+    drop(db);
+
     let output = run(&["tui", "discover", "--since", "7d", "--json"]);
     let recent: Value = serde_json::from_slice(&output.stdout).expect("recent snapshot JSON");
     assert_eq!(recent["replaceable_turns"], 1);
