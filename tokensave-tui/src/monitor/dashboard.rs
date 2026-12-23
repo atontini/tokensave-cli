@@ -343,7 +343,8 @@ impl Dashboard {
         let hint = match area.width {
             69.. => "Tab Focus  Enter Project  S Sort  / Filter  H History  ? Help  Q Quit",
             38.. => "Tab Focus  / Filter  H History  ? Help",
-            _ => "Tab Focus  ? Help  Q Quit",
+            27.. => "/ Filter  H History  ? Help",
+            _ => "? / H Tab",
         };
         frame.render_widget(Line::styled(hint, theme.muted()), main[4]);
     }
@@ -513,25 +514,25 @@ const NAME_COLUMNS: usize = 8;
 /// Format the token counts and the width of their column. A clipped number
 /// still looks valid, so counts are shortened, then replaced by a marker.
 fn count_cells(rows: &[ActivityRow<'_>], available: usize) -> (Vec<String>, usize) {
-    let longest = |cells: &[String]| cells.iter().map(String::len).max().unwrap_or(0);
-    let mut cells: Vec<_> = rows
+    let largest = rows.iter().map(|row| row.estimated_tokens_saved).max();
+    let digits = largest.unwrap_or(0).max(1).ilog10() as usize + 1;
+    let exact = digits + (digits - 1) / 3 + NAME_COLUMNS <= available;
+    let cells: Vec<_> = rows
         .iter()
-        .map(|row| format_number(row.estimated_tokens_saved))
+        .map(|row| {
+            if exact {
+                return format_number(row.estimated_tokens_saved);
+            }
+            let count = format_token_count(row.estimated_tokens_saved);
+            if count.len() <= available {
+                count
+            } else {
+                "-".to_owned()
+            }
+        })
         .collect();
-    if longest(&cells) + NAME_COLUMNS > available {
-        cells = rows
-            .iter()
-            .map(|row| {
-                let count = format_token_count(row.estimated_tokens_saved);
-                if count.len() <= available {
-                    count
-                } else {
-                    "-".to_owned()
-                }
-            })
-            .collect();
-    }
-    let width = longest(&cells).max(COUNT_HEADING.len().min(available));
+    let longest = cells.iter().map(String::len).max().unwrap_or(0);
+    let width = longest.max(COUNT_HEADING.len().min(available));
     (cells, width)
 }
 
@@ -888,7 +889,7 @@ mod tests {
         let empty = TestActivity::default();
         let screen = draw(&mut terminal, &mut dashboard, &empty, &None);
         assert!(screen.contains("No observed activity"));
-        assert!(screen.contains("Tab Focus  ? Help  Q Quit"));
+        assert!(screen.contains("/ Filter  H History  ? Help"));
     }
 
     #[test]
@@ -926,9 +927,14 @@ mod tests {
                 !counts.is_empty() || row.contains(" -"),
                 "{width}: {screen}"
             );
-            let hint = if width >= 69 { "S Sort" } else { "Tab" };
+            let hint = if width >= 69 { "S Sort" } else { "?" };
             assert!(screen.contains(hint), "{screen}");
-            assert_eq!(screen.contains("H History"), width >= 38, "{screen}");
+            let history = if width >= 27 {
+                "H History"
+            } else {
+                "? / H Tab"
+            };
+            assert!(screen.contains(history), "{width}: {screen}");
             if width >= 80 {
                 let percent = |name| {
                     let line = screen.lines().find(|line| line.contains(name)).unwrap();
