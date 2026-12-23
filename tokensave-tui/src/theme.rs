@@ -96,6 +96,11 @@ impl Theme {
         }
     }
 
+    /// The unfilled part of a share bar.
+    pub(crate) fn track(self) -> Style {
+        self.status(Color::Rgb(41, 52, 60), 237)
+    }
+
     pub(crate) fn selected(self) -> Style {
         match self {
             Self::TrueColor => self.accent().bg(Color::Rgb(41, 52, 60)),

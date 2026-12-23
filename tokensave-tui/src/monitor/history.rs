@@ -13,6 +13,8 @@ use crate::theme::Theme;
 const SECONDS_PER_HOUR: u64 = 3_600;
 const SECONDS_PER_DAY: u64 = 86_400;
 const DETAIL_MIN_ROWS: u16 = 3;
+/// Caption columns that line up both charts in the live view.
+const TREND_CAPTION_WIDTH: usize = 21;
 const SPARKLINE_LEVELS: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
 const ASCII_LEVELS: [char; 8] = ['_', '-', '~', ':', '=', '+', '*', '#'];
 
@@ -35,7 +37,7 @@ impl HistoryRange {
         }
     }
 
-    fn label(self) -> &'static str {
+    pub(super) fn label(self) -> &'static str {
         match self {
             Self::Today => "Today UTC",
             Self::Week => "7 UTC days",
@@ -297,6 +299,67 @@ impl HistoryView {
     }
 }
 
+/// Usage over time for the panel beside provider coverage.
+pub(super) fn trend_lines(history: &HistoryView, width: u16, theme: Theme) -> Vec<Line<'static>> {
+    let Some(report) = &history.report else {
+        return vec![if history.unavailable {
+            Line::styled("History unavailable", theme.error())
+        } else {
+            Line::styled("Loading history", theme.muted())
+        }];
+    };
+    let width = usize::from(width).max(1);
+    let mut lines = Vec::new();
+    let costs: Vec<_> = report
+        .buckets
+        .iter()
+        .map(|bucket| bucket.usage.estimated_cost_usd)
+        .collect();
+    let tokens: Vec<_> = report
+        .buckets
+        .iter()
+        .map(|bucket| bucket.usage.recorded_tokens.map(|count| count as f64))
+        .collect();
+    let caption_width = TREND_CAPTION_WIDTH;
+    plot(
+        &mut lines,
+        "Est. USD",
+        &costs,
+        usd,
+        (caption_width, width),
+        theme,
+    );
+    plot(
+        &mut lines,
+        "Tokens",
+        &tokens,
+        |count| format_token_count(count as u64),
+        (caption_width, width),
+        theme,
+    );
+    let freshness = if history.stale { " | Stale" } else { "" };
+    lines.push(Line::styled(
+        format!(
+            "{} from {} UTC{freshness}",
+            cadence(report.bucket_seconds),
+            utc_stamp(report.start_unix_seconds)
+        ),
+        if history.stale {
+            theme.warning()
+        } else {
+            theme.muted()
+        },
+    ));
+    lines
+}
+
+fn cadence(bucket_seconds: u64) -> String {
+    match bucket_seconds {
+        SECONDS_PER_HOUR => "1h bins".to_owned(),
+        seconds => format!("{}d bins", seconds / SECONDS_PER_DAY),
+    }
+}
+
 fn usd(value: f64) -> String {
     if value > 0.0 && value < 0.01 {
         "<$0.01".to_owned()
@@ -371,7 +434,7 @@ fn chart_lines(
             |n| format_token_count(n as u64),
         ),
     ] {
-        plot(&mut lines, label, &values, format_peak, width, theme);
+        plot(&mut lines, label, &values, format_peak, (0, width), theme);
     }
 
     lines.push(Line::raw(legend));
@@ -405,10 +468,7 @@ fn chart_lines(
         Line::raw("Historical coverage: unmeasured"),
         Line::raw("May include cumulative snapshots"),
     ]);
-    let cadence = match report.bucket_seconds {
-        SECONDS_PER_HOUR => "1h bins".to_owned(),
-        seconds => format!("{}d bins", seconds / SECONDS_PER_DAY),
-    };
+    let cadence = cadence(report.bucket_seconds);
     let freshness = if stale { "Stale since" } else { "Updated" };
     let updated = utc_stamp(report.end_unix_seconds_exclusive.saturating_sub(1));
     lines.push(Line::raw(format!("{cadence} | {freshness} {updated} UTC")));
@@ -447,7 +507,7 @@ fn plot(
     label: &str,
     values: &[Option<f64>],
     format_peak: impl Fn(f64) -> String,
-    width: usize,
+    (caption_width, width): (usize, usize),
     theme: Theme,
 ) {
     let Some(peak) = values.iter().flatten().copied().reduce(f64::max) else {
@@ -472,6 +532,7 @@ fn plot(
         })
         .collect();
     let caption = format!("{label} peak {}", format_peak(peak));
+    let caption = format!("{caption:<caption_width$}");
     if caption.len() + 2 + chart.len() <= width {
         let chart: String = chart.into_iter().collect();
         lines.push(Line::from(vec![
@@ -495,6 +556,63 @@ mod tests {
     use ratatui::style::Color;
 
     use super::*;
+
+    #[test]
+    fn the_live_trend_fits_every_range_and_lines_up_its_charts() {
+        let mut history = HistoryView::default();
+        assert_eq!(
+            trend_lines(&history, 55, Theme::Monochrome)[0].to_string(),
+            "Loading history"
+        );
+        history.unavailable = true;
+        assert_eq!(
+            trend_lines(&history, 55, Theme::Monochrome)[0].to_string(),
+            "History unavailable"
+        );
+        let bucket = |index: u64| HistoricalBucket {
+            start_unix_seconds: index * SECONDS_PER_DAY,
+            end_unix_seconds_exclusive: (index + 1) * SECONDS_PER_DAY,
+            usage: HistoricalUsage {
+                recorded_tokens: Some(index),
+                estimated_cost_usd: (index > 0).then_some(index as f64 * 50.0),
+                reported_cost_usd: None,
+            },
+        };
+        history.report = Some(HistoryReport {
+            start_unix_seconds: 0,
+            end_unix_seconds_exclusive: 30 * SECONDS_PER_DAY,
+            bucket_seconds: SECONDS_PER_DAY,
+            buckets: (0..30).map(bucket).collect(),
+            providers: Vec::new(),
+            models: Vec::new(),
+            model_count: 0,
+            tools: Vec::new(),
+            tool_count: 0,
+            performance: Vec::new(),
+        });
+        history.stale = true;
+        let lines: Vec<_> = trend_lines(&history, 55, Theme::Monochrome)
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        assert_eq!(lines.len(), 3, "{lines:?}");
+        assert!(
+            lines[0].starts_with("Est. USD peak $1450.00  ."),
+            "{lines:?}"
+        );
+        assert!(lines[1].starts_with("Tokens peak 29"), "{lines:?}");
+        assert_eq!(lines[2], "1d bins from 1970-01-01 00:00 UTC | Stale");
+        history.report.as_mut().unwrap().buckets.truncate(10);
+        let lines = trend_lines(&history, 55, Theme::Monochrome);
+        assert_eq!(lines[0].to_string().len(), lines[1].to_string().len());
+
+        // Recorded nothing: say so instead of drawing zeros.
+        history.report.as_mut().unwrap().buckets.clear();
+        assert_eq!(
+            trend_lines(&history, 55, Theme::Monochrome)[0].to_string(),
+            "Est. USD: No recorded data"
+        );
+    }
 
     #[test]
     fn lifetime_history_keeps_bounds_scope_and_all_points_in_a_compact_view() {

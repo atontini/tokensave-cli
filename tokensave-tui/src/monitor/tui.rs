@@ -132,7 +132,7 @@ impl MonitorView {
             }
             dirty = true;
         }
-        if history.open
+        if (history.open || self.dashboard.trend_visible)
             && self.history_requested.is_none_or(|(range, time)| {
                 range != history.range || time.elapsed() >= ACCOUNTING_REFRESH_INTERVAL
             })
@@ -161,5 +161,67 @@ impl MonitorView {
         activity: &mut impl Activity,
     ) -> bool {
         self.dashboard.apply_action(action, activity)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{ActivityRow, HistoryReport};
+    use ratatui::backend::TestBackend;
+
+    #[derive(Default)]
+    struct Requests(Vec<HistoryRange>);
+
+    impl Activity for Requests {
+        fn refresh(&mut self) -> io::Result<bool> {
+            Ok(false)
+        }
+        fn incomplete(&self) -> bool {
+            false
+        }
+        fn project_rows(&self) -> Vec<ActivityRow<'_>> {
+            Vec::new()
+        }
+        fn tool_rows(&self, _project: Option<&str>) -> Vec<ActivityRow<'_>> {
+            Vec::new()
+        }
+        fn reset(&mut self) {}
+        fn accounting_update(&mut self) -> Option<Option<AccountingReport>> {
+            None
+        }
+        fn request_history(&mut self, range: HistoryRange) -> bool {
+            self.0.push(range);
+            true
+        }
+        fn history_update(&mut self) -> Option<(HistoryRange, Option<HistoryReport>)> {
+            None
+        }
+    }
+
+    #[test]
+    fn the_live_chart_requests_its_range_once_and_only_when_shown() {
+        let mut view = MonitorView::default();
+        let mut activity = Requests::default();
+        let frame = |view: &mut MonitorView, activity: &mut Requests, width| {
+            view.refresh(activity);
+            Terminal::new(TestBackend::new(width, 24))
+                .unwrap()
+                .draw(|frame| view.render(frame, frame.area(), activity, Theme::Monochrome))
+                .unwrap();
+            view.refresh(activity);
+        };
+        frame(&mut view, &mut activity, 80);
+        assert!(activity.0.is_empty());
+        frame(&mut view, &mut activity, 120);
+        frame(&mut view, &mut activity, 120);
+        assert_eq!(activity.0, [HistoryRange::Today]);
+
+        // The range chosen in History applies to the live chart.
+        view.apply_action(MonitorAction::History, &mut activity);
+        view.apply_action(MonitorAction::Range, &mut activity);
+        view.apply_action(MonitorAction::Back, &mut activity);
+        frame(&mut view, &mut activity, 120);
+        assert_eq!(activity.0, [HistoryRange::Today, HistoryRange::Week]);
     }
 }
