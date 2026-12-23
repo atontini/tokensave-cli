@@ -85,7 +85,6 @@ impl VulnLoad {
             .name("tokensave-tui-vuln".to_owned())
             .spawn(move || {
                 // Declared before the runtime, whose drop waits for its lookup.
-                let _online_slot = online_slot;
                 if flag.load(Ordering::Relaxed) {
                     return;
                 }
@@ -109,6 +108,9 @@ impl VulnLoad {
                 if let Some(result) = outcome {
                     let _ = sender.send((request, result));
                 }
+                // Waits for a request that is still running.
+                drop(runtime);
+                drop(online_slot);
             })?;
         Ok(Self {
             request,
