@@ -93,11 +93,8 @@ fn unavailable() -> TokenSaveError {
 
 async fn collect(since: &str) -> Result<DiscoverReport> {
     let path = global_db_path().ok_or_else(unavailable)?;
-    if !path.try_exists()? {
-        return Ok(discover::analyze(&[]));
-    }
-    let db = GlobalDb::open_at(&path).await.ok_or_else(unavailable)?;
-    Ok(analyze(&db, since).await)
+    let rows = discover::recorded_turns(&path, metrics::parse_range(since)).await?;
+    Ok(discover::analyze(&rows))
 }
 
 /// Write the existing JSON report shape for a set of analyzed turns.
