@@ -532,10 +532,16 @@ impl VulnReachabilityView {
         };
         frame.render_widget(
             Paragraph::new(format!(
-                "Vulnerabilities | {mode} | {}",
+                "{} | {mode} | {}",
+                // Named here too, because a short terminal hides the summary.
+                if report.borrowed_index.is_some() {
+                    "NOT THIS BRANCH"
+                } else {
+                    "Vulnerabilities"
+                },
                 report.project_root
             ))
-            .style(if refresh_failed {
+            .style(if refresh_failed || report.borrowed_index.is_some() {
                 theme.warning()
             } else {
                 theme.accent()
@@ -570,6 +576,8 @@ impl VulnReachabilityView {
         let summary_height = u16::try_from(summary.line_count(body.width)).unwrap_or(u16::MAX);
         let max_summary = if body.height >= 8 {
             body.height.saturating_sub(4)
+        } else if body.height < 3 && !report.findings.is_empty() {
+            0
         } else {
             body.height / 2
         };
@@ -672,7 +680,12 @@ impl VulnReachabilityView {
                 theme.warning(),
             ),
         ]);
-        if let Some(note) = &report.note {
+        // Without advisory data, the message below the summary has the note.
+        if let Some(note) = report
+            .note
+            .as_ref()
+            .filter(|_| report.advisory_data_available)
+        {
             lines.push(Line::raw(format!("Note: {note}")));
         }
         lines
@@ -705,8 +718,11 @@ impl VulnReachabilityView {
         report: &VulnReachabilityReport,
         theme: Theme,
     ) {
-        let [heading, rows] =
-            Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(area);
+        let [heading, rows] = Layout::vertical([
+            Constraint::Length(u16::from(area.height > 1)),
+            Constraint::Min(0),
+        ])
+        .areas(area);
         frame.render_widget(
             Paragraph::new(format!(
                 "Advisory findings ({}/{})",
@@ -834,7 +850,11 @@ fn render_detail(
     scroll: Option<u16>,
 ) -> Option<u16> {
     let finding = report.findings.get(finding_index?)?;
-    let [heading, body] = Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(area);
+    let [heading, body] = Layout::vertical([
+        Constraint::Length(u16::from(area.height > 1)),
+        Constraint::Min(0),
+    ])
+    .areas(area);
     let marker = if scroll.is_some() { "> " } else { "" };
     frame.render_widget(
         Paragraph::new(format!("{marker}Evidence: {}", finding.advisory)).style(theme.accent()),
@@ -913,13 +933,13 @@ fn truncate_chars(text: &str, max_chars: usize) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
 
     use super::*;
 
-    fn sample_report(online: bool) -> VulnReachabilityReport {
+    pub(crate) fn sample_report(online: bool) -> VulnReachabilityReport {
         VulnReachabilityReport {
             project_root: "/workspace/synthetic-app".to_owned(),
             borrowed_index: None,
@@ -1327,6 +1347,11 @@ mod tests {
         let unavailable_screen = draw(&mut view, 100, 20);
         assert!(
             unavailable_screen.contains("[UNAVAILABLE] Advisory data unavailable"),
+            "{unavailable_screen}"
+        );
+        assert_eq!(
+            unavailable_screen.matches("for these versions").count(),
+            1,
             "{unavailable_screen}"
         );
         assert!(
