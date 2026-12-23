@@ -19,6 +19,7 @@ use crate::discover::{self, DiscoverReport, DiscoverView};
 use crate::doctor::{DoctorSection, DoctorView};
 use crate::explore::{self, ExplorePoll, ExploreRequest, ExploreView};
 use crate::gain::{GainFilter, GainOptions, GainReport, GainView};
+use crate::install::{self, InstallRequest, InstallUpdate, InstallView};
 use crate::memory::{MemoryReport, MemoryView};
 use crate::monitor::{self, MonitorView};
 use crate::profile_report::{ProfileReport, ProfileView};
@@ -40,7 +41,7 @@ const SECTIONS: [&str; 6] = [
     "System",
     "Settings",
 ];
-const VIEWS: [View; 17] = [
+const VIEWS: [View; 18] = [
     View::Overview,
     View::Status,
     View::Projects,
@@ -58,6 +59,7 @@ const VIEWS: [View; 17] = [
     View::Verify,
     View::Tools,
     View::Clean,
+    View::Install,
 ];
 const FOOTER: &str = "0 Dashboard  1-6 Sections  [ ] Views  ^P Commands  ? Help  Q Quit";
 const HELP_FOOTER: &str = "Up/Down Scroll  Esc Close";
@@ -201,6 +203,7 @@ pub enum View {
     Verify,
     Tools,
     Clean,
+    Install,
 }
 
 impl View {
@@ -211,7 +214,7 @@ impl View {
             Self::Monitor | Self::Gain | Self::Cost => 2,
             Self::Discover | Self::VulnReachability | Self::Explore => 3,
             Self::Doctor | Self::Servers | Self::Memory | Self::ProfileReport | Self::Verify => 4,
-            Self::Clean | Self::Tools => 5,
+            Self::Clean | Self::Tools | Self::Install => 5,
         }
     }
 
@@ -234,6 +237,7 @@ impl View {
             Self::Verify => "Verify",
             Self::Tools => "Tools",
             Self::Clean => "Clean",
+            Self::Install => "Install",
         }
     }
 }
@@ -248,6 +252,7 @@ pub struct AppOptions {
     pub discover_ranges: &'static [&'static str],
     pub discover_since: &'static str,
     pub vuln_online: bool,
+    pub install_local: bool,
 }
 
 /// Non-blocking host callbacks polled by the unified Ratatui shell.
@@ -272,6 +277,11 @@ pub trait AppHost {
     fn poll_memory(&mut self) -> Option<Result<MemoryReport, String>>;
     /// Poll a cleanup preview or a previously confirmed selection.
     fn poll_clean(&mut self, request: CleanRequest<'_>) -> Option<Result<CleanUpdate, String>>;
+    /// Poll the agent inventory or previously confirmed integration changes.
+    fn poll_install(
+        &mut self,
+        request: InstallRequest<'_>,
+    ) -> Option<Result<InstallUpdate, String>>;
     /// Poll a pending index verification.
     fn poll_verify(&mut self, deep: bool) -> Option<Result<VerifyReport, String>>;
     /// Stop a pending index verification.
@@ -399,6 +409,7 @@ impl Navigation {
             Some(View::Verify) => VERIFY_SHORTCUTS,
             Some(View::Tools) => TOOL_SHORTCUTS,
             Some(View::Clean) => CLEAN_SHORTCUTS,
+            Some(View::Install) => install::SHORTCUTS,
             Some(View::Gain) => GAIN_SHORTCUTS,
             Some(View::Cost) => COST_SHORTCUTS,
             Some(View::Discover) => discover::SHORTCUTS,
@@ -609,6 +620,7 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
             View::Verify => "tokensave tui verify --json",
             View::Tools => "tokensave tui tool --json",
             View::Clean => "tokensave tui clean --json",
+            View::Install => "tokensave tui install --json",
             View::Gain => "tokensave tui gain --json",
             View::Cost => "tokensave tui cost --json",
             _ => "tokensave monitor --json",
@@ -637,13 +649,18 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
     let mut discover = DiscoverView::new(options.discover_ranges, options.discover_since);
     let mut vuln = VulnReachabilityView::new(options.vuln_online);
     let mut clean = CleanView::default();
+    let mut install = InstallView::new(options.install_local);
     let mut verify = VerifyView::new(options.verify_deep);
     let mut tools = ToolView::default();
     let mut gain = GainView::new(options.gain);
     let mut cost = CostView::new(options.cost);
     let mut dirty = true;
 
-    while !host.is_cancelled() || clean.is_applying() || tools.is_committing() {
+    while !host.is_cancelled()
+        || clean.is_applying()
+        || tools.is_committing()
+        || install.is_applying()
+    {
         if navigation.view() == Some(View::Status) {
             dirty |= status.poll(&mut || host.poll_status());
         }
@@ -680,6 +697,9 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
         }
         if navigation.view() == Some(View::Clean) {
             dirty |= clean.poll(|request| host.poll_clean(request));
+        }
+        if navigation.view() == Some(View::Install) {
+            dirty |= install.poll(|request| host.poll_install(request));
         }
         if navigation.view() == Some(View::Verify) {
             dirty |= verify.poll(|deep| host.poll_verify(deep));
@@ -738,6 +758,8 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
                         profile.render(frame, content, theme);
                     } else if navigation.view() == Some(View::Clean) {
                         clean.render(frame, content, theme);
+                    } else if navigation.view() == Some(View::Install) {
+                        install.render(frame, content, theme);
                     } else if navigation.view() == Some(View::Verify) {
                         verify.render(frame, content, theme);
                     } else if navigation.view() == Some(View::Tools) {
@@ -768,6 +790,9 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
             Event::Resize(..) => dirty = true,
             Event::Key(key) if navigation.view() == Some(View::Clean) && clean.is_modal() => {
                 dirty |= clean.handle(key);
+            }
+            Event::Key(key) if navigation.view() == Some(View::Install) && install.is_modal() => {
+                dirty |= install.handle(key);
             }
             Event::Key(key) if navigation.view() == Some(View::Tools) && tools.captures_keys() => {
                 if tools.cancel_read(key) {
@@ -899,6 +924,9 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
                 }
                 Input::PassThrough if navigation.view() == Some(View::Clean) => {
                     dirty |= clean.handle(key);
+                }
+                Input::PassThrough if navigation.view() == Some(View::Install) => {
+                    dirty |= install.handle(key);
                 }
                 Input::PassThrough if navigation.view() == Some(View::Verify) => {
                     if verify.cancel(key) {
@@ -1374,6 +1402,21 @@ mod tests {
                 .add_modifier
                 .contains(Modifier::REVERSED)
         );
+    }
+
+    #[test]
+    fn install_cycles_in_settings_and_exposes_shortcuts() {
+        let mut nav = Navigation::new(View::Clean);
+        let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+        nav.handle(key(KeyCode::Char(']')));
+        assert_eq!(nav.view(), Some(View::Install));
+        assert!(
+            nav.help_shortcuts()
+                .any(|shortcut| shortcut.contains("Review the marked changes"))
+        );
+        nav.handle(key(KeyCode::Char('1')));
+        nav.handle(key(KeyCode::Char('6')));
+        assert_eq!(nav.view(), Some(View::Install));
     }
 
     #[test]

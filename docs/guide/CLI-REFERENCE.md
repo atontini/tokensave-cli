@@ -75,6 +75,7 @@ tokensave tui cost [--range RANGE] [--json]  # Explore local session costs and u
 tokensave tui discover [--since RANGE] [--json]  # Browse missed navigation opportunities
 tokensave tui vuln-reachability [PATH] [--online] [--json]  # Browse advisory reachability, offline by default
 tokensave tui explore [--project PATH] [--branch NAME] [QUERY] [--json]  # Browse symbols and relationships in an existing index
+tokensave tui install [--local] [--json]  # Review and change agent integrations
 tokensave tui list [--json]             # Browse registered projects and tracked branch indexes
 tokensave tui branch list [--path PATH] [--json]  # Inspect tracked branch indexes for one project
 tokensave monitor                  # Live dashboard for activity across projects
@@ -189,6 +190,40 @@ preview, with `--yes`. The finite result reports `removed` and `skipped`.
 Eligibility is checked again before removal. If the registry rejects a
 removal, the result also has `failed` and `error`, and the command exits with
 an error. Request a new preview to see what remains.
+
+Run `tokensave tui install` to open Settings → Install. It lists every
+supported agent, whether it was detected, and whether TokenSave is set up for
+it. The view starts in the global scope. Pass `--local` or press `G` to work
+on the current directory's project configuration instead.
+
+Nothing is marked at first. Space marks an install, reinstall, or removal, and
+`D` shows the files that the integration manages. Enter opens a review of
+every marked change with its scope and known paths. Only `Y` applies it, once
+every action and the backup warning have been on the screen. When the review has
+notes, you must first read to its end. Any key other than Up/Down cancels. If a
+listed file of a marked agent, the target of a link or a note changed after the
+review, nothing is applied. For OMP, only the profiles shown in the review are
+checked, because reading the active one would start OMP.
+Installing can save the previous content of a file as `FILE.bak` and replaces an
+older backup.
+
+Each change runs `tokensave install` or `tokensave uninstall` for that agent
+with its default tool permissions, and reports its own result and messages. A
+failure does not stop the remaining agents. Git hooks are not changed. If a
+command takes longer than two minutes, the view leaves it running and does not
+start the remaining changes. Some agents share a file, such as `.mcp.json` or
+`AGENTS.md` in a project. The review names the other agents whose TokenSave
+content a change can remove or replace. An install and a removal that share a
+file cannot be applied together.
+
+`tokensave tui install [--local] --json` prints a read-only inventory that
+also works without Ratatui. Each entry in `agents` has `id`, `name`,
+`detected`, `installed`, `state`, `supports_local`, `files`, `notes`, and
+`install_notes` (what an install changes besides `files`).
+`state` is `installed`, `partial`, `unknown`, `not_installed`, or
+`unsupported`. A file's `has_tokensave_content` is null when `notes` explains
+why it could not be determined, and for files with the label `written by an
+install only`, which a removal does not change.
 
 Run `tokensave tui verify [PATH]` to open System → Verify. Use Enter to inspect
 a finding and its suggested action, Escape to return, and `R` to rerun.

@@ -353,6 +353,37 @@ impl AgentIntegration for AntigravityIntegration {
         Ok(())
     }
 
+    fn install_paths(&self, ctx: &InstallContext) -> Vec<PathBuf> {
+        if ctx.is_local() || !permissions_management_enabled(&ctx.home) {
+            Vec::new()
+        } else {
+            vec![cli_settings_path(&ctx.home)]
+        }
+    }
+
+    fn install_note(&self, ctx: &InstallContext) -> Option<String> {
+        if ctx.is_local() {
+            return None;
+        }
+        let mut effects = Vec::new();
+        if permissions_management_enabled(&ctx.home) {
+            let settings = cli_settings_path(&ctx.home);
+            effects.push(format!("allows read-only tools in {}", settings.display()));
+        }
+        for legacy in [
+            legacy_ide_mcp_config_path(&ctx.home),
+            legacy_cli_plugin_path(&ctx.home),
+        ] {
+            if legacy.exists() {
+                effects.push(format!(
+                    "removes any TokenSave entry from {}, and deletes the file if nothing else is left",
+                    legacy.display()
+                ));
+            }
+        }
+        (!effects.is_empty()).then(|| format!("An install also {}.", effects.join("; ")))
+    }
+
     fn plan_uninstall(&self, ctx: &InstallContext, plan: &mut UninstallPlan) -> Result<()> {
         let mcp_path = mcp_config_path_for(ctx);
         plan.mcp(&mcp_path, &[constants::MCP_SERVERS_KEY], false);
@@ -558,6 +589,10 @@ enum ConfigReadOutcome {
 }
 
 fn inspect_mcp_config(path: &Path) -> ConfigReadOutcome {
+    // Reading a named pipe would block.
+    if path.exists() && !path.is_file() {
+        return ConfigReadOutcome::ReadError(io::Error::other("not a regular file"));
+    }
     let contents = match std::fs::read_to_string(path) {
         Ok(contents) => contents,
         Err(err) if err.kind() == io::ErrorKind::NotFound => return ConfigReadOutcome::Missing,

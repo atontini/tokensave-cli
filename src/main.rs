@@ -785,6 +785,13 @@ async fn run(cli: Cli) -> tokensave::errors::Result<()> {
         .await;
     }
 
+    if let Commands::Tui {
+        view: Some(cli::TuiView::Install { local, json: true }),
+    } = &command
+    {
+        return tokensave::install_report::write_snapshot(*local);
+    }
+
     let interactive = match &command {
         Commands::Dashboard { .. } => Some(("Dashboard", run_tui(cli::TuiView::Overview))),
         Commands::Tui { view } => {
@@ -2586,6 +2593,9 @@ fn run_tui(view: cli::TuiView) -> io::Result<()> {
                 options.query,
             );
         }
+        cli::TuiView::Install { local, .. } => {
+            return tokensave::monitor::run_app_with_install(local);
+        }
         cli::TuiView::Discover { since, .. } => {
             return tokensave::monitor::run_app_with_discover(&since);
         }
@@ -2645,6 +2655,7 @@ fn run_tui(view: cli::TuiView) -> io::Result<()> {
         cli::TuiView::Explore(_) => "tokensave tui explore --json QUERY",
         cli::TuiView::Profile { .. } => "tokensave tui profile report --json",
         cli::TuiView::Clean { .. } => "tokensave tui clean --json",
+        cli::TuiView::Install { .. } => "tokensave tui install --json",
         cli::TuiView::Gain { .. } => "tokensave tui gain --json",
         cli::TuiView::Cost { .. } => "tokensave tui cost --json",
         _ => "tokensave monitor --json",

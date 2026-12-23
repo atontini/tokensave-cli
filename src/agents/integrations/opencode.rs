@@ -19,7 +19,7 @@ pub mod hook;
 mod permissions;
 mod plugin;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde_json::json;
 
@@ -140,6 +140,27 @@ impl AgentIntegration for OpenCodeIntegration {
         crate::agent_note!("Uninstall complete. Tokensave has been removed from OpenCode.");
         crate::agent_note!("Start a new OpenCode session for changes to take effect.");
         Ok(())
+    }
+
+    fn install_paths(&self, ctx: &InstallContext) -> Vec<PathBuf> {
+        match &ctx.scope {
+            InstallScope::Global => {
+                vec![opencode_config_path(&ctx.home).with_file_name("AGENTS.md")]
+            }
+            InstallScope::Local { .. } => Vec::new(),
+        }
+    }
+
+    fn install_note(&self, ctx: &InstallContext) -> Option<String> {
+        let current = opencode_prompt_path_for(ctx);
+        // The install creates the configuration directory first, and then the
+        // rules go next to the configuration.
+        let written = match &ctx.scope {
+            InstallScope::Global => opencode_config_path(&ctx.home).with_file_name("AGENTS.md"),
+            InstallScope::Local { .. } => current.clone(),
+        };
+        (written != current)
+            .then(|| format!("An install writes its rules to {}.", written.display()))
     }
 
     fn plan_uninstall(

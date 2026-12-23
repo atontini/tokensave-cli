@@ -58,6 +58,18 @@ pub trait AgentIntegration {
         false
     }
 
+    /// Where an install writes besides the places that [`Self::plan_uninstall`]
+    /// finds now. This must not start a program or change anything.
+    fn install_note(&self, _ctx: &InstallContext) -> Option<String> {
+        None
+    }
+
+    /// Files that an install can write and [`Self::plan_uninstall`] can leave
+    /// out. Reviews name their link targets and notice when they change.
+    fn install_paths(&self, _ctx: &InstallContext) -> Vec<PathBuf> {
+        Vec::new()
+    }
+
     /// The single config file this agent rewrites on install / uninstall, if
     /// any. Returning `Some(path)` lets tests (and any future external tool)
     /// ask the integration for its own path instead of re-deriving it via

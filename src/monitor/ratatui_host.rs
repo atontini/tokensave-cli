@@ -13,8 +13,8 @@ use tokensave_tui::{
     StatusReport, View,
 };
 use tokensave_tui::{
-    CleanOutcome, CleanPreview, CleanRequest, CleanUpdate, ToolRequest, ToolUpdate, VerifyReport,
-    VulnReachabilityReport, VulnRequest,
+    CleanOutcome, CleanPreview, CleanRequest, CleanUpdate, InstallRequest, InstallUpdate,
+    ToolRequest, ToolUpdate, VerifyReport, VulnReachabilityReport, VulnRequest,
 };
 use tokio::sync::{mpsc, watch};
 
@@ -192,6 +192,7 @@ struct ReportOptions {
     vuln_online: bool,
     explore_branch: Option<String>,
     explore_query: Option<String>,
+    install_local: bool,
 }
 
 /// Open Clean with the scope provided by the CLI.
@@ -326,6 +327,23 @@ pub fn run_app_with_explore(
     )
 }
 
+/// Open Install in the global scope or for the current project.
+pub fn run_app_with_install(local: bool) -> io::Result<()> {
+    run_app_with_filters(
+        View::Install,
+        None,
+        GainFilter {
+            all: false,
+            range: crate::gain_report::DEFAULT_RANGE,
+        },
+        crate::cost_report::DEFAULT_RANGE,
+        ReportOptions {
+            install_local: local,
+            ..ReportOptions::default()
+        },
+    )
+}
+
 fn run_app_with_filters(
     view: View,
     project: Option<&str>,
@@ -361,6 +379,7 @@ fn run_app_with_filters(
             .discover_since
             .unwrap_or(crate::discover_report::DEFAULT_RANGE),
         vuln_online: report_options.vuln_online,
+        install_local: report_options.install_local,
     };
     let mut host = RatatuiHost {
         project: project.map(str::to_owned),
@@ -375,6 +394,8 @@ fn run_app_with_filters(
         memory_load: tokio::task::JoinSet::new(),
         clean_scope: report_options.clean_scope,
         clean_load: tokio::task::JoinSet::new(),
+        install_load: tokio::task::JoinSet::new(),
+        install_running: std::sync::Arc::default(),
         verify_load: tokio::task::JoinSet::new(),
         tools_all: report_options.tools_all,
         profile_options: report_options.profile,
@@ -411,6 +432,8 @@ struct RatatuiHost {
     memory_load: tokio::task::JoinSet<io::Result<crate::memory_report::MemoryReport>>,
     clean_scope: CleanScope,
     clean_load: tokio::task::JoinSet<crate::errors::Result<CleanUpdate>>,
+    install_load: tokio::task::JoinSet<crate::errors::Result<InstallUpdate>>,
+    install_running: std::sync::Arc<tokio::sync::Mutex<()>>,
     verify_load: tokio::task::JoinSet<io::Result<VerifyReport>>,
     tools_all: bool,
     profile_options: report_view::Options,
@@ -576,6 +599,43 @@ impl AppHost for RatatuiHost {
             Ok(result) => result.map_err(|error| error.to_string()),
             Err(error) => Err(format!("Cleanup task failed: {error}")),
         })
+    }
+
+    // Install only changes scope after a load has finished, so a completed
+    // result always belongs to the current request.
+    fn poll_install(
+        &mut self,
+        request: InstallRequest<'_>,
+    ) -> Option<Result<InstallUpdate, String>> {
+        use crate::install_report::presentation;
+
+        if self.install_load.is_empty() {
+            match request {
+                InstallRequest::Inventory { local } => {
+                    self.install_load.spawn_blocking(move || {
+                        presentation::inventory(local).map(InstallUpdate::Inventory)
+                    });
+                }
+                InstallRequest::Apply { project, changes } => {
+                    let project = project.map(Path::to_owned);
+                    let changes = changes.to_vec();
+                    let running = std::sync::Arc::clone(&self.install_running);
+                    self.install_load.spawn(async move {
+                        let executable = std::env::current_exe()?;
+                        let results =
+                            presentation::apply(&executable, project.as_deref(), changes, &running)
+                                .await;
+                        Ok(InstallUpdate::Applied(results))
+                    });
+                }
+            }
+        }
+        self.install_load
+            .try_join_next()
+            .map(|result| match result {
+                Ok(result) => result.map_err(|error| error.to_string()),
+                Err(error) => Err(format!("Agent integration task failed: {error}")),
+            })
     }
 
     fn poll_verify(&mut self, deep: bool) -> Option<Result<VerifyReport, String>> {

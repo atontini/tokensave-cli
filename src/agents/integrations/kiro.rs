@@ -149,6 +149,17 @@ impl AgentIntegration for KiroIntegration {
         Ok(())
     }
 
+    fn install_paths(&self, ctx: &InstallContext) -> Vec<PathBuf> {
+        vec![cli_config_path_in(&kiro_base(ctx))]
+    }
+
+    fn install_note(&self, ctx: &InstallContext) -> Option<String> {
+        Some(format!(
+            "An install can also set the default agent in {}.",
+            cli_config_path_in(&kiro_base(ctx)).display()
+        ))
+    }
+
     fn plan_uninstall(
         &self,
         ctx: &InstallContext,
@@ -163,7 +174,11 @@ impl AgentIntegration for KiroIntegration {
         );
         let agent_path = managed_agent_path_in(&base);
         if has_user_approvals(&agent_path, ctx) {
-            plan.skipped("Managed agent", "contains user-managed tool approvals");
+            plan.kept(
+                "Managed agent",
+                &agent_path,
+                crate::agents::uninstall::USER_APPROVALS,
+            );
             return Ok(());
         }
         let owned = std::fs::symlink_metadata(&agent_path).is_ok_and(|meta| meta.is_file())

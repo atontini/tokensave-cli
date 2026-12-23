@@ -11,6 +11,7 @@ mod display;
 mod doctor;
 mod explore;
 mod gain;
+mod install;
 mod memory;
 mod monitor;
 mod profile_report;
@@ -37,6 +38,10 @@ pub use explore::{
     ExploreRow, ExploreRows, ExploreUpdate,
 };
 pub use gain::{GainFilter, GainOptions, GainReport, GainRow};
+pub use install::{
+    InstallAction, InstallAgent, InstallChange, InstallFile, InstallInventory, InstallOutcome,
+    InstallRequest, InstallResult, InstallState, InstallUpdate,
+};
 pub use memory::{MemoryReport, MemoryRow};
 pub use monitor::history::{
     HistoricalBucket, HistoricalModel, HistoricalPerformance, HistoricalProvider, HistoricalTool,

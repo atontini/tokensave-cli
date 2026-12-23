@@ -123,7 +123,7 @@ impl AgentIntegration for VibeIntegration {
 
     fn has_tokensave(&self, home: &Path) -> bool {
         let config_path = vibe_config_path(home);
-        if !config_path.exists() {
+        if !config_path.is_file() {
             return false;
         }
         let contents = std::fs::read_to_string(&config_path).unwrap_or_default();
