@@ -1221,7 +1221,7 @@ pub(crate) mod tests {
             );
             view.handle(key(KeyCode::Enter));
             assert!(
-                draw(&mut view, 80, height).contains("Filter: d |"),
+                draw(&mut view, 80, height).contains("| Filter: d"),
                 "{height}"
             );
         }
