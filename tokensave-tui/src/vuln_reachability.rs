@@ -582,12 +582,11 @@ impl VulnReachabilityView {
             Paragraph::new(format!(
                 "{} | {mode} | {}",
                 // Named here too, because a short terminal hides the summary.
-                if report.borrowed_index.is_some() {
-                    "NOT THIS BRANCH"
-                } else if self.reload_error.is_some() {
-                    "CHECK FAILED, OLD REPORT"
-                } else {
-                    "Vulnerabilities"
+                match (report.borrowed_index.is_some(), self.reload_error.is_some()) {
+                    (true, true) => "NOT THIS BRANCH, CHECK FAILED",
+                    (true, false) => "NOT THIS BRANCH",
+                    (false, true) => "CHECK FAILED, OLD REPORT",
+                    (false, false) => "Vulnerabilities",
                 },
                 report.project_root
             ))
@@ -1124,11 +1123,22 @@ pub(crate) mod tests {
         clean.poll(|request| Some((request, Ok(none))));
         reload(&mut clean, Err("the index is locked".to_owned()));
         assert!(draw(&mut clean, 44, 4).contains("CHECK FAILED"));
+        if let Some(Ok(report)) = &mut clean.report {
+            report.borrowed_index = Some("main".to_owned());
+        }
+        assert!(draw(&mut clean, 44, 3).contains("NOT THIS BRANCH, CHECK FAILED"));
 
         // Cancelling a search returns to the selected finding.
         for code in [KeyCode::Char('/'), KeyCode::Char('x'), KeyCode::Esc] {
             view.handle(KeyEvent::new(code, KeyModifiers::NONE));
         }
+        assert_eq!(view.selected, 1);
+
+        // Leaving the view during a search does the same.
+        for code in [KeyCode::Char('/'), KeyCode::Char('x')] {
+            view.handle(KeyEvent::new(code, KeyModifiers::NONE));
+        }
+        view.leave();
         assert_eq!(view.selected, 1);
 
         // A successful lookup can carry a note, for example that it is not cached.

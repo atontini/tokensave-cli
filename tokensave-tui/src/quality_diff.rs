@@ -607,7 +607,8 @@ impl QualityDiffView {
         let hidden = report.findings.len() - visible.len();
         let mut shown = format!("Filter: {} | {hidden} hidden", self.filter.label());
         if matches!(self.step, Step::Search) || !self.search.is_empty() {
-            shown.push_str(&format!(" | Search: {}", self.search));
+            // First, so that a narrow terminal does not cut the typed text.
+            shown = format!("Search: {} | {shown}", self.search);
         }
         // The verdict comes first because a short terminal clips the rest. A
         // search or filter that hides findings follows it.
@@ -960,6 +961,8 @@ mod tests {
         for character in "WORSE".chars() {
             press(&mut view, KeyCode::Char(character));
         }
+        let narrow = screen(&mut view, 36, 6);
+        assert!(narrow.contains("Search: WORSE"), "{narrow}");
         press(&mut view, KeyCode::Enter);
         assert_eq!(view.visible().len(), 1);
         press(&mut view, KeyCode::Esc);
