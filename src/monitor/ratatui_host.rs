@@ -14,6 +14,7 @@ use tokensave_tui::{
 };
 use tokensave_tui::{
     CleanOutcome, CleanPreview, CleanRequest, CleanUpdate, ToolRequest, ToolUpdate, VerifyReport,
+    VulnReachabilityReport, VulnRequest,
 };
 use tokio::sync::{mpsc, watch};
 
@@ -53,6 +54,78 @@ impl DoctorLoad {
 }
 
 impl Drop for DoctorLoad {
+    fn drop(&mut self) {
+        self.cancelled.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Background worker for vulnerability reachability checks. A detached thread
+/// owns the runtime, so a running OSV request cannot delay TUI exit. Dropping
+/// the load cancels it: no further request is sent and its result is discarded.
+struct VulnLoad {
+    request: VulnRequest,
+    cancelled: Arc<AtomicBool>,
+    _cancel: tokio::sync::oneshot::Sender<()>,
+    receiver: std_mpsc::Receiver<(VulnRequest, crate::errors::Result<VulnReachabilityReport>)>,
+}
+
+impl VulnLoad {
+    /// The thread holds `online_slot` until its last request has ended, also
+    /// when the check was cancelled.
+    fn spawn(
+        request: VulnRequest,
+        project: Option<String>,
+        online_slot: Option<Arc<()>>,
+    ) -> io::Result<Self> {
+        let (cancel, cancel_rx) = tokio::sync::oneshot::channel();
+        let (sender, receiver) = std_mpsc::sync_channel(1);
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&cancelled);
+        std::thread::Builder::new()
+            .name("tokensave-tui-vuln".to_owned())
+            .spawn(move || {
+                if flag.load(Ordering::Relaxed) {
+                    return;
+                }
+                let runtime = match crate::host_services::cancellable_runtime(&flag) {
+                    Ok(runtime) => runtime,
+                    Err(error) => {
+                        let _ = sender.send((request, Err(error.into())));
+                        return;
+                    }
+                };
+                let outcome = runtime.block_on(async move {
+                    tokio::select! {
+                        biased;
+                        _ = cancel_rx => None,
+                        result = crate::vuln_reachability_report::collect_tui(
+                            project,
+                            request.online,
+                        ) => Some(result),
+                    }
+                });
+                if let Some(result) = outcome {
+                    let _ = sender.send((request, result));
+                }
+                // Waits for a request that is still running.
+                drop(runtime);
+                drop(online_slot);
+            })?;
+        Ok(Self {
+            request,
+            cancelled,
+            _cancel: cancel,
+            receiver,
+        })
+    }
+}
+
+/// A clone of `slot`, unless an earlier one is still in use.
+fn free_slot(slot: &Arc<()>) -> Option<Arc<()>> {
+    (Arc::strong_count(slot) == 1).then(|| Arc::clone(slot))
+}
+
+impl Drop for VulnLoad {
     fn drop(&mut self) {
         self.cancelled.store(true, Ordering::Relaxed);
     }
@@ -116,6 +189,7 @@ struct ReportOptions {
     tools_all: bool,
     profile: report_view::Options,
     discover_since: Option<&'static str>,
+    vuln_online: bool,
 }
 
 /// Open Clean with the scope provided by the CLI.
@@ -211,6 +285,23 @@ pub fn run_app_with_discover(since: &str) -> io::Result<()> {
     )
 }
 
+/// Open Vulnerability Reachability for the selected project and initial network mode.
+pub fn run_app_with_vuln_reachability(project: Option<&str>, online: bool) -> io::Result<()> {
+    run_app_with_filters(
+        View::VulnReachability,
+        project,
+        GainFilter {
+            all: false,
+            range: crate::gain_report::DEFAULT_RANGE,
+        },
+        crate::cost_report::DEFAULT_RANGE,
+        ReportOptions {
+            vuln_online: online,
+            ..ReportOptions::default()
+        },
+    )
+}
+
 fn run_app_with_filters(
     view: View,
     project: Option<&str>,
@@ -244,6 +335,7 @@ fn run_app_with_filters(
         discover_since: report_options
             .discover_since
             .unwrap_or(crate::discover_report::DEFAULT_RANGE),
+        vuln_online: report_options.vuln_online,
     };
     let mut host = RatatuiHost {
         project: project.map(str::to_owned),
@@ -263,6 +355,8 @@ fn run_app_with_filters(
         profile_options: report_options.profile,
         profile_load: tokio::task::JoinSet::new(),
         discover_load: tokio::task::JoinSet::new(),
+        vuln_load: None,
+        vuln_online_slot: Arc::default(),
         tool_load: tokio::task::JoinSet::new(),
         gain_load: tokio::task::JoinSet::new(),
         gain_in_flight: None,
@@ -293,6 +387,9 @@ struct RatatuiHost {
     profile_options: report_view::Options,
     profile_load: tokio::task::JoinSet<crate::errors::Result<tokensave_tui::ProfileReport>>,
     discover_load: tokio::task::JoinSet<crate::errors::Result<tokensave_tui::DiscoverReport>>,
+    vuln_load: Option<VulnLoad>,
+    /// Cloned by the one online check that may run at a time.
+    vuln_online_slot: Arc<()>,
     tool_load: tokio::task::JoinSet<crate::errors::Result<ToolUpdate>>,
     gain_load: tokio::task::JoinSet<crate::errors::Result<crate::gain_report::GainReport>>,
     gain_in_flight: Option<GainFilter>,
@@ -523,6 +620,52 @@ impl AppHost for RatatuiHost {
             })
     }
 
+    fn poll_vuln_reachability(
+        &mut self,
+        request: VulnRequest,
+    ) -> Option<(VulnRequest, Result<VulnReachabilityReport, String>)> {
+        if self
+            .vuln_load
+            .as_ref()
+            .is_some_and(|load| load.request != request)
+        {
+            self.vuln_load = None;
+        }
+        if self.vuln_load.is_none() {
+            let slot = if request.online {
+                // Wait for a cancelled check without starting another thread.
+                Some(free_slot(&self.vuln_online_slot)?)
+            } else {
+                None
+            };
+            match VulnLoad::spawn(request, self.project.clone(), slot) {
+                Ok(load) => self.vuln_load = Some(load),
+                Err(error) => {
+                    return Some((
+                        request,
+                        Err(format!("Vulnerability reachability task failed: {error}")),
+                    ));
+                }
+            }
+        }
+        let result = match self.vuln_load.as_ref()?.receiver.try_recv() {
+            Ok((completed, outcome)) => {
+                Some((completed, outcome.map_err(|error| error.to_string())))
+            }
+            Err(TryRecvError::Empty) => return None,
+            Err(TryRecvError::Disconnected) => Some((
+                request,
+                Err("Vulnerability reachability task failed: worker disconnected".to_owned()),
+            )),
+        };
+        self.vuln_load = None;
+        result
+    }
+
+    fn cancel_vuln_reachability(&mut self) {
+        self.vuln_load = None;
+    }
+
     fn poll_profile(&mut self) -> Option<Result<tokensave_tui::ProfileReport, String>> {
         if self.profile_load.is_empty() {
             let options = self.profile_options.clone();
@@ -707,5 +850,22 @@ fn accounting_window(window: LocalWindow) -> AccountingWindow {
         reported_augment_subagent_cost_usd: window.reported_augment_subagent_cost_usd,
         droid_credits: window.droid_credits,
         copilot_nano_aiu: window.copilot_nano_aiu,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retries_wait_until_a_cancelled_online_check_has_ended() {
+        let slot = Arc::default();
+        let running = free_slot(&slot);
+        assert!(running.is_some());
+        for _ in 0..3 {
+            assert!(free_slot(&slot).is_none());
+        }
+        drop(running);
+        assert!(free_slot(&slot).is_some());
     }
 }

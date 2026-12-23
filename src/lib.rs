@@ -95,6 +95,7 @@ pub use tokensave_core::user_config;
 pub use tokensave_core::worktree;
 
 pub use tokensave_core::verify;
+pub mod vuln_reachability_report;
 pub use tokensave_mcp::vulnerability;
 
 /// Experimental Graphify file interchange.

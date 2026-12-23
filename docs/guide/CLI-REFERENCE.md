@@ -72,6 +72,7 @@ tokensave tui servers [--json]           # Inspect local MCP server processes an
 tokensave tui gain [--project PATH | --all] [--range RANGE] [--json]  # Explore recorded savings
 tokensave tui cost [--range RANGE] [--json]  # Explore local session costs and usage
 tokensave tui discover [--since RANGE] [--json]  # Browse missed navigation opportunities
+tokensave tui vuln-reachability [PATH] [--online] [--json]  # Browse advisory reachability, offline by default
 tokensave tui list [--json]             # Browse registered projects and tracked branch indexes
 tokensave tui branch list [--path PATH] [--json]  # Inspect tracked branch indexes for one project
 tokensave monitor                  # Live dashboard for activity across projects
@@ -237,6 +238,26 @@ initial window (default `30d`). Today and the calendar month use UTC.
 use previously recorded turns. Run `tokensave discover` to import new local
 sessions. The report shows how many replaceable turns have recorded tool-result
 sizes and estimates recoverable input tokens from those measured turns.
+
+Run `tokensave tui vuln-reachability [PATH]` to open Intelligence →
+Vulnerabilities for an indexed project. The view is offline by default and
+combines cached OSV advisory snapshots with indexed imports and calls. Pass
+`--online` to query OSV on the first load only. Inside the view, press `O` and
+confirm with `Y` to send declared dependency package names and versions to OSV
+(any other key cancels; `Y` needs a terminal large enough to show the whole
+disclosure), `R` to reload cached data offline, `F` to cycle
+verdict filters, `/` to filter by advisory or package, Enter to inspect a
+finding, and Esc to cancel a check, leave details, or clear filters. The view
+states that `unknown` is not safe and `not reachable` reflects static evidence
+only, and distinguishes unavailable advisory data from a snapshot with no
+matching advisories. When an OSV refresh fails, it says that the advisories come
+from older cached data. A lookup from the view is cached only in the index of
+the checked-out branch. If that branch borrows another index, or the project has
+no branch tracking, the view shows the result and notes that it was not cached.
+
+`tokensave tui vuln-reachability [PATH] [--online] --json` outputs the same JSON
+report as `tokensave vuln-reachability` and works without Ratatui. See
+[Dependency advisory reachability](#dependency-advisory-reachability).
 
 Run `tokensave tui gain` to open Usage → Gain. Use `T` to cycle date ranges,
 `P` to switch between the selected project and all projects, `Tab` to switch

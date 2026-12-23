@@ -28,6 +28,7 @@ use crate::terminal::TerminalSession;
 use crate::theme::Theme;
 use crate::tools::{ToolRequest, ToolUpdate, ToolView};
 use crate::verify::{VerifyReport, VerifyView};
+use crate::vuln_reachability::{self, VulnReachabilityReport, VulnReachabilityView, VulnRequest};
 
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
 const SECTIONS: [&str; 6] = [
@@ -38,7 +39,7 @@ const SECTIONS: [&str; 6] = [
     "System",
     "Settings",
 ];
-const VIEWS: [View; 15] = [
+const VIEWS: [View; 16] = [
     View::Overview,
     View::Status,
     View::Projects,
@@ -47,6 +48,7 @@ const VIEWS: [View; 15] = [
     View::Gain,
     View::Cost,
     View::Discover,
+    View::VulnReachability,
     View::Doctor,
     View::Servers,
     View::Memory,
@@ -188,6 +190,7 @@ pub enum View {
     Gain,
     Cost,
     Discover,
+    VulnReachability,
     Doctor,
     Servers,
     Memory,
@@ -203,7 +206,7 @@ impl View {
             Self::Overview | Self::Status => 0,
             Self::Projects | Self::Branches => 1,
             Self::Monitor | Self::Gain | Self::Cost => 2,
-            Self::Discover => 3,
+            Self::Discover | Self::VulnReachability => 3,
             Self::Doctor | Self::Servers | Self::Memory | Self::ProfileReport | Self::Verify => 4,
             Self::Clean | Self::Tools => 5,
         }
@@ -219,6 +222,7 @@ impl View {
             Self::Gain => "Gain",
             Self::Cost => "Cost",
             Self::Discover => "Discover",
+            Self::VulnReachability => "Vulnerabilities",
             Self::Doctor => "Doctor",
             Self::Servers => "Servers",
             Self::Memory => "Memory",
@@ -238,6 +242,7 @@ pub struct AppOptions {
     pub verify_deep: bool,
     pub discover_ranges: &'static [&'static str],
     pub discover_since: &'static str,
+    pub vuln_online: bool,
 }
 
 /// Non-blocking host callbacks polled by the unified Ratatui shell.
@@ -268,6 +273,13 @@ pub trait AppHost {
     fn cancel_verify(&mut self);
     /// Poll the missed navigation opportunities for the selected range.
     fn poll_discover(&mut self, since: &'static str) -> Option<Result<DiscoverReport, String>>;
+    /// Poll dependency vulnerability reachability for the active request.
+    fn poll_vuln_reachability(
+        &mut self,
+        request: VulnRequest,
+    ) -> Option<(VulnRequest, Result<VulnReachabilityReport, String>)>;
+    /// Cancel an in-flight vulnerability reachability check.
+    fn cancel_vuln_reachability(&mut self);
     /// Poll the recorded profiling report.
     fn poll_profile(&mut self) -> Option<Result<ProfileReport, String>>;
     /// Poll the catalog or an explicit tool invocation.
@@ -374,6 +386,7 @@ impl Navigation {
             Some(View::Gain) => GAIN_SHORTCUTS,
             Some(View::Cost) => COST_SHORTCUTS,
             Some(View::Discover) => discover::SHORTCUTS,
+            Some(View::VulnReachability) => vuln_reachability::SHORTCUTS,
             _ => &[],
         };
         HELP_SHORTCUTS.iter().chain(contextual).copied()
@@ -573,6 +586,7 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
             View::Servers => "tokensave tui servers --json",
             View::Memory => "tokensave tui memory --json",
             View::Discover => "tokensave tui discover --json",
+            View::VulnReachability => "tokensave tui vuln-reachability --json",
             View::ProfileReport => "tokensave tui profile report --json",
             View::Verify => "tokensave tui verify --json",
             View::Tools => "tokensave tui tool --json",
@@ -602,6 +616,7 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
     let mut memory = MemoryView::default();
     let mut profile = ProfileView::default();
     let mut discover = DiscoverView::new(options.discover_ranges, options.discover_since);
+    let mut vuln = VulnReachabilityView::new(options.vuln_online);
     let mut clean = CleanView::default();
     let mut verify = VerifyView::new(options.verify_deep);
     let mut tools = ToolView::default();
@@ -630,6 +645,11 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
         }
         if navigation.view() == Some(View::Discover) {
             dirty |= discover.poll(|since| host.poll_discover(since));
+        }
+        if navigation.view() == Some(View::VulnReachability) {
+            dirty |= vuln.poll(|request| host.poll_vuln_reachability(request));
+        } else if vuln.leave() {
+            host.cancel_vuln_reachability();
         }
         if navigation.view() == Some(View::ProfileReport) {
             dirty |= profile.poll(|| host.poll_profile());
@@ -686,6 +706,8 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
                         memory.render(frame, content, theme);
                     } else if navigation.view() == Some(View::Discover) {
                         discover.render(frame, content, theme);
+                    } else if navigation.view() == Some(View::VulnReachability) {
+                        vuln.render(frame, content, theme);
                     } else if navigation.view() == Some(View::ProfileReport) {
                         profile.render(frame, content, theme);
                     } else if navigation.view() == Some(View::Clean) {
@@ -728,6 +750,14 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
                 } else {
                     dirty |= tools.handle(key);
                 }
+            }
+            Event::Key(key)
+                if navigation.view() == Some(View::VulnReachability)
+                    && vuln.captures_keys()
+                    && !(key.modifiers.contains(KeyModifiers::CONTROL)
+                        && matches!(key.code, KeyCode::Char('c' | 'C'))) =>
+            {
+                dirty |= vuln.handle(key);
             }
             Event::Key(key)
                 if navigation.view() == Some(View::Monitor)
@@ -819,6 +849,14 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
                 Input::PassThrough if navigation.view() == Some(View::Discover) => {
                     dirty |= discover.handle(key);
                 }
+                Input::PassThrough if navigation.view() == Some(View::VulnReachability) => {
+                    if vuln.cancel(key) {
+                        host.cancel_vuln_reachability();
+                        dirty = true;
+                    } else {
+                        dirty |= vuln.handle(key);
+                    }
+                }
                 Input::PassThrough if navigation.view() == Some(View::ProfileReport) => {
                     dirty |= profile.handle(key);
                 }
@@ -860,6 +898,7 @@ mod tests {
 
     use super::{HELP_SHORTCUTS, Input, Navigation, Theme, View};
     use crate::projects::InventoryCounts;
+    use crate::vuln_reachability::VulnReachabilityView;
 
     #[test]
     fn dashboard_routes_to_shared_views_and_retains_its_selection() {
@@ -1061,6 +1100,44 @@ mod tests {
     }
 
     #[test]
+    fn short_shells_keep_a_finding_and_its_evidence_on_screen() {
+        let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+        let nav = Navigation::new(View::VulnReachability);
+        let mut view = VulnReachabilityView::new(false);
+        let mut report = crate::vuln_reachability::tests::sample_report(false);
+        report.borrowed_index = Some("main".to_owned());
+        assert!(view.poll(|request| Some((request, Ok(report)))));
+        let render = |view: &mut VulnReachabilityView, height| {
+            let mut terminal = Terminal::new(TestBackend::new(36, height)).unwrap();
+            terminal
+                .draw(|frame| {
+                    if let Some(area) = nav.render(frame, Theme::Monochrome) {
+                        view.render(frame, area, Theme::Monochrome);
+                    }
+                })
+                .unwrap();
+            terminal.backend().to_string()
+        };
+        for filtered in [false, true] {
+            if filtered {
+                assert!(view.handle(key(KeyCode::Char('f'))));
+            }
+            for height in [8, 9, 10] {
+                let list = render(&mut view, height);
+                assert!(list.contains("> DEMO-001"), "{height}\n{list}");
+                assert!(list.contains("NOT THIS BRANCH"), "{height}\n{list}");
+                assert!(view.handle(key(KeyCode::Enter)));
+                let details = render(&mut view, height);
+                assert!(
+                    details.contains("Advisory: DEMO-001"),
+                    "{height}\n{details}"
+                );
+                assert!(view.handle(key(KeyCode::Esc)));
+            }
+        }
+    }
+
+    #[test]
     fn doctor_remains_browsable_in_short_shell_at_36x8() {
         use crate::doctor::{CheckStatus, DoctorCheck, DoctorSection, DoctorView};
 
@@ -1237,5 +1314,37 @@ mod tests {
                 .add_modifier
                 .contains(Modifier::REVERSED)
         );
+    }
+
+    #[test]
+    fn vulnerabilities_cycles_in_intelligence_and_exposes_shortcuts() {
+        let mut nav = Navigation::new(View::Discover);
+        let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+        nav.handle(key(KeyCode::Char(']')));
+        assert_eq!(nav.view(), Some(View::VulnReachability));
+        assert!(
+            nav.help_shortcuts()
+                .any(|shortcut| shortcut.contains("OSV online"))
+        );
+        nav.handle(key(KeyCode::Char('1')));
+        nav.handle(key(KeyCode::Char('4')));
+        assert_eq!(nav.view(), Some(View::VulnReachability));
+
+        let mut terminal = Terminal::new(TestBackend::new(100, 12)).unwrap();
+        terminal
+            .draw(|frame| {
+                let area = nav.render(frame, Theme::Monochrome);
+                assert!(area.is_some());
+            })
+            .unwrap();
+        let text: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(text.contains("TokenSave / Intelligence / Vulnerabilities"));
+        assert!(text.contains("[Vulnerabilities]"));
     }
 }

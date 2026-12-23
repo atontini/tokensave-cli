@@ -30,8 +30,9 @@ While either is set, tokensave makes no request to the counter (no upload, no to
 
 ## Dependency advisory lookups
 
-`tokensave vuln-reachability` uses local cached data by default. Passing
-`--online`, or starting MCP with `TOKENSAVE_OSV_ONLINE=1`, authorizes sending
+`tokensave vuln-reachability` and `tokensave tui vuln-reachability` use local
+cached data by default. Passing `--online`, confirming a lookup with `O` and `Y`
+in the view, or starting MCP with `TOKENSAVE_OSV_ONLINE=1`, authorizes sending
 dependency ecosystems, package names and versions to OSV and fetching advisory
 records by ID. These lookups send no source code, call graph data or project
 paths. The cache lives in the project's index database.
