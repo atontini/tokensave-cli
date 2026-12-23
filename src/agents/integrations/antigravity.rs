@@ -353,6 +353,15 @@ impl AgentIntegration for AntigravityIntegration {
         Ok(())
     }
 
+    fn install_note(&self, ctx: &InstallContext) -> Option<String> {
+        (!ctx.is_local() && permissions_management_enabled(&ctx.home)).then(|| {
+            format!(
+                "An install also allows read-only tools in {}.",
+                cli_settings_path(&ctx.home).display()
+            )
+        })
+    }
+
     fn plan_uninstall(&self, ctx: &InstallContext, plan: &mut UninstallPlan) -> Result<()> {
         let mcp_path = mcp_config_path_for(ctx);
         plan.mcp(&mcp_path, &[constants::MCP_SERVERS_KEY], false);

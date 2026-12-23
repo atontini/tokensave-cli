@@ -71,7 +71,17 @@ pub(super) async fn collect(
     target: &str,
     options: &QualityOptions,
 ) -> Result<QualityReport> {
-    let mut command = Command::new(std::env::current_exe()?);
+    run(&std::env::current_exe()?, root, base, target, options).await
+}
+
+async fn run(
+    executable: &Path,
+    root: &Path,
+    base: &str,
+    target: &str,
+    options: &QualityOptions,
+) -> Result<QualityReport> {
+    let mut command = Command::new(executable);
     command
         .current_dir(root)
         .arg("quality-diff")
@@ -192,5 +202,87 @@ mod tests {
         .err()
         .unwrap();
         assert_eq!(error.to_string(), "config error: index is stale");
+    }
+
+    #[test]
+    fn the_report_of_the_command_is_understood() {
+        let report = crate::quality_diff::QualityReport {
+            base: "main".to_owned(),
+            target: "HEAD".to_owned(),
+            base_commit: "a".to_owned(),
+            target_commit: "b".to_owned(),
+            baseline: "branch_tips".to_owned(),
+            complete: true,
+            summary: std::collections::BTreeMap::new(),
+            findings: vec![crate::quality_diff::Finding {
+                code: "Q".to_owned(),
+                category: "c".to_owned(),
+                severity: "warning".to_owned(),
+                identity: "i".to_owned(),
+                file: "a.rs".to_owned(),
+                symbol: Some("a::b".to_owned()),
+                line: Some(3),
+                base_value: Some(1),
+                target_value: Some(4),
+                status: "worsened".to_owned(),
+                confidence: "high".to_owned(),
+                explanation: "e".to_owned(),
+            }],
+            limitations: vec!["tip to tip".to_owned()],
+        };
+        let decoded = decode(&serde_json::to_vec(&report).unwrap(), Some(0)).unwrap();
+        let finding = &decoded.findings[0];
+        assert!(finding.status == QualityStatus::Worsened);
+        assert_eq!(finding.symbol.as_deref(), Some("a::b"));
+        assert_eq!(finding.line, Some(3));
+        assert_eq!(
+            (finding.base_value, finding.target_value),
+            (Some(1), Some(4))
+        );
+        assert_eq!(decoded.limitations, ["tip to tip"]);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn dropping_a_comparison_stops_its_process() {
+        use std::os::unix::fs::PermissionsExt as _;
+        use std::time::Duration;
+
+        let directory = tempfile::tempdir().unwrap();
+        let program = directory.path().join("fake-tokensave");
+        // The pipe closes when the process ends, however that happens.
+        let pipe = directory.path().join("alive");
+        assert!(std::process::Command::new("mkfifo")
+            .arg(&pipe)
+            .status()
+            .unwrap()
+            .success());
+        std::fs::write(&program, "#!/bin/sh\nexec 3>alive\nexec sleep 60\n").unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let root = directory.path().to_owned();
+        let mut tasks = tokio::task::JoinSet::new();
+        tasks.spawn(async move {
+            run(&program, &root, "main", "HEAD", &QualityOptions::default())
+                .await
+                .is_ok()
+        });
+        // Opening succeeds once the child holds the other end.
+        let reader = tokio::time::timeout(
+            Duration::from_secs(20),
+            tokio::task::spawn_blocking(move || std::fs::File::open(pipe)),
+        )
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+        drop(tasks);
+        let ended = tokio::task::spawn_blocking(move || {
+            std::io::Read::read_to_end(&mut &reader, &mut Vec::new())
+        });
+        tokio::time::timeout(Duration::from_secs(20), ended)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
     }
 }

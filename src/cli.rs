@@ -1,5 +1,8 @@
 use clap::{builder::PossibleValuesParser, ArgAction, Parser, Subcommand};
 
+/// Quality comparisons check the checked-out branch by default.
+const QUALITY_DIFF_TARGET: &str = "HEAD";
+
 fn agent_value_parser() -> PossibleValuesParser {
     PossibleValuesParser::new(tokensave::agents::available_integrations())
 }
@@ -171,7 +174,7 @@ pub enum TuiView {
         #[arg(long)]
         base: Option<String>,
         /// Tracked branch to check
-        #[arg(long, default_value = "HEAD")]
+        #[arg(long, default_value = QUALITY_DIFF_TARGET)]
         target: String,
         /// Print the same finite report as `tokensave quality-diff --json`
         #[arg(long, requires = "base")]
@@ -1013,7 +1016,7 @@ pub enum Commands {
     QualityDiff {
         #[arg(long)]
         base: String,
-        #[arg(long, default_value = "HEAD")]
+        #[arg(long, default_value = QUALITY_DIFF_TARGET)]
         target: String,
         #[arg(long)]
         json: bool,

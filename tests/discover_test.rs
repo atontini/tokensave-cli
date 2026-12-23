@@ -226,13 +226,23 @@ async fn tui_snapshot_matches_the_discover_report_and_preserves_coverage() {
         count("SELECT COUNT(*) FROM projects WHERE path = 'relative/project'").await,
         1
     );
-    conn.execute_batch("INSERT INTO turns VALUES ('bad', 1, x'ff')")
+    for invalid in ["x'ff'", "CAST(x'ff' AS TEXT)", "NULL"] {
+        conn.execute_batch(&format!(
+            "DELETE FROM turns; INSERT INTO turns VALUES ('empty', 1, ''), ('bad', 1, {invalid})"
+        ))
         .await
         .unwrap();
-    let output = run(&["tui", "discover", "--since", "all", "--json"]);
-    assert!(!output.status.success());
-    assert!(output.stdout.is_empty());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("accounting database"));
+        let output = run(&["tui", "discover", "--since", "all", "--json"]);
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{invalid}");
+        assert!(output.stdout.is_empty(), "{invalid}");
+        assert!(error.contains("accounting database"), "{invalid}: {error}");
+        assert!(!error.contains("panicked"), "{invalid}: {error}");
+    }
+    conn.execute_batch("DELETE FROM turns WHERE message_id = 'bad'")
+        .await
+        .unwrap();
+    assert_eq!(snapshot()["total_turns"], 1);
     conn.execute_batch("DROP TABLE turns").await.unwrap();
     drop((conn, raw));
     let db = GlobalDb::open_at(&db_path).await.expect("recreate turns");

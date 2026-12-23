@@ -36,6 +36,8 @@ impl Fixture {
             "COPILOT_HOME",
             "GROK_HOME",
             "KIMI_CONFIG_DIR",
+            "KIRO_HOME",
+            "LOCALAPPDATA",
             "OPENCODE_CONFIG",
             "PI_CODING_AGENT_DIR",
             "TOKENSAVE_USER_CONFIG_DIR",
@@ -199,6 +201,51 @@ fn inventory_follows_installs_and_removals_in_each_scope() {
     }
 }
 
+#[test]
+fn every_file_an_install_writes_is_announced() {
+    let mut missing = Vec::new();
+    for local in [false, true] {
+        for integration in tokensave::agents::all_integrations() {
+            let id = integration.id();
+            if local && !integration.supports_local() {
+                continue;
+            }
+            let fixture = Fixture::new();
+            let before = fixture.files();
+            let report = fixture.inventory(local);
+            let entry = agent(&report, id);
+            let mut install = vec!["install", "--agent", id, "--git-hook", "no"];
+            install.extend(local.then_some("--local"));
+            if !fixture.run(&install).status.success() {
+                assert_eq!(id, "omp");
+                assert!(notes(entry).contains("omp config path"));
+                continue;
+            }
+            for (path, contents) in fixture.files() {
+                let own_state = path.starts_with(fixture.home.join(".tokensave"));
+                if own_state || before.get(&path) == Some(&contents) {
+                    continue;
+                }
+                let name = path.to_str().expect("fixture path");
+                let listed = entry["files"]
+                    .as_array()
+                    .expect("files")
+                    .iter()
+                    .any(|file| file["path"] == name);
+                let noted = entry["notes"]
+                    .as_array()
+                    .expect("notes")
+                    .iter()
+                    .any(|note| note.as_str().expect("note").contains(name));
+                if !listed && !noted {
+                    missing.push(format!("{id} local={local}: {name}"));
+                }
+            }
+        }
+    }
+    assert!(missing.is_empty(), "{missing:#?}");
+}
+
 fn notes(entry: &Value) -> String {
     entry["notes"].to_string()
 }
@@ -287,6 +334,8 @@ fn named_pipes_do_not_block_the_inventory() {
         .map(|file| PathBuf::from(file["path"].as_str().expect("path")))
         .collect();
     paths.push(fixture.project.join(".mcp.json"));
+    paths.push(fixture.home.join(".tokensave").join("config.toml"));
+    paths.push(fixture.home.join(".tokensave").join("state.toml"));
     paths.sort();
     paths.dedup();
     for path in paths {

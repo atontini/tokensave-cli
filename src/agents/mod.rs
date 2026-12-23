@@ -474,8 +474,7 @@ pub(crate) fn write_approvals_requested(permissions: &[String]) -> bool {
 /// another (#575) and tests with temporary homes stay hermetic. An absent or
 /// unreadable setting means tokensave manages approvals (the default).
 pub fn permissions_management_enabled(home: &std::path::Path) -> bool {
-    let from_config = std::fs::read_to_string(home.join(".tokensave").join("config.toml"))
-        .ok()
+    let from_config = uninstall::read_settings(&home.join(".tokensave").join("config.toml"))
         .and_then(|text| text.parse::<toml::Table>().ok())
         .and_then(|table| {
             table

@@ -192,6 +192,20 @@ async fn tui_json_matches_the_existing_command() {
         assert_eq!(actual.status.code(), expected.status.code(), "{args:?}");
         assert_eq!(actual.stdout, expected.stdout, "{args:?}");
     }
+    // A tip that moved on without its index.
+    fs::write(root.join("base.rs"), source(30)).unwrap();
+    git(root, &["add", "."]);
+    git(root, &["commit", "-m", "not indexed"]);
+    for args in [
+        &["--base", "master", "--json"][..],
+        &["--base", "master", "--json", "--allow-stale"],
+    ] {
+        let expected = cli(root, args);
+        let actual = tui(args);
+        assert_eq!(actual.status.code(), Some(2), "{args:?}");
+        assert_eq!(expected.status.code(), Some(2), "{args:?}");
+        assert_eq!(actual.stdout, expected.stdout, "{args:?}");
+    }
     // A finite report needs an explicit base.
     let output = tui(&["--json"]);
     assert_eq!(output.status.code(), Some(2));

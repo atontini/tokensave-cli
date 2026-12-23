@@ -14,6 +14,10 @@ mod constants {
     pub(super) const DETAIL_WIDTH: u16 = 92;
     pub(super) const HISTORY_LIMIT: usize = 32;
     pub(super) const QUERY_BYTES: usize = 1024;
+    /// Rows for the query, the list tabs and the key hints.
+    pub(super) const CONTROL_ROWS: u16 = 3;
+    /// Rows the header leaves for the list: one relationship.
+    pub(super) const MIN_LIST_ROWS: u16 = 3;
 }
 
 pub(crate) const SHORTCUTS: &[&str] = &[
@@ -21,15 +25,25 @@ pub(crate) const SHORTCUTS: &[&str] = &[
     "Tab / Shift+Tab  Results, Callers, Callees, Impact, Dead code",
     "Up / Down  Select a row or scroll details",
     "Enter  Inspect a result or follow a graph row",
+    "D  Read the details and the selected row in full",
     "Esc / Backspace  Return to the list or previous symbol",
     "R  Reload the index view",
 ];
+
+/// A relationship list of one symbol.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExploreRelation {
+    Callers,
+    Callees,
+    Impact,
+}
 
 /// A single background read requested by Explore.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ExploreRequest {
     Search(String),
     Focus(String),
+    Related(String, ExploreRelation),
     DeadCode,
 }
 
@@ -52,9 +66,6 @@ pub struct ExploreRow {
 pub struct ExploreDetail {
     pub title: String,
     pub lines: Vec<String>,
-    pub callers: ExploreRows<ExploreRow>,
-    pub callees: ExploreRows<ExploreRow>,
-    pub impact: ExploreRows<ExploreRow>,
     pub impact_depth: u32,
 }
 
@@ -63,6 +74,8 @@ pub struct ExploreIndex {
     pub project: String,
     pub branch: Option<String>,
     pub last_index_at: Option<u64>,
+    /// Identifies the index content; rows of different revisions must not mix.
+    pub revision: String,
     pub warnings: Vec<String>,
 }
 
@@ -73,11 +86,14 @@ pub enum ExploreUpdate {
         matches: ExploreRows<ExploreRow>,
     },
     Focus(Box<ExploreDetail>),
+    Related(ExploreRows<ExploreRow>),
     DeadCode(ExploreRows<ExploreRow>),
 }
 
-/// Distinguish an unavailable index from a failed read.
+/// Why a background read has no result.
 pub enum ExploreFailure {
+    /// The index changed after the search that the request belongs to.
+    IndexChanged,
     Unavailable(String),
     Error(String),
 }
@@ -114,6 +130,16 @@ impl Panel {
         }
     }
 
+    /// The relationship list to read, with the name of one of its rows.
+    fn relation(self) -> Option<(ExploreRelation, &'static str)> {
+        match self {
+            Self::Callers => Some((ExploreRelation::Callers, "caller")),
+            Self::Callees => Some((ExploreRelation::Callees, "callee")),
+            Self::Impact => Some((ExploreRelation::Impact, "impact")),
+            Self::Results | Self::DeadCode => None,
+        }
+    }
+
     fn cycle(self, backwards: bool) -> Self {
         let count = Self::ALL.len();
         let step = if backwards { count - 1 } else { 1 };
@@ -137,13 +163,21 @@ pub(crate) struct ExploreView {
     dead_code: Option<ExploreRows<ExploreRow>>,
     focus: Option<String>,
     detail: Option<Box<ExploreDetail>>,
+    /// The list of the current relationship panel, read when it is opened.
+    related: Option<ExploreRows<ExploreRow>>,
     failure: Option<ExploreFailure>,
     panel: Panel,
     selected: usize,
     result_selected: usize,
     history: VecDeque<HistoryEntry>,
     detail_scroll: Option<u16>,
+    /// Whether the open details include the selected row.
+    reading_row: bool,
     wide: bool,
+    /// Whether the last frame had no space for the selected row.
+    rows_hidden: bool,
+    /// Whether a sync replaced the rows the user was browsing.
+    index_changed: bool,
 }
 
 impl ExploreView {
@@ -163,6 +197,7 @@ impl ExploreView {
         self.result_selected = 0;
         self.history.clear();
         self.detail_scroll = None;
+        self.index_changed = false;
         self.set_focus(None);
     }
 
@@ -174,6 +209,7 @@ impl ExploreView {
     fn set_focus(&mut self, id: Option<String>) {
         self.focus = id;
         self.detail = None;
+        self.related = None;
         self.invalidate();
     }
 
@@ -199,10 +235,12 @@ impl ExploreView {
         if self.panel == Panel::DeadCode && self.dead_code.is_none() {
             return Some(ExploreRequest::DeadCode);
         }
+        let focus = self.focus.as_ref()?;
         if self.detail.is_none() {
-            return self.focus.clone().map(ExploreRequest::Focus);
+            return Some(ExploreRequest::Focus(focus.clone()));
         }
-        None
+        let (relation, _) = self.panel.relation().filter(|_| self.related.is_none())?;
+        Some(ExploreRequest::Related(focus.clone(), relation))
     }
 
     pub(crate) fn poll(
@@ -212,11 +250,8 @@ impl ExploreView {
         let Some(request) = self.request() else {
             return false;
         };
-        let branch = self
-            .index
-            .as_ref()
-            .and_then(|index| index.branch.as_deref());
-        let Some((generation, update)) = load(self.generation, request, branch) else {
+        let revision = self.index.as_ref().map(|index| index.revision.as_str());
+        let Some((generation, update)) = load(self.generation, request, revision) else {
             return false;
         };
         if generation != self.generation {
@@ -229,13 +264,16 @@ impl ExploreView {
                 self.matches = Some(matches);
                 self.set_focus(id);
             }
-            Ok(ExploreUpdate::Focus(detail)) => {
-                self.detail = Some(detail);
-                if let Some(rows) = self.rows() {
-                    self.selected = self.selected.min(rows.rows.len().saturating_sub(1));
-                }
+            Ok(ExploreUpdate::Focus(detail)) => self.detail = Some(detail),
+            Ok(ExploreUpdate::Related(rows)) => {
+                self.selected = self.selected.min(rows.rows.len().saturating_sub(1));
+                self.related = Some(rows);
             }
             Ok(ExploreUpdate::DeadCode(rows)) => self.dead_code = Some(rows),
+            Err(ExploreFailure::IndexChanged) => {
+                self.reload();
+                self.index_changed = true;
+            }
             Err(error) => self.failure = Some(error),
         }
         true
@@ -244,9 +282,7 @@ impl ExploreView {
     fn rows(&self) -> Option<&ExploreRows<ExploreRow>> {
         match self.panel {
             Panel::Results => self.matches.as_ref(),
-            Panel::Callers => Some(&self.detail.as_ref()?.callers),
-            Panel::Callees => Some(&self.detail.as_ref()?.callees),
-            Panel::Impact => Some(&self.detail.as_ref()?.impact),
+            Panel::Callers | Panel::Callees | Panel::Impact => self.related.as_ref(),
             Panel::DeadCode => self.dead_code.as_ref(),
         }
     }
@@ -295,6 +331,7 @@ impl ExploreView {
             KeyCode::Tab | KeyCode::BackTab if self.index.is_some() => {
                 let left = (self.panel, self.selected);
                 self.panel = self.panel.cycle(key.code == KeyCode::BackTab);
+                self.related = None;
                 self.selected = 0;
                 self.detail_scroll = None;
                 self.invalidate();
@@ -309,8 +346,22 @@ impl ExploreView {
                     }
                 }
             }
+            // The keys below act on a row that must be on screen.
+            KeyCode::Enter | KeyCode::Up | KeyCode::Down | KeyCode::Char('d' | 'D')
+                if self.rows_hidden =>
+            {
+                return false;
+            }
+            KeyCode::Char('d' | 'D') if self.detail_scroll.is_none() => {
+                if self.row().is_none() && self.focus.is_none() {
+                    return false;
+                }
+                self.detail_scroll = Some(0);
+                self.reading_row = true;
+            }
             KeyCode::Enter if self.panel == Panel::Results && self.focus.is_some() => {
                 self.detail_scroll = Some(0);
+                self.reading_row = false;
             }
             KeyCode::Enter if self.detail_scroll.is_none() => {
                 let Some(row) = self.row() else { return false };
@@ -322,6 +373,7 @@ impl ExploreView {
                 self.selected = 0;
                 self.set_focus(Some(id));
                 self.detail_scroll = (!self.wide).then_some(0);
+                self.reading_row = false;
             }
             KeyCode::Esc if self.detail_scroll.is_some() => {
                 self.detail_scroll = None;
@@ -396,12 +448,14 @@ impl ExploreView {
         } else if self.detail_scroll.is_some() {
             "Up/Down Scroll  Esc List  Backspace Previous"
         } else {
-            "/ Search  Tab Lists  Enter Open  Esc Back  R Reload"
+            "/ Search  Tab Lists  Enter Open  D Details  Esc Back  R Reload"
         };
         frame.render_widget(Paragraph::new(controls), footer);
 
         if let Some(failure) = &self.failure {
             let text = match failure {
+                // `poll` reloads instead of storing this one.
+                ExploreFailure::IndexChanged => "The index changed. Press R to reload.".into(),
                 ExploreFailure::Unavailable(reason) => format!("Index unavailable: {reason}"),
                 ExploreFailure::Error(reason) => format!("Explore error: {reason}"),
             };
@@ -414,6 +468,11 @@ impl ExploreView {
             return;
         }
 
+        self.rows_hidden = body.height == 0;
+        if self.rows_hidden {
+            frame.render_widget(Paragraph::new("Enlarge the terminal to browse"), footer);
+            return;
+        }
         self.wide = area.width >= constants::DETAIL_WIDTH;
         if self.wide {
             let [list, detail] =
@@ -431,12 +490,16 @@ impl ExploreView {
 
     fn header_height(&self, area: Rect) -> u16 {
         let Some(index) = &self.index else { return 1 };
-        let paragraph = Paragraph::new(Self::header_lines(index)).wrap(Wrap { trim: true });
+        let paragraph = Paragraph::new(self.header_lines(index)).wrap(Wrap { trim: true });
         let lines = u16::try_from(paragraph.line_count(area.width)).unwrap_or(u16::MAX);
-        lines.min(area.height.saturating_sub(4))
+        lines.min(
+            area.height
+                .saturating_sub(constants::CONTROL_ROWS + constants::MIN_LIST_ROWS),
+        )
     }
 
-    fn header_lines(index: &ExploreIndex) -> Vec<Line<'_>> {
+    /// Warnings come first, so that a short terminal cuts the identity instead.
+    fn header_lines<'a>(&self, index: &'a ExploreIndex) -> Vec<Line<'a>> {
         let date = index
             .last_index_at
             .and_then(|ts| i64::try_from(ts).ok())
@@ -452,27 +515,31 @@ impl ExploreView {
                     )
                 },
             );
-        let mut lines = vec![
-            Line::raw(format!("Project  {} | Read-only", index.project)),
-            Line::raw(format!(
-                "Index branch  {} | Last indexed  {date}",
-                index.branch.as_deref().unwrap_or("unavailable")
-            )),
-        ];
+        let mut lines = Vec::new();
+        if self.index_changed {
+            lines.push(Line::raw("The index changed, so the results were reloaded"));
+        }
         lines.extend(
             index
                 .warnings
                 .iter()
                 .map(|warning| Line::raw(format!("Warning: {warning}"))),
         );
+        lines.extend([
+            Line::raw(format!("Project  {} | Read-only", index.project)),
+            Line::raw(format!(
+                "Index branch  {} | Last indexed  {date}",
+                index.branch.as_deref().unwrap_or("unavailable")
+            )),
+        ]);
         lines
     }
 
     fn render_header(&self, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
-        let lines = self
-            .index
-            .as_ref()
-            .map_or_else(|| vec![Line::raw("Read-only graph")], Self::header_lines);
+        let lines = self.index.as_ref().map_or_else(
+            || vec![Line::raw("Read-only graph")],
+            |index| self.header_lines(index),
+        );
         frame.render_widget(
             Paragraph::new(lines)
                 .style(theme.accent())
@@ -487,6 +554,8 @@ impl ExploreView {
                 "Loading index..."
             } else if self.panel == Panel::DeadCode {
                 "Loading dead-code candidates..."
+            } else if self.detail.is_some() {
+                "Loading relationships..."
             } else if self.focus.is_some() {
                 "Loading symbol..."
             } else {
@@ -522,9 +591,25 @@ impl ExploreView {
             };
             lines.push(Line::raw(text));
         }
-        let has_edges = matches!(self.panel, Panel::Callers | Panel::Callees | Panel::Impact);
-        let row_height = if has_edges { 3 } else { 2 };
+        let row_height = if self.panel.relation().is_some() {
+            3
+        } else {
+            2
+        };
         let visible = usize::from(area.height).saturating_sub(lines.len()) / row_height;
+        if visible == 0
+            && let Some(row) = self.row()
+        {
+            // The selected row stays on screen in any height; D shows it in full.
+            let evidence = row.evidence.as_deref().unwrap_or_default();
+            lines.truncate(usize::from(area.height).saturating_sub(1));
+            lines.push(Line::styled(
+                format!("> {}  {}  {evidence}", row.title, row.location),
+                theme.selected(),
+            ));
+            frame.render_widget(Paragraph::new(lines), area);
+            return;
+        }
         let first = self.selected.saturating_sub(visible.saturating_sub(1));
         for (index, row) in rows.rows.iter().enumerate().skip(first).take(visible) {
             let current = index == self.selected;
@@ -544,40 +629,43 @@ impl ExploreView {
     }
 
     fn render_detail(&mut self, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
+        let reading = self.detail_scroll.is_some();
+        let mut lines = Vec::new();
         if self.panel == Panel::DeadCode {
-            if let Some(row) = self.row() {
-                frame.render_widget(
-                    Paragraph::new(format!(
-                        "{}\n{}\nEnter to explore candidate",
-                        row.title, row.location
-                    ))
-                    .wrap(Wrap { trim: true }),
-                    area,
-                );
+            let Some(row) = self.row() else { return };
+            lines.extend([
+                Line::raw(row.title.as_str()),
+                Line::raw(row.location.as_str()),
+            ]);
+            if !reading {
+                lines.push(Line::raw("Enter to explore candidate"));
             }
-            return;
-        }
-        let Some(detail) = &self.detail else {
-            if self.focus.is_some() {
-                frame.render_widget(Paragraph::new("Loading symbol details..."), area);
-            }
-            return;
-        };
-        let prefix = if self.detail_scroll.is_some() {
-            "> Focus"
         } else {
-            "Focus"
-        };
-        let mut lines = vec![Line::styled(
-            format!("{prefix}  {}", detail.title),
-            theme.accent(),
-        )];
-        if self.detail_scroll.is_none()
-            && let Some(evidence) = self.row().and_then(|row| row.evidence.as_deref())
-        {
-            lines.push(Line::raw(evidence));
+            let Some(detail) = &self.detail else {
+                if self.focus.is_some() {
+                    frame.render_widget(Paragraph::new("Loading symbol details..."), area);
+                }
+                return;
+            };
+            if (!reading || self.reading_row)
+                && let Some((_, name)) = self.panel.relation()
+                && let Some(row) = self.row()
+            {
+                if reading {
+                    lines.push(Line::styled(
+                        format!("Selected {name}  {}", row.title),
+                        theme.accent(),
+                    ));
+                    lines.push(Line::raw(row.location.as_str()));
+                }
+                lines.extend(row.evidence.as_deref().map(Line::raw));
+            }
+            let prefix = if reading { "> Focus" } else { "Focus" };
+            let title = Line::styled(format!("{prefix}  {}", detail.title), theme.accent());
+            // The list already names the selected row when both are on screen.
+            lines.insert(if reading { lines.len() } else { 0 }, title);
+            lines.extend(detail.lines.iter().map(|line| Line::raw(line.as_str())));
         }
-        lines.extend(detail.lines.iter().map(|line| Line::raw(line.as_str())));
         let paragraph = Paragraph::new(lines).wrap(Wrap { trim: false });
         let maximum = paragraph
             .line_count(area.width)
@@ -620,6 +708,7 @@ mod tests {
                 project: "fixture".into(),
                 branch: Some("main".into()),
                 last_index_at: Some(1),
+                revision: "one".into(),
                 warnings: vec!["Fallback index".into()],
             },
             matches: rows(items),
@@ -627,21 +716,31 @@ mod tests {
     }
 
     fn detail(id: &str) -> ExploreUpdate {
-        let caller = ExploreRow {
-            evidence: Some("calls | line 9 | heuristic".into()),
-            ..row("caller")
-        };
         ExploreUpdate::Focus(Box::new(ExploreDetail {
             title: id.into(),
             lines: vec!["Source preview".into(), format!("12  fn {id}() {{}}")],
-            callers: ExploreRows {
-                truncated: true,
-                ..rows(vec![caller])
-            },
-            callees: rows(Vec::new()),
-            impact: rows(Vec::new()),
             impact_depth: 2,
         }))
+    }
+
+    /// Answer the request for the list of `id` that the panel has just opened.
+    fn load_related(view: &mut ExploreView, id: &str, relation: ExploreRelation) {
+        let items = match relation {
+            ExploreRelation::Callers => vec![ExploreRow {
+                evidence: Some("calls | line 9 | heuristic".into()),
+                ..row("caller")
+            }],
+            _ => Vec::new(),
+        };
+        let list = ExploreRows {
+            truncated: !items.is_empty(),
+            ..rows(items)
+        };
+        load(
+            view,
+            ExploreRequest::Related(id.into(), relation),
+            ExploreUpdate::Related(list),
+        );
     }
 
     fn key(view: &mut ExploreView, code: KeyCode) {
@@ -659,7 +758,11 @@ mod tests {
     }
 
     fn draw(view: &mut ExploreView, width: u16) -> String {
-        let Ok(mut terminal) = Terminal::new(TestBackend::new(width, 20));
+        draw_at(view, width, 20)
+    }
+
+    fn draw_at(view: &mut ExploreView, width: u16, height: u16) -> String {
+        let Ok(mut terminal) = Terminal::new(TestBackend::new(width, height));
         assert!(
             terminal
                 .draw(|frame| view.render(frame, frame.area(), Theme::Monochrome))
@@ -694,6 +797,7 @@ mod tests {
         assert!(draw(&mut view, 40).contains("fn sample()"));
         key(&mut view, KeyCode::Esc);
         key(&mut view, KeyCode::Tab);
+        load_related(&mut view, "sample", ExploreRelation::Callers);
         let narrow = draw(&mut view, 40);
         assert!(narrow.contains("Truncated to 1 rows"));
         assert!(narrow.contains("calls | line 9 | heuristic"));
@@ -714,9 +818,13 @@ mod tests {
         );
         assert!(draw(&mut view, 120).contains("fn sample()"));
 
+        load_related(&mut view, "sample", ExploreRelation::Callers);
         key(&mut view, KeyCode::Tab);
+        assert!(draw(&mut view, 120).contains("Loading relationships"));
+        load_related(&mut view, "sample", ExploreRelation::Callees);
         assert!(draw(&mut view, 120).contains("No indexed relationships"));
         key(&mut view, KeyCode::Tab);
+        load_related(&mut view, "sample", ExploreRelation::Impact);
         assert!(draw(&mut view, 120).contains("Up to 2 hops"));
         key(&mut view, KeyCode::Tab);
         load(
@@ -727,6 +835,87 @@ mod tests {
         let wide = draw(&mut view, 120);
         assert!(wide.contains("Dynamic use is outside graph coverage"));
         assert!(wide.contains("> unused"));
+    }
+
+    fn view_with_callers() -> ExploreView {
+        let mut view = ExploreView::new(Some("sample".into()));
+        load(
+            &mut view,
+            ExploreRequest::Search("sample".into()),
+            matches(vec![row("sample")]),
+        );
+        load(
+            &mut view,
+            ExploreRequest::Focus("sample".into()),
+            detail("sample"),
+        );
+        key(&mut view, KeyCode::Tab);
+        load_related(&mut view, "sample", ExploreRelation::Callers);
+        view
+    }
+
+    #[test]
+    fn a_changed_index_replaces_every_cached_row() {
+        let mut view = view_with_callers();
+        key(&mut view, KeyCode::Tab);
+        assert!(view.poll(|generation, _, revision| {
+            assert_eq!(revision, Some("one"));
+            Some((generation, Err(ExploreFailure::IndexChanged)))
+        }));
+        assert!(!draw(&mut view, 120).contains("sample()"));
+        load(
+            &mut view,
+            ExploreRequest::Search("sample".into()),
+            matches(vec![row("renamed")]),
+        );
+        load(
+            &mut view,
+            ExploreRequest::Focus("renamed".into()),
+            detail("renamed"),
+        );
+        assert!(draw(&mut view, 120).contains("The index changed"));
+        key(&mut view, KeyCode::Char('r'));
+        assert!(!view.index_changed);
+    }
+
+    #[test]
+    fn a_short_terminal_shows_the_row_that_keys_act_on() {
+        for width in [120, 80, 40] {
+            let mut view = view_with_callers();
+            for height in [20, 10, 8, 7, 6, 5, 4] {
+                let screen = draw_at(&mut view, width, height);
+                assert!(screen.contains("> caller"), "{width}x{height}\n{screen}");
+            }
+            assert!(draw_at(&mut view, width, 7).contains("Fallback index"));
+            assert!(draw_at(&mut view, width, 3).contains("Enlarge the terminal"));
+            let enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+            assert!(!view.handle(enter));
+            draw_at(&mut view, width, 4);
+            assert!(view.handle(enter));
+        }
+    }
+
+    #[test]
+    fn details_and_edge_evidence_can_be_read_from_a_relationship_list() {
+        let mut view = view_with_callers();
+        for line in 0..30 {
+            if let Some(detail) = &mut view.detail {
+                detail.lines.push(format!("evidence {line}"));
+            }
+        }
+        assert!(!draw(&mut view, 120).contains("evidence 29"));
+        key(&mut view, KeyCode::Char('d'));
+        for width in [120, 80, 16, 120] {
+            let screen = draw(&mut view, width);
+            assert!(screen.contains("Selected caller"), "{screen}");
+            assert!(screen.contains("heuristic"), "{screen}");
+        }
+        for _ in 0..40 {
+            key(&mut view, KeyCode::Down);
+        }
+        assert!(draw(&mut view, 120).contains("evidence 29"));
+        key(&mut view, KeyCode::Esc);
+        assert!(draw(&mut view, 120).contains("> caller"));
     }
 
     #[test]
@@ -743,6 +932,7 @@ mod tests {
             detail("sample"),
         );
         key(&mut view, KeyCode::Tab);
+        load_related(&mut view, "sample", ExploreRelation::Callers);
         key(&mut view, KeyCode::Enter);
         load(
             &mut view,

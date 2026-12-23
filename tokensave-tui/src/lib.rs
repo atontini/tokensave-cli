@@ -26,7 +26,7 @@ mod tools;
 mod verify;
 mod vuln_reachability;
 
-pub use app::{AppHost, AppOptions, View, run_app};
+pub use app::{AppHost, AppOptions, IndexChange, View, run_app};
 pub use bench::{BenchPlan, BenchRequest, BenchRow, BenchTotals, BenchUpdate};
 pub use branches::{BranchReport, BranchRow};
 pub use clean::{CleanOutcome, CleanPreview, CleanRequest, CleanUpdate};
@@ -37,8 +37,8 @@ pub use dashboard::overview_destinations;
 pub use discover::{DiscoverExclusion, DiscoverOpportunity, DiscoverReport};
 pub use doctor::{CheckStatus, DoctorCheck, DoctorSection};
 pub use explore::{
-    ExploreDetail, ExploreFailure, ExploreIndex, ExplorePoll, ExploreRequest, ExploreRow,
-    ExploreRows, ExploreUpdate,
+    ExploreDetail, ExploreFailure, ExploreIndex, ExplorePoll, ExploreRelation, ExploreRequest,
+    ExploreRow, ExploreRows, ExploreUpdate,
 };
 pub use gain::{GainFilter, GainOptions, GainReport, GainRow};
 pub use install::{

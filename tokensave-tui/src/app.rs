@@ -268,6 +268,15 @@ pub struct AppOptions {
     pub quality: QualityOptions,
 }
 
+/// What a newly selected index changed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IndexChange {
+    Same,
+    /// Another index of the same project.
+    Branch,
+    Project,
+}
+
 /// Non-blocking host callbacks polled by the unified Ratatui shell.
 pub trait AppHost {
     type Activity: Activity;
@@ -276,8 +285,8 @@ pub trait AppHost {
     fn init_activity(&mut self) -> io::Result<Option<Self::Activity>>;
     /// Poll a pending read-only Status snapshot.
     fn poll_status(&mut self) -> Option<Result<StatusReport, String>>;
-    /// Switch the Status target and discard any obsolete load. Return whether it changed.
-    fn select_status_index(&mut self, index: &ProjectIndex) -> bool;
+    /// Switch the Status target and discard any obsolete load.
+    fn select_status_index(&mut self, index: &ProjectIndex) -> IndexChange;
     /// Poll the inventory of registered projects and their branch indexes.
     fn poll_projects(&mut self) -> Option<Result<Vec<ProjectRow>, String>>;
     /// Poll the branch inventory for the selected project, or the initial scope.
@@ -311,11 +320,15 @@ pub trait AppHost {
     /// Stop a pending index verification.
     fn cancel_verify(&mut self);
     /// Poll the current Explore request. Results carry their original generation.
+    /// Reads after a search report [`ExploreFailure::IndexChanged`] when the
+    /// index no longer has `revision`.
+    ///
+    /// [`ExploreFailure::IndexChanged`]: crate::ExploreFailure::IndexChanged
     fn poll_explore(
         &mut self,
         generation: u64,
         request: ExploreRequest,
-        served_branch: Option<&str>,
+        revision: Option<&str>,
     ) -> ExplorePoll;
     /// Poll the missed navigation opportunities for the selected range.
     fn poll_discover(&mut self, since: &'static str) -> Option<Result<DiscoverReport, String>>;
@@ -706,8 +719,9 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
             dirty |= memory.poll(Instant::now(), &mut || host.poll_memory());
         }
         if navigation.view() == Some(View::Explore) {
-            dirty |= explore
-                .poll(|generation, request, branch| host.poll_explore(generation, request, branch));
+            dirty |= explore.poll(|generation, request, revision| {
+                host.poll_explore(generation, request, revision)
+            });
         }
         if navigation.view() == Some(View::Discover) {
             dirty |= discover.poll(|since| host.poll_discover(since));
@@ -914,9 +928,13 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
                         projects.selected_target().cloned()
                     };
                     if let Some(index) = index {
-                        if host.select_status_index(&index) {
+                        let change = host.select_status_index(&index);
+                        if change != IndexChange::Same {
                             status = StatusView::for_selected_index();
                             explore.reload();
+                        }
+                        // A comparison names its own branches.
+                        if change == IndexChange::Project {
                             quality.project_changed();
                             host.cancel_quality_diff();
                             bench.reload();
@@ -1211,18 +1229,18 @@ mod tests {
         assert!(view.poll(|_| {
             Some(Ok(DiscoverReport {
                 examined: 20_000,
-                replaceable: 12_300,
-                measured: 8_100,
-                addressable: 2_400_000,
-                recoverable: 1_200_000,
+                replaceable: 45_600,
+                measured: 12_300,
+                addressable: 246_800_000,
+                recoverable: 123_400_000,
                 recoverable_fraction: 0.5,
                 opportunities: vec![DiscoverOpportunity {
                     tool: "Read",
                     suggestion: "read",
-                    turns: 12_300,
-                    measured: 8_100,
-                    addressable: 2_400_000,
-                    recoverable: 1_200_000,
+                    turns: 45_600,
+                    measured: 12_300,
+                    addressable: 246_800_000,
+                    recoverable: 123_400_000,
                 }],
                 exclusions: Vec::new(),
             }))
@@ -1239,9 +1257,12 @@ mod tests {
             let screen = terminal.backend().to_string();
             assert!(screen.contains("> Read"), "{screen}");
             if height < 10 {
-                assert!(screen.contains("8.1k/12.3k measured | ~1.2M"), "{screen}");
+                assert!(
+                    screen.contains("month 12.3k/45.6k sized ~123.4M est."),
+                    "{screen}"
+                );
             } else {
-                assert!(screen.contains("8100/12300 measured"), "{screen}");
+                assert!(screen.contains("12300/45600 measured"), "{screen}");
             }
         }
     }

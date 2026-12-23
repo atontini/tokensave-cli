@@ -10,6 +10,7 @@ use crate::theme::Theme;
 
 mod constants {
     pub(super) const DETAIL_PANEL_WIDTH: u16 = 92;
+    pub(super) const ALL_CONTROLS_WIDTH: u16 = 72;
     pub(super) const MAX_SEARCH_BYTES: usize = 256;
     pub(super) const SHORT_COMMIT: usize = 8;
     pub(super) const CHECKOUT: &str = "HEAD";
@@ -111,7 +112,8 @@ pub struct QualityReport {
 /// Initial selection and the comparison settings in use.
 pub struct QualityOptions {
     pub base: Option<String>,
-    pub target: String,
+    /// The checked-out branch if omitted.
+    pub target: Option<String>,
     pub settings: Vec<String>,
 }
 
@@ -197,7 +199,9 @@ impl QualityDiffView {
                 Step::ChooseBase
             },
             base: options.base,
-            target: options.target,
+            target: options
+                .target
+                .unwrap_or_else(|| constants::CHECKOUT.to_owned()),
             settings: options.settings,
             branches: None,
             report: None,
@@ -218,6 +222,7 @@ impl QualityDiffView {
         self.branches = None;
         self.report = None;
         self.cursor = 0;
+        self.search.clear();
         self.step = Step::ChooseBase;
     }
 
@@ -459,7 +464,7 @@ impl QualityDiffView {
                     (_, Some(Err(_))) => "R Retry  B Branches",
                     (Step::Detail(_) | Step::Notes(_), _) => "Up/Down Scroll  Esc Back",
                     (Step::Search, _) => "Enter Done  Esc Clear",
-                    _ if area.width >= 72 => {
+                    _ if area.width >= constants::ALL_CONTROLS_WIDTH => {
                         "Enter Details  F Filter  / Search  L Limits  B Branches  R Rerun"
                     }
                     _ => "Enter Open  F Filter  / Search  L Limits",
@@ -585,7 +590,8 @@ impl QualityDiffView {
         .wrap(Wrap { trim: true });
         let height = u16::try_from(summary.line_count(area.width)).unwrap_or(u16::MAX);
         let [header, content] = Layout::vertical([
-            Constraint::Length(height.min(area.height.saturating_sub(2))),
+            // The verdict stays above the findings at every height.
+            Constraint::Length(height.min(area.height.saturating_sub(2).max(1))),
             Constraint::Min(0),
         ])
         .areas(area);
@@ -602,8 +608,10 @@ impl QualityDiffView {
                 "INCOMPLETE: no findings so far. L shows why."
             } else if report.findings.is_empty() {
                 "No metric crossed its threshold on either branch."
-            } else {
+            } else if self.search.is_empty() {
                 "No findings match. F changes the filter."
+            } else {
+                "No findings match. / then Esc clears the search. F changes the filter."
             };
             frame.render_widget(Paragraph::new(text).wrap(Wrap { trim: true }), content);
             return;
@@ -737,7 +745,7 @@ mod tests {
     fn view(base: Option<&str>) -> QualityDiffView {
         QualityDiffView::new(QualityOptions {
             base: base.map(str::to_owned),
-            target: "HEAD".to_owned(),
+            target: None,
             settings: vec!["Cyclomatic complexity: 10".to_owned()],
         })
     }
@@ -919,7 +927,7 @@ mod tests {
     fn a_requested_ref_outside_the_tracked_names_stays_selected() {
         let mut view = QualityDiffView::new(QualityOptions {
             base: None,
-            target: "refs/heads/feature".to_owned(),
+            target: Some("refs/heads/feature".to_owned()),
             settings: Vec::new(),
         });
         let branches = vec!["feature".to_owned(), "main".to_owned()];
@@ -964,7 +972,23 @@ mod tests {
         let notes = screen(&mut view, 60, 8);
         assert!(notes.find("stale indexed") < notes.find("Tip-to-tip"));
         press(&mut view, KeyCode::Esc);
-        for size in [(1, 1), (10, 2), (36, 3)] {
+        for searched in [false, true] {
+            for (width, height) in [(120, 4), (120, 3), (60, 2), (36, 3)] {
+                let text = screen(&mut view, width, height);
+                assert!(text.contains("INCOMPLETE"), "{width}x{height}\n{text}");
+            }
+            if !searched {
+                press(&mut view, KeyCode::Char('/'));
+                for character in "absent".chars() {
+                    press(&mut view, KeyCode::Char(character));
+                }
+                press(&mut view, KeyCode::Enter);
+            }
+        }
+        assert!(screen(&mut view, 120, 12).contains("Esc clears the search"));
+        press(&mut view, KeyCode::Char('b'));
+        assert!(view.search.is_empty());
+        for size in [(1, 1), (10, 2)] {
             screen(&mut view, size.0, size.1);
         }
     }
