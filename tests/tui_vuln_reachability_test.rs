@@ -4,7 +4,9 @@ use std::process::{Command, Output, Stdio};
 use serde_json::{json, Value};
 use tempfile::TempDir;
 use tokensave::tokensave::{current_timestamp, TokenSave};
-use tokensave::vuln_reachability_report::{check_root, decode_report, decode_value, ParsedVerdict};
+use tokensave::vuln_reachability_report::{
+    check_root, decode_report, decode_value, open_for_view, ParsedVerdict,
+};
 
 mod constants {
     pub(super) const OSV_CACHE_KEY: &str = "osv_dependency_snapshot_v1";
@@ -319,4 +321,46 @@ fn report_decoder_rejects_missing_fields_and_unknown_verdicts() {
     let mut unknown_count_verdict = baseline;
     unknown_count_verdict["counts"] = json!({ "maybe_reachable": 1 });
     assert!(decode_value(unknown_count_verdict).is_err());
+}
+
+#[tokio::test]
+async fn an_online_view_writes_its_cache_without_branch_maintenance() {
+    let project = TempDir::new().expect("create synthetic project");
+    let root = project.path();
+    let git = |args: &[&str]| {
+        let status = Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+            .args(args)
+            .current_dir(root)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .expect("run git");
+        assert!(status.success(), "git {args:?}");
+    };
+    git(&["init", "-q", "-b", "main"]);
+    std::fs::write(root.join("lib.rs"), "pub fn answer() -> u32 { 42 }\n").expect("write source");
+    git(&["add", "lib.rs"]);
+    git(&["commit", "-q", "-m", "init"]);
+    let index = TokenSave::init(root).await.expect("init project");
+    index.index_all().await.expect("index project");
+    drop(index);
+    git(&["switch", "-q", "-c", "untracked"]);
+
+    let tracked = TokenSave::list_tracked_branches(root).expect("branch tracking");
+    let served = open_for_view(root, false).await.expect("open offline");
+    assert!(served.is_fallback());
+    drop(served);
+
+    let view = open_for_view(root, true).await.expect("open online");
+    view.db()
+        .set_metadata(constants::OSV_CACHE_KEY, "refreshed")
+        .await
+        .expect("write the advisory cache");
+    drop(view);
+    assert_eq!(TokenSave::list_tracked_branches(root), Some(tracked));
+    let cached = open_for_view(root, false).await.expect("reopen offline");
+    let value = cached.db().get_metadata(constants::OSV_CACHE_KEY).await;
+    assert_eq!(value.expect("read cache").as_deref(), Some("refreshed"));
 }

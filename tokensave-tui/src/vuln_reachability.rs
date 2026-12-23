@@ -109,6 +109,8 @@ pub struct VulnFinding {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VulnReachabilityReport {
     pub project_root: String,
+    /// Branch whose index supplied the evidence when the checkout has none.
+    pub borrowed_index: Option<String>,
     pub online: bool,
     pub advisory_data_available: bool,
     pub advisory_data_age_seconds: Option<u64>,
@@ -614,6 +616,12 @@ impl VulnReachabilityView {
             Span::styled("Advisory data: UNAVAILABLE", theme.warning())
         };
         let mut lines = Vec::new();
+        if let Some(branch) = &report.borrowed_index {
+            lines.push(Line::styled(
+                format!("NOT THIS BRANCH: evidence is from {branch}. Run tokensave sync."),
+                theme.warning(),
+            ));
+        }
         if report.refresh_failed() {
             let fallback = if report.advisory_data_available {
                 "OSV refresh failed. Showing older cached advisories."
@@ -687,9 +695,14 @@ impl VulnReachabilityView {
 
         if self.matches.is_empty() {
             frame.render_widget(
-                Paragraph::new(
-                    "No findings match the active filter. Press F to cycle verdicts or Esc to clear filters.",
-                )
+                                Paragraph::new(if report.omitted_findings > 0 {
+                    format!(
+                        "No listed findings match the active filter. {} more were omitted from this report and may match.",
+                        report.omitted_findings
+                    )
+                } else {
+                    "No findings match the active filter. Press F to cycle verdicts or Esc to clear filters.".to_owned()
+                })
                 .wrap(Wrap { trim: true }),
                 rows,
             );
@@ -885,6 +898,7 @@ mod tests {
     fn sample_report(online: bool) -> VulnReachabilityReport {
         VulnReachabilityReport {
             project_root: "/workspace/synthetic-app".to_owned(),
+            borrowed_index: None,
             online,
             advisory_data_available: true,
             advisory_data_age_seconds: Some(125),
@@ -945,6 +959,7 @@ mod tests {
     fn clean_report() -> VulnReachabilityReport {
         VulnReachabilityReport {
             project_root: "/workspace/app".to_owned(),
+            borrowed_index: None,
             online: false,
             advisory_data_available: true,
             advisory_data_age_seconds: Some(10),
@@ -1178,6 +1193,25 @@ mod tests {
         assert!(view.handle(key(KeyCode::Char('f'))));
         assert_eq!(view.matches.len(), 4);
 
+        // The index can belong to another branch, and findings can be omitted.
+        view.report
+            .as_mut()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .borrowed_index = Some("main".to_owned());
+        for (width, height) in [(160, 50), (120, 40), (100, 30), (80, 24), (36, 8), (36, 6)] {
+            let screen = draw(&mut view, width, height);
+            assert!(
+                screen.contains("NOT THIS BRANCH"),
+                "{width}x{height}: {screen}"
+            );
+        }
+        assert!(view.handle(key(KeyCode::Char('/'))));
+        assert!(view.handle(key(KeyCode::Char('#'))));
+        assert!(draw(&mut view, 160, 24).contains("3 more were omitted"));
+        assert!(view.handle(key(KeyCode::Esc)));
+
         // Filter by package or advisory with `/`, then clear with Esc.
         assert!(view.handle(key(KeyCode::Char('/'))));
         for ch in ['m', 'y', 's', 't', 'e', 'r', 'y'] {
@@ -1195,6 +1229,7 @@ mod tests {
         let mut view = VulnReachabilityView::new(false);
         let unavailable = VulnReachabilityReport {
             project_root: "/workspace/app".to_owned(),
+            borrowed_index: None,
             online: false,
             advisory_data_available: false,
             advisory_data_age_seconds: None,

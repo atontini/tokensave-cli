@@ -2,6 +2,7 @@
 
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::symbols::border;
+use ratatui::widgets::Block;
 
 pub(crate) const ASCII_BORDER: border::Set<'static> = border::Set {
     top_left: "+",
@@ -48,6 +49,34 @@ impl Theme {
             // Use the terminal's default foreground and background as a pair.
             Self::Ansi16 | Self::Monochrome => Style::default(),
         }
+    }
+
+    pub(crate) fn panel(self) -> Block<'static> {
+        let block = Block::bordered()
+            .style(self.surface())
+            .border_style(self.status(Color::Rgb(57, 67, 76), 238))
+            .title_style(self.accent());
+        if matches!(self, Self::Monochrome) {
+            block.border_set(ASCII_BORDER)
+        } else {
+            block
+        }
+    }
+
+    fn surface(self) -> Style {
+        match self {
+            Self::TrueColor => Style::default().bg(Color::Rgb(23, 29, 35)),
+            Self::Ansi256 => Style::default().bg(Color::Indexed(234)),
+            Self::Ansi16 | Self::Monochrome => Style::default(),
+        }
+    }
+
+    pub(crate) fn muted(self) -> Style {
+        self.status(Color::Rgb(160, 171, 181), 249)
+    }
+
+    pub(crate) fn inactive(self) -> Style {
+        self.status(Color::Rgb(137, 147, 156), 246)
     }
 
     pub(crate) fn accent(self) -> Style {
