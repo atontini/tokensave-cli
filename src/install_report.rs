@@ -723,6 +723,26 @@ pub(crate) mod presentation {
             }
         }
 
+        #[test]
+        fn agents_that_share_project_rules_report_the_same_file() {
+            let directory = tempfile::tempdir().unwrap();
+            let project_path = directory.path().join("project");
+            std::fs::create_dir_all(&project_path).unwrap();
+            let rules = project_path.join("AGENTS.md");
+            crate::agents::rules::write_rules_block(&rules, "pi", "Use TokenSave.").unwrap();
+            let scope = InstallScope::Local { project_path };
+            let agents = collect(&directory.path().join("home"), &scope).agents;
+            for id in ["pi", "droid", "opencode"] {
+                let agent = agents.iter().find(|agent| agent.id == id).unwrap();
+                assert!(
+                    agent.files.iter().any(|file| {
+                        Path::new(&file.path) == rules && file.has_tokensave_content == Some(true)
+                    }),
+                    "{id}"
+                );
+            }
+        }
+
         #[cfg(unix)]
         #[test]
         fn a_review_is_refused_after_a_link_changed_its_target() {

@@ -10,12 +10,16 @@ use ratatui::widgets::{Paragraph, Wrap};
 
 use crate::theme::Theme;
 
+use constants::{BACKUP_NOTICE, NOTE_PREFIX};
+
 mod constants {
     pub(super) const DETAIL_PANEL_WIDTH: u16 = 92;
     /// A heading, two lines of the review and the controls.
     pub(super) const REVIEW_HEIGHT: u16 = 4;
     /// The shortest controls that name both answers.
     pub(super) const REVIEW_WIDTH: u16 = 17;
+    pub(super) const NOTE_PREFIX: &str = "  Note: ";
+    pub(super) const BACKUP_NOTICE: &str = "  The previous content of a file can be saved next to it as FILE.bak, replacing an older backup.";
 }
 
 pub(crate) const SHORTCUTS: &[&str] = &[
@@ -617,9 +621,6 @@ fn detail_lines(agent: &InstallAgent, theme: Theme) -> Vec<Line<'_>> {
     lines
 }
 
-const NOTE_PREFIX: &str = "  Note: ";
-const BACKUP_NOTICE: &str = "  The previous content of a file can be saved next to it as FILE.bak, replacing an older backup.";
-
 /// The files whose TokenSave content a removal deletes and `other` also has.
 fn shared_files<'a>(
     removed: &'a InstallAgent,
@@ -659,6 +660,48 @@ fn conflict_lines(marked: &[(&InstallAgent, InstallAction)]) -> Vec<String> {
         lines.push("Nothing was changed. Apply the removal first, then the install.".to_owned());
     }
     lines
+}
+
+/// Other agents whose TokenSave content a change can remove or replace.
+/// Agents can share a registration or a rules block, which has one owner.
+fn sharing_notes(
+    inventory: &InstallInventory,
+    marked: &[(&InstallAgent, InstallAction)],
+    agent: &InstallAgent,
+    removing: bool,
+) -> Vec<String> {
+    let mut notes = Vec::new();
+    for other in &inventory.agents {
+        let also_marked = marked.iter().any(|(marked, _)| marked.id == other.id);
+        // A removal of both is what the user asked for.
+        if other.id == agent.id || (removing && also_marked) {
+            continue;
+        }
+        for file in &agent.files {
+            let shared = other.files.iter().find(|known| known.path == file.path);
+            let Some(shared) = shared else { continue };
+            let path = &file.path;
+            if removing {
+                if file.has_tokensave_content == Some(true) {
+                    notes.push(format!(
+                        "{} uses the same file. This can also remove TokenSave from {}: {path}",
+                        other.name, other.name
+                    ));
+                }
+            } else if also_marked {
+                notes.push(format!(
+                    "{} is installed in the same file. The later install can replace the earlier one's content: {path}",
+                    other.name
+                ));
+            } else if shared.has_tokensave_content == Some(true) {
+                notes.push(format!(
+                    "{} uses the same file. This can replace or remove its TokenSave content: {path}",
+                    other.name
+                ));
+            }
+        }
+    }
+    notes
 }
 
 fn review_lines(
@@ -706,21 +749,8 @@ fn review_lines(
             .to_owned(),
         );
         lines.extend(paths);
-        if removing {
-            let kept = inventory
-                .agents
-                .iter()
-                .filter(|other| !marked.iter().any(|(marked, _)| marked.id == other.id));
-            for other in kept {
-                lines.extend(shared_files(agent, other).map(|path| {
-                    format!(
-                        "{NOTE_PREFIX}{} uses the same file. This can also remove TokenSave from {}: {path}",
-                        other.name, other.name
-                    )
-                }));
-            }
-        }
-        let mut notes: Vec<_> = agent.notes.iter().collect();
+        let sharing = sharing_notes(inventory, marked, agent, removing);
+        let mut notes: Vec<_> = sharing.iter().chain(&agent.notes).collect();
         if !removing {
             lines.push(BACKUP_NOTICE.to_owned());
             notes.extend(&agent.install_notes);
@@ -1111,6 +1141,39 @@ mod tests {
         let review = screen(&mut view, 120, 24);
         assert!(review.contains("Apply these 2 changes?"), "{review}");
         assert!(!review.contains("uses the same file"), "{review}");
+    }
+
+    #[test]
+    fn an_install_names_agents_whose_content_it_can_replace() {
+        // Beta already has content in the shared file.
+        let mut view = sharing();
+        press(&mut view, KeyCode::Char(' '));
+        press(&mut view, KeyCode::Enter);
+        assert!(!screen(&mut view, 80, 6).contains("Y Apply"));
+        let review = screen(&mut view, 140, 24);
+        let note = "Beta uses the same file. This can replace or remove its TokenSave content";
+        assert!(review.contains(note), "{review}");
+        press(&mut view, KeyCode::Esc);
+
+        // Two first installs also meet in the file.
+        if let Some(inventory) = &mut view.inventory {
+            for agent in &mut inventory.agents[..2] {
+                agent.state = InstallState::NotInstalled;
+                agent.files[0].has_tokensave_content = Some(false);
+            }
+        }
+        view.marks = vec![None; 3];
+        press(&mut view, KeyCode::Char(' '));
+        press(&mut view, KeyCode::Enter);
+        let review = screen(&mut view, 140, 24);
+        assert!(!review.contains("same file"), "{review}");
+        press(&mut view, KeyCode::Esc);
+        press(&mut view, KeyCode::Down);
+        press(&mut view, KeyCode::Char(' '));
+        press(&mut view, KeyCode::Enter);
+        let review = screen(&mut view, 140, 24);
+        assert!(review.contains("Apply these 2 changes?"), "{review}");
+        assert!(review.contains("The later install can replace"), "{review}");
     }
 
     #[test]
