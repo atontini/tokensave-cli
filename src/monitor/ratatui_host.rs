@@ -9,12 +9,13 @@ use std::sync::Arc;
 use tokensave_tui::{
     AccountingReport, AccountingWindow, Activity, ActivityRow, AppHost, AppOptions, BranchReport,
     CostOptions, CostReport, CoverageState, DoctorSection, GainFilter, GainOptions, GainReport,
-    HistoryRange, HistoryReport, MemoryReport, ProjectIndex, ProjectRow, ServerRow, SourceCoverage,
-    StatusReport, View,
+    HistoryRange, HistoryReport, IndexChange, MemoryReport, ProjectIndex, ProjectRow, ServerRow,
+    SourceCoverage, StatusReport, View,
 };
 use tokensave_tui::{
     CleanOutcome, CleanPreview, CleanRequest, CleanUpdate, InstallRequest, InstallUpdate,
-    ToolRequest, ToolUpdate, VerifyReport, VulnReachabilityReport, VulnRequest,
+    QualityRequest, QualityUpdate, ToolRequest, ToolUpdate, VerifyReport, VulnReachabilityReport,
+    VulnRequest,
 };
 use tokio::sync::{mpsc, watch};
 
@@ -193,6 +194,9 @@ struct ReportOptions {
     explore_branch: Option<String>,
     explore_query: Option<String>,
     install_local: bool,
+    quality_base: Option<String>,
+    quality_target: Option<String>,
+    quality_options: crate::quality_diff::QualityOptions,
 }
 
 /// Open Clean with the scope provided by the CLI.
@@ -327,6 +331,29 @@ pub fn run_app_with_explore(
     )
 }
 
+/// Open Quality Diff. Without a base, the view asks for both branches.
+pub fn run_app_with_quality_diff(
+    base: Option<String>,
+    target: String,
+    options: crate::quality_diff::QualityOptions,
+) -> io::Result<()> {
+    run_app_with_filters(
+        View::QualityDiff,
+        None,
+        GainFilter {
+            all: false,
+            range: crate::gain_report::DEFAULT_RANGE,
+        },
+        crate::cost_report::DEFAULT_RANGE,
+        ReportOptions {
+            quality_base: base,
+            quality_target: Some(target),
+            quality_options: options,
+            ..ReportOptions::default()
+        },
+    )
+}
+
 /// Open Install in the global scope or for the current project.
 pub fn run_app_with_install(local: bool) -> io::Result<()> {
     run_app_with_filters(
@@ -380,6 +407,11 @@ fn run_app_with_filters(
             .unwrap_or(crate::discover_report::DEFAULT_RANGE),
         vuln_online: report_options.vuln_online,
         install_local: report_options.install_local,
+        quality: tokensave_tui::QualityOptions {
+            base: report_options.quality_base,
+            target: report_options.quality_target,
+            settings: super::quality_diff::describe(&report_options.quality_options),
+        },
     };
     let mut host = RatatuiHost {
         project: project.map(str::to_owned),
@@ -395,6 +427,8 @@ fn run_app_with_filters(
         clean_scope: report_options.clean_scope,
         clean_load: tokio::task::JoinSet::new(),
         install_load: tokio::task::JoinSet::new(),
+        quality_options: report_options.quality_options,
+        quality_load: tokio::task::JoinSet::new(),
         install_running: std::sync::Arc::default(),
         verify_load: tokio::task::JoinSet::new(),
         tools_all: report_options.tools_all,
@@ -433,6 +467,8 @@ struct RatatuiHost {
     clean_scope: CleanScope,
     clean_load: tokio::task::JoinSet<crate::errors::Result<CleanUpdate>>,
     install_load: tokio::task::JoinSet<crate::errors::Result<InstallUpdate>>,
+    quality_options: crate::quality_diff::QualityOptions,
+    quality_load: tokio::task::JoinSet<crate::errors::Result<QualityUpdate>>,
     install_running: std::sync::Arc<tokio::sync::Mutex<()>>,
     verify_load: tokio::task::JoinSet<io::Result<VerifyReport>>,
     tools_all: bool,
@@ -453,6 +489,30 @@ struct RatatuiHost {
     gain_in_flight: Option<GainFilter>,
     cost_load: tokio::task::JoinSet<crate::errors::Result<crate::cost_report::CostReport>>,
     cost_in_flight: Option<&'static str>,
+}
+
+impl RatatuiHost {
+    /// The project whose branches Quality Diff compares.
+    fn quality_root(&self) -> PathBuf {
+        self.status_index.as_ref().map_or_else(
+            || crate::config::resolve_path_with_discovery(self.project.clone()),
+            |index| index.path.clone(),
+        )
+    }
+}
+
+/// Whether a newly selected index belongs to the project already open.
+fn index_change(previous: &Path, selected: &Path) -> IndexChange {
+    let same_project = previous == selected
+        || matches!(
+            (previous.canonicalize(), selected.canonicalize()),
+            (Ok(previous), Ok(selected)) if previous == selected
+        );
+    if same_project {
+        IndexChange::Branch
+    } else {
+        IndexChange::Project
+    }
 }
 
 impl AppHost for RatatuiHost {
@@ -484,13 +544,14 @@ impl AppHost for RatatuiHost {
         })
     }
 
-    fn select_status_index(&mut self, index: &ProjectIndex) -> bool {
+    fn select_status_index(&mut self, index: &ProjectIndex) -> IndexChange {
         if self.status_index.as_ref() == Some(index) {
-            return false;
+            return IndexChange::Same;
         }
+        let previous = self.quality_root();
         self.status_load = tokio::task::JoinSet::new();
         self.status_index = Some(index.clone());
-        true
+        index_change(&previous, &index.path)
     }
 
     fn poll_projects(&mut self) -> Option<Result<Vec<ProjectRow>, String>> {
@@ -599,6 +660,47 @@ impl AppHost for RatatuiHost {
             Ok(result) => result.map_err(|error| error.to_string()),
             Err(error) => Err(format!("Cleanup task failed: {error}")),
         })
+    }
+
+    fn poll_quality_diff(
+        &mut self,
+        request: QualityRequest<'_>,
+    ) -> Option<Result<QualityUpdate, String>> {
+        if self.quality_load.is_empty() {
+            let root = self.quality_root();
+            match request {
+                QualityRequest::Branches => {
+                    self.quality_load.spawn_blocking(move || {
+                        let branches = crate::branches_report::collect_project(&root)?;
+                        Ok(QualityUpdate::Branches {
+                            project: root.display().to_string(),
+                            branches: branches.into_quality(),
+                        })
+                    });
+                }
+                QualityRequest::Compare { base, target } => {
+                    let base = base.to_owned();
+                    let target = target.to_owned();
+                    let options = self.quality_options.clone();
+                    self.quality_load.spawn(async move {
+                        super::quality_diff::collect(&root, &base, &target, &options)
+                            .await
+                            .map(QualityUpdate::Report)
+                    });
+                }
+            }
+        }
+        self.quality_load
+            .try_join_next()
+            .map(|result| match result {
+                Ok(result) => result.map_err(|error| error.to_string()),
+                Err(error) => Err(format!("Quality comparison task failed: {error}")),
+            })
+    }
+
+    fn cancel_quality_diff(&mut self) {
+        // Dropping the task kills the comparison's child process.
+        self.quality_load = tokio::task::JoinSet::new();
     }
 
     // Install only changes scope after a load has finished, so a completed
@@ -993,8 +1095,23 @@ fn accounting_window(window: LocalWindow) -> AccountingWindow {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_another_project_counts_as_a_project_change() {
+        let directory = tempfile::tempdir().unwrap();
+        let (first, second) = (directory.path().join("a"), directory.path().join("b"));
+        std::fs::create_dir(&first).unwrap();
+        std::fs::create_dir(&second).unwrap();
+        assert_eq!(index_change(&first, &first), IndexChange::Branch);
+        let respelled = second.join("..").join("a");
+        assert_eq!(index_change(&first, &respelled), IndexChange::Branch);
+        assert_eq!(index_change(&first, &second), IndexChange::Project);
+        let missing = directory.path().join("missing");
+        assert_eq!(index_change(&first, &missing), IndexChange::Project);
+    }
 
     #[test]
     fn retries_wait_until_a_cancelled_online_check_has_ended() {

@@ -24,6 +24,7 @@ use crate::memory::{MemoryReport, MemoryView};
 use crate::monitor::{self, MonitorView};
 use crate::profile_report::{ProfileReport, ProfileView};
 use crate::projects::{ProjectIndex, ProjectRow, ProjectsView};
+use crate::quality_diff::{self, QualityDiffView, QualityOptions, QualityRequest, QualityUpdate};
 use crate::servers::{ServerRow, ServersView};
 use crate::status::{StatusReport, StatusView};
 use crate::terminal::TerminalSession;
@@ -41,7 +42,7 @@ const SECTIONS: [&str; 6] = [
     "System",
     "Settings",
 ];
-const VIEWS: [View; 18] = [
+const VIEWS: [View; 19] = [
     View::Overview,
     View::Status,
     View::Projects,
@@ -52,6 +53,7 @@ const VIEWS: [View; 18] = [
     View::Discover,
     View::VulnReachability,
     View::Explore,
+    View::QualityDiff,
     View::Doctor,
     View::Servers,
     View::Memory,
@@ -204,6 +206,7 @@ pub enum View {
     Tools,
     Clean,
     Install,
+    QualityDiff,
 }
 
 impl View {
@@ -212,7 +215,7 @@ impl View {
             Self::Overview | Self::Status => 0,
             Self::Projects | Self::Branches => 1,
             Self::Monitor | Self::Gain | Self::Cost => 2,
-            Self::Discover | Self::VulnReachability | Self::Explore => 3,
+            Self::Discover | Self::VulnReachability | Self::Explore | Self::QualityDiff => 3,
             Self::Doctor | Self::Servers | Self::Memory | Self::ProfileReport | Self::Verify => 4,
             Self::Clean | Self::Tools | Self::Install => 5,
         }
@@ -238,6 +241,7 @@ impl View {
             Self::Tools => "Tools",
             Self::Clean => "Clean",
             Self::Install => "Install",
+            Self::QualityDiff => "Quality Diff",
         }
     }
 }
@@ -253,6 +257,16 @@ pub struct AppOptions {
     pub discover_since: &'static str,
     pub vuln_online: bool,
     pub install_local: bool,
+    pub quality: QualityOptions,
+}
+
+/// What a newly selected index changed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IndexChange {
+    Same,
+    /// Another index of the same project.
+    Branch,
+    Project,
 }
 
 /// Non-blocking host callbacks polled by the unified Ratatui shell.
@@ -263,8 +277,8 @@ pub trait AppHost {
     fn init_activity(&mut self) -> io::Result<Option<Self::Activity>>;
     /// Poll a pending read-only Status snapshot.
     fn poll_status(&mut self) -> Option<Result<StatusReport, String>>;
-    /// Switch the Status target and discard any obsolete load. Return whether it changed.
-    fn select_status_index(&mut self, index: &ProjectIndex) -> bool;
+    /// Switch the Status target and discard any obsolete load.
+    fn select_status_index(&mut self, index: &ProjectIndex) -> IndexChange;
     /// Poll the inventory of registered projects and their branch indexes.
     fn poll_projects(&mut self) -> Option<Result<Vec<ProjectRow>, String>>;
     /// Poll the branch inventory for the selected project, or the initial scope.
@@ -277,6 +291,13 @@ pub trait AppHost {
     fn poll_memory(&mut self) -> Option<Result<MemoryReport, String>>;
     /// Poll a cleanup preview or a previously confirmed selection.
     fn poll_clean(&mut self, request: CleanRequest<'_>) -> Option<Result<CleanUpdate, String>>;
+    /// Poll the tracked branches or a comparison of two branch tips.
+    fn poll_quality_diff(
+        &mut self,
+        request: QualityRequest<'_>,
+    ) -> Option<Result<QualityUpdate, String>>;
+    /// Stop a pending comparison.
+    fn cancel_quality_diff(&mut self);
     /// Poll the agent inventory or previously confirmed integration changes.
     fn poll_install(
         &mut self,
@@ -410,6 +431,7 @@ impl Navigation {
             Some(View::Tools) => TOOL_SHORTCUTS,
             Some(View::Clean) => CLEAN_SHORTCUTS,
             Some(View::Install) => install::SHORTCUTS,
+            Some(View::QualityDiff) => quality_diff::SHORTCUTS,
             Some(View::Gain) => GAIN_SHORTCUTS,
             Some(View::Cost) => COST_SHORTCUTS,
             Some(View::Discover) => discover::SHORTCUTS,
@@ -621,6 +643,7 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
             View::Tools => "tokensave tui tool --json",
             View::Clean => "tokensave tui clean --json",
             View::Install => "tokensave tui install --json",
+            View::QualityDiff => "tokensave tui quality-diff --base BRANCH --json",
             View::Gain => "tokensave tui gain --json",
             View::Cost => "tokensave tui cost --json",
             _ => "tokensave monitor --json",
@@ -650,6 +673,7 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
     let mut vuln = VulnReachabilityView::new(options.vuln_online);
     let mut clean = CleanView::default();
     let mut install = InstallView::new(options.install_local);
+    let mut quality = QualityDiffView::new(options.quality);
     let mut verify = VerifyView::new(options.verify_deep);
     let mut tools = ToolView::default();
     let mut gain = GainView::new(options.gain);
@@ -700,6 +724,9 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
         }
         if navigation.view() == Some(View::Install) {
             dirty |= install.poll(|request| host.poll_install(request));
+        }
+        if navigation.view() == Some(View::QualityDiff) {
+            dirty |= quality.poll(|request| host.poll_quality_diff(request));
         }
         if navigation.view() == Some(View::Verify) {
             dirty |= verify.poll(|deep| host.poll_verify(deep));
@@ -760,6 +787,8 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
                         clean.render(frame, content, theme);
                     } else if navigation.view() == Some(View::Install) {
                         install.render(frame, content, theme);
+                    } else if navigation.view() == Some(View::QualityDiff) {
+                        quality.render(frame, content, theme);
                     } else if navigation.view() == Some(View::Verify) {
                         verify.render(frame, content, theme);
                     } else if navigation.view() == Some(View::Tools) {
@@ -790,6 +819,14 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
             Event::Resize(..) => dirty = true,
             Event::Key(key) if navigation.view() == Some(View::Clean) && clean.is_modal() => {
                 dirty |= clean.handle(key);
+            }
+            Event::Key(key)
+                if navigation.view() == Some(View::QualityDiff)
+                    && quality.captures_keys()
+                    && !(key.modifiers.contains(KeyModifiers::CONTROL)
+                        && matches!(key.code, KeyCode::Char('c' | 'C'))) =>
+            {
+                dirty |= quality.handle(key);
             }
             Event::Key(key) if navigation.view() == Some(View::Install) && install.is_modal() => {
                 dirty |= install.handle(key);
@@ -871,9 +908,15 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
                         projects.selected_target().cloned()
                     };
                     if let Some(index) = index {
-                        if host.select_status_index(&index) {
+                        let change = host.select_status_index(&index);
+                        if change != IndexChange::Same {
                             status = StatusView::for_selected_index();
                             explore.reload();
+                        }
+                        // A comparison names its own branches.
+                        if change == IndexChange::Project {
+                            quality.project_changed();
+                            host.cancel_quality_diff();
                         }
                         navigation.open(View::Status);
                         dirty = true;
@@ -924,6 +967,14 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
                 }
                 Input::PassThrough if navigation.view() == Some(View::Clean) => {
                     dirty |= clean.handle(key);
+                }
+                Input::PassThrough if navigation.view() == Some(View::QualityDiff) => {
+                    if quality.cancel(key) {
+                        host.cancel_quality_diff();
+                        dirty = true;
+                    } else {
+                        dirty |= quality.handle(key);
+                    }
                 }
                 Input::PassThrough if navigation.view() == Some(View::Install) => {
                     dirty |= install.handle(key);
@@ -1401,6 +1452,17 @@ mod tests {
                 .selected()
                 .add_modifier
                 .contains(Modifier::REVERSED)
+        );
+    }
+
+    #[test]
+    fn quality_diff_cycles_in_intelligence_and_exposes_shortcuts() {
+        let mut nav = Navigation::new(View::Explore);
+        nav.handle(KeyEvent::new(KeyCode::Char(']'), KeyModifiers::NONE));
+        assert_eq!(nav.view(), Some(View::QualityDiff));
+        assert!(
+            nav.help_shortcuts()
+                .any(|shortcut| shortcut.contains("limitations and settings"))
         );
     }
 

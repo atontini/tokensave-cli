@@ -165,6 +165,54 @@ async fn baseline_lifecycle_json_read_only_and_ci() {
 }
 
 #[tokio::test]
+async fn tui_json_matches_the_existing_command() {
+    let dir = fixture().await;
+    let root = dir.path();
+    update(root, 20).await;
+    let tui = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_tokensave"))
+            .current_dir(root)
+            .args(["tui", "quality-diff"])
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    for (args, code) in [
+        (&["--base", "master", "--json"][..], 0),
+        (
+            &["--base", "master", "--json", "--fail-on", "regression"],
+            1,
+        ),
+        (&["--base", "master", "--json", "--cyclomatic", "50"], 0),
+        (&["--base", "missing", "--json"], 2),
+    ] {
+        let expected = cli(root, args);
+        let actual = tui(args);
+        assert_eq!(actual.status.code(), Some(code), "{args:?}");
+        assert_eq!(actual.status.code(), expected.status.code(), "{args:?}");
+        assert_eq!(actual.stdout, expected.stdout, "{args:?}");
+    }
+    // A tip that moved on without its index.
+    fs::write(root.join("base.rs"), source(30)).unwrap();
+    git(root, &["add", "."]);
+    git(root, &["commit", "-m", "not indexed"]);
+    for args in [
+        &["--base", "master", "--json"][..],
+        &["--base", "master", "--json", "--allow-stale"],
+    ] {
+        let expected = cli(root, args);
+        let actual = tui(args);
+        assert_eq!(actual.status.code(), Some(2), "{args:?}");
+        assert_eq!(expected.status.code(), Some(2), "{args:?}");
+        assert_eq!(actual.stdout, expected.stdout, "{args:?}");
+    }
+    // A finite report needs an explicit base.
+    let output = tui(&["--json"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+}
+
+#[tokio::test]
 async fn stale_missing_invalid_refs_and_mcp() {
     let dir = fixture().await;
     let root = dir.path();

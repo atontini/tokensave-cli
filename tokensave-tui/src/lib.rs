@@ -16,6 +16,7 @@ mod memory;
 mod monitor;
 mod profile_report;
 mod projects;
+mod quality_diff;
 mod servers;
 mod status;
 mod terminal;
@@ -24,7 +25,7 @@ mod tools;
 mod verify;
 mod vuln_reachability;
 
-pub use app::{AppHost, AppOptions, View, run_app};
+pub use app::{AppHost, AppOptions, IndexChange, View, run_app};
 pub use branches::{BranchReport, BranchRow};
 pub use clean::{CleanOutcome, CleanPreview, CleanRequest, CleanUpdate};
 pub use cost::{
@@ -50,6 +51,10 @@ pub use monitor::history::{
 pub use monitor::run;
 pub use profile_report::{ProfileEngine, ProfileFinding, ProfileReport, ProfileRow};
 pub use projects::{ProjectIndex, ProjectRow};
+pub use quality_diff::{
+    QualityBranch, QualityFinding, QualityOptions, QualityReport, QualityRequest, QualityStatus,
+    QualityUpdate,
+};
 pub use servers::ServerRow;
 pub use status::StatusReport;
 pub use tools::{ToolCatalog, ToolEntry, ToolField, ToolOutput, ToolRequest, ToolUpdate};

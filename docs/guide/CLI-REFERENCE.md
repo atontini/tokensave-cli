@@ -76,6 +76,7 @@ tokensave tui discover [--since RANGE] [--json]  # Browse missed navigation oppo
 tokensave tui vuln-reachability [PATH] [--online] [--json]  # Browse advisory reachability, offline by default
 tokensave tui explore [--project PATH] [--branch NAME] [QUERY] [--json]  # Browse symbols and relationships in an existing index
 tokensave tui install [--local] [--json]  # Review and change agent integrations
+tokensave tui quality-diff [--base BRANCH] [--target BRANCH] [--json]  # Compare code quality at two indexed branches
 tokensave tui list [--json]             # Browse registered projects and tracked branch indexes
 tokensave tui branch list [--path PATH] [--json]  # Inspect tracked branch indexes for one project
 tokensave monitor                  # Live dashboard for activity across projects
@@ -289,6 +290,23 @@ match's details, direct callers, direct callees, and incoming impact up to
 two hops. Relationship lists show up to 50 rows each and indicate row
 truncation. The limits apply to the rows shown, so a query for a symbol with
 very many relationships can still take longer.
+
+Run `tokensave tui quality-diff [--base BRANCH] [--target BRANCH]` to open
+Intelligence → Quality Diff. It compares two tracked branch indexes at their
+Git tips without syncing them. Without `--base`, choose the base and then the
+target from the tracked branches. The target defaults to `HEAD`.
+
+The header shows both commits, whether the comparison is complete, and the
+number of findings per status. `F` changes the status filter, which hides
+unchanged findings at first. `/` searches files, symbols, and codes. Enter
+shows a finding's values and explanation, `L` the limitations and thresholds,
+and `B` returns to the branch choice. A comparison keeps running while another
+view is open. Escape or selecting another project cancels it.
+
+`tokensave tui quality-diff --base BRANCH --json` prints the same report as
+`tokensave quality-diff --json`, with the same thresholds, `--fail-on`,
+`--allow-stale`, and exit codes.
+[Branch quality regressions](MULTI-BRANCH.md#branch-quality-regressions)
 
 Run `tokensave tui discover` to open Intelligence → Discover. Browse recorded
 Claude Code navigation turns and the TokenSave queries that could have served

@@ -84,6 +84,16 @@ pub fn write_snapshot(path: Option<String>) -> Result<()> {
 
 #[cfg(feature = "tui")]
 impl BranchReport {
+    pub(crate) fn into_quality(self) -> Vec<tokensave_tui::QualityBranch> {
+        self.branches
+            .into_iter()
+            .map(|branch| tokensave_tui::QualityBranch {
+                name: branch.name,
+                indexed: branch.index_bytes.is_some(),
+            })
+            .collect()
+    }
+
     pub(crate) fn into_tui(self, project: std::path::PathBuf) -> tokensave_tui::BranchReport {
         tokensave_tui::BranchReport {
             project,

@@ -50,6 +50,7 @@ tokensave tui discover
 tokensave tui vuln-reachability
 tokensave tui explore
 tokensave tui install
+tokensave tui quality-diff
 tokensave tui list
 tokensave tui branch list
 ```
@@ -114,6 +115,9 @@ report.
 Install lists the supported agent integrations and shows the files a change
 affects before you confirm it. Use `tokensave tui install --json` for a finite
 read-only inventory.
+
+Quality Diff compares code quality at two indexed branch tips. Use
+`tokensave tui quality-diff --base BRANCH --json` for a finite report.
 
 List searches registered project paths and tracked branch indexes. Select an
 on-disk index to open it in Status. Use `tokensave tui list --json` for the
