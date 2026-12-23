@@ -162,7 +162,7 @@ tokensave version numbers look like SemVer but **do not follow it**: the compone
 | **Minor** (`x.Y.0`) | `7.2.0 → 7.3.0` | A reinstall (new harnesses, new tools, new config) | **Global reinstall** of every installed agent integration (refreshes permissions, hooks, and MCP config) |
 | **Major** (`X.0.0`) | `7.2.0 → 8.0.0` | A reinstall | Global reinstall; project indexes are kept unless the database schema changed |
 
-**Global reinstall.** On the first run of a new minor or major build, or after switching between a release candidate and a stable release, tokensave silently re-runs `install` for each agent it has registered, so the agent config always points at the current binary and exposes the current tool set.  Patch bumps skip this — the running version marker is simply advanced. After any version change, tokensave also refreshes its own sections of Git hooks that are already installed globally or in the current repository. It never installs new hooks.
+**Global reinstall.** On the first run of a new minor or major build, or after switching between a release candidate and a stable release, tokensave silently re-runs `install` for each agent it has registered, so the agent config always points at the current binary and exposes the current tool set. Patch bumps skip this — the running version marker is simply advanced.
 
 The reinstall is genuinely silent: the per-agent setup output you see from an explicit `tokensave install` is suppressed here, so it never appears in front of an ordinary `tokensave init` or `tokensave sync`. If an agent's config can't be refreshed — the app isn't installed, or its config lives somewhere read-only — you get one line naming the agents that failed:
 

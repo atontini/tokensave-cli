@@ -557,7 +557,7 @@ tokensave tui          # open the dashboard
 tokensave tui gain     # open one view directly
 ```
 
-The terminal app is a preview of 8.0. It needs `8.0.0-rc.8` or later with the default `tui` feature; stable 7.x releases do not include it. See [Release candidates](docs/guide/INSTALLATION.md#release-candidates) for how to get one. A release candidate can also update the agent integrations and Git hooks that a stable install in the same home directory uses, as described in [Versioning and upgrades](docs/guide/INSTALLATION.md#versioning-and-upgrades). The [release notes](CHANGELOG.md) cover changes to project indexes.
+The terminal app is a preview of 8.0. It needs `8.0.0-rc.8` or later with the default `tui` feature; stable 7.x releases do not include it. See [Release candidates](docs/guide/INSTALLATION.md#release-candidates) for how to get one. A release candidate can also update the agent integrations that a stable install in the same home directory uses, as described in [Versioning and upgrades](docs/guide/INSTALLATION.md#versioning-and-upgrades). The [release notes](CHANGELOG.md) cover changes to project indexes.
 
 Browse savings, costs, projects, branch indexes and installation health in one terminal app. Press `Ctrl+P` to choose a view and `?` for its keys. The Gain view shows estimated savings by day and by tool (synthetic demo figures):
 
