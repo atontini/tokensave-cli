@@ -45,7 +45,7 @@ each project. The final 8.0.0 will rebuild 7.x indexes in place.
 - Source that git tracks under `build`, `target`, `vendor`, `out` or a top-level `bin` is indexed, and skipped tracked files are explained. Built-in exclude globs move from `exclude` to the new `default_exclude` setting. Add a glob to `exclude` to keep a tracked directory out of the index (Refs #949).
 - An index that needs a rebuild after an upgrade is rebuilt even when the first open could not do it (tokensave-dev/tokensave-core#125).
 - `tokensave init` on a detached HEAD no longer records that commit as the default branch (tokensave-dev/tokensave-core#57).
-- `tokensave_search` on another project no longer writes to it, and a literal search refuses a branch that is not checked out there instead of returning another commit's text (Refs #1440, #1441).
+- `tokensave_search` on another project no longer writes to it, and a literal search refuses a branch that is not checked out there instead of returning another commit's text (Refs #1440, #1441). Known issue: when a session moves into another indexed project that is not one of the client's roots, a search that finds nothing there no longer unlocks one native search. A hook that blocks native searches keeps blocking that symbol. Set `TOKENSAVE_DISABLE_GREP_HOOK=1` to run the native search (Refs #1352).
 - `tokensave_callees` applies `path_include` before its candidate limit (Refs #1442).
 - Processes started by the MCP server no longer inherit its input, which could make `tokensave_init` hang on Windows (tokensave-dev/tokensave-mcp#78).
 - Preserve introductory notes and uncategorized entries when merging Unreleased into an existing release.
