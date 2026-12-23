@@ -557,8 +557,11 @@ tokensave tui          # open the dashboard
 tokensave tui gain     # open one view directly
 ```
 
+The terminal app is a preview of 8.0. The commands above need `8.0.0-rc.8` or later with the default `tui` feature: enable release candidates with `upgrade_prerelease = true` or `TOKENSAVE_UPGRADE_PRERELEASE=1` before running `tokensave upgrade`, or install with `cargo install tokensave --version 8.0.0-rc.8 --locked`.
+
 Browse savings, costs, projects, branch indexes and installation health in one terminal app. Press `Ctrl+P` to choose a view and `?` for its keys. The Gain view shows estimated savings by day and by tool:
 
+<!-- Captured from 2dd4f0dc (8.0.0-rc.7, features medium,tui) with `tokensave tui gain`, 120x25, isolated home, synthetic ledger. -->
 <p align="center">
   <img src="src/resources/tui-gain-screenshot.png" alt="Gain view of the terminal app with demo data: estimated tokens saved per day beside totals per tool" width="800">
 </p>
@@ -571,8 +574,9 @@ The [CLI reference](docs/guide/CLI-REFERENCE.md) describes every view.
 tokensave monitor
 ```
 
-A global TUI that shows MCP tool calls from all projects in real time, via a shared memory-mapped ring buffer at `~/.tokensave/monitor.mmap`. Two tables show estimated tokens saved by project and by tool. The cards above them show estimated cost for today and the past seven days and lifetime estimated savings, and the coverage panel names today's top model (refreshed every 30 seconds).
+A global TUI that shows MCP tool calls from all projects in real time, via a shared memory-mapped ring buffer at `~/.tokensave/monitor.mmap`. Two tables show estimated tokens saved by project and by tool. The cards above them show estimated cost for today and the past seven days and lifetime estimated savings, and the coverage panel names today's top model (refreshed every 30 seconds). The screenshot shows the 8.0 preview; 7.x releases use an earlier layout.
 
+<!-- Captured from 2dd4f0dc (8.0.0-rc.7, features medium,tui) with `tokensave tui monitor`, 120x25, isolated home, synthetic activity. -->
 <p align="center">
   <img src="src/resources/monitor-screenshot.png" alt="Monitor view with demo data: cost and savings cards above tables of estimated savings by project and by tool" width="800">
 </p>
