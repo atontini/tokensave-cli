@@ -342,7 +342,7 @@ impl Dashboard {
 
         let hint = match area.width {
             69.. => "Tab Focus  Enter Project  S Sort  / Filter  H History  ? Help  Q Quit",
-            46.. => "Tab Focus  / Filter  H History  ? Help  Q Quit",
+            38.. => "Tab Focus  / Filter  H History  ? Help",
             _ => "Tab Focus  ? Help  Q Quit",
         };
         frame.render_widget(Line::styled(hint, theme.muted()), main[4]);
@@ -506,10 +506,34 @@ fn table_panel(theme: Theme, focused: bool, title: &str, selection: &Selection) 
     }
 }
 
-/// Width of the "Est. tokens" heading.
-const MIN_COUNT_COLUMNS: usize = 11;
-/// Borders, selection marker, column gaps, and a minimum for the name column.
-const RESERVED_COLUMNS: u16 = 14;
+const COUNT_HEADING: &str = "Est. tokens";
+/// Name columns to keep before counts are shortened.
+const NAME_COLUMNS: usize = 8;
+
+/// Format the token counts and the width of their column. A clipped number
+/// still looks valid, so counts are shortened, then replaced by a marker.
+fn count_cells(rows: &[ActivityRow<'_>], available: usize) -> (Vec<String>, usize) {
+    let longest = |cells: &[String]| cells.iter().map(String::len).max().unwrap_or(0);
+    let mut cells: Vec<_> = rows
+        .iter()
+        .map(|row| format_number(row.estimated_tokens_saved))
+        .collect();
+    if longest(&cells) + NAME_COLUMNS > available {
+        cells = rows
+            .iter()
+            .map(|row| {
+                let count = format_token_count(row.estimated_tokens_saved);
+                if count.len() <= available {
+                    count
+                } else {
+                    "-".to_owned()
+                }
+            })
+            .collect();
+    }
+    let width = longest(&cells).max(COUNT_HEADING.len().min(available));
+    (cells, width)
+}
 
 fn render_table(
     frame: &mut Frame<'_>,
@@ -548,36 +572,31 @@ fn render_table(
         (true, false) => 8,
         (false, _) => 0,
     };
-    // Shorten every count when one would not fit. A clipped number still looks valid.
-    let available = usize::from(area.width.saturating_sub(share_width + RESERVED_COLUMNS));
-    let longest = |format: fn(u64) -> String| {
-        rows.iter()
-            .map(|row| format(row.estimated_tokens_saved).len())
-            .max()
-            .unwrap_or(0)
-    };
-    let format_count = if longest(format_number) <= available.max(MIN_COUNT_COLUMNS) {
-        format_number
-    } else {
-        format_token_count
-    };
-    let count_width = longest(format_count).max(MIN_COUNT_COLUMNS);
+    // Borders, selection marker, one name column, and the gap before each value.
+    let gaps = 1 + u16::from(show_share);
+    let available = usize::from(area.width.saturating_sub(share_width + gaps + 5));
+    let (counts, count_width) = count_cells(rows, available);
     let mut widths = vec![
         Constraint::Min(1),
         Constraint::Length(u16::try_from(count_width).unwrap_or(u16::MAX)),
     ];
+    let count_heading = if count_width >= COUNT_HEADING.len() {
+        COUNT_HEADING
+    } else {
+        "Est."
+    };
     let mut headers = vec![
         Line::from("Name"),
-        Line::from("Est. tokens").right_aligned(),
+        Line::from(count_heading).right_aligned(),
     ];
     if show_share {
         headers.push(Line::from("Share").right_aligned());
         widths.push(Constraint::Length(share_width));
     }
-    let rendered = rows.iter().map(|row| {
+    let rendered = rows.iter().zip(counts).map(|(row, count)| {
         let mut values = vec![
             Line::from(terminal_label(row.name)),
-            Line::from(format_count(row.estimated_tokens_saved)).right_aligned(),
+            Line::from(count).right_aligned(),
         ];
         if show_share {
             values.push(
@@ -883,20 +902,33 @@ mod tests {
             (120, 40),
             (100, 30),
             (80, 24),
-            (48, 24),
+            (44, 24),
             (30, 24),
+            (20, 24),
+            (14, 24),
+            (10, 24),
         ] {
             let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
             let mut dashboard = Dashboard::default();
             let screen = draw(&mut terminal, &mut dashboard, &state, &None);
-            let row = screen.lines().find(|line| line.contains("large")).unwrap();
+            let row = screen.lines().find(|line| line.contains("│> ")).unwrap();
+            let counts: Vec<_> = row
+                .split(['│', ' ', '"'])
+                .filter(|cell| cell.contains(|ch: char| ch.is_ascii_digit()) && !cell.contains('%'))
+                .collect();
             assert!(
-                row.contains("19,000,000,900") || row.contains("19000.0M"),
+                counts
+                    .iter()
+                    .all(|count| ["19,000,000,900", "19000.0M"].contains(count)),
                 "{width}: {screen}"
             );
-            let hint = if width >= 69 { "S Sort" } else { "Tab Focus" };
+            assert!(
+                !counts.is_empty() || row.contains(" -"),
+                "{width}: {screen}"
+            );
+            let hint = if width >= 69 { "S Sort" } else { "Tab" };
             assert!(screen.contains(hint), "{screen}");
-            assert_eq!(screen.contains("H History"), width >= 46, "{screen}");
+            assert_eq!(screen.contains("H History"), width >= 38, "{screen}");
             if width >= 80 {
                 let percent = |name| {
                     let line = screen.lines().find(|line| line.contains(name)).unwrap();
