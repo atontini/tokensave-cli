@@ -346,16 +346,26 @@ async fn select_turns(
     } else {
         ""
     };
-    let query =
-        format!("SELECT tool_names, {result_tokens} FROM turns WHERE timestamp >= ?1{agent}");
+    // libsql panics on text that is not UTF-8, so the names are read as bytes.
+    let query = format!(
+        "SELECT CAST(tool_names AS BLOB), {result_tokens}, typeof(tool_names) = 'text' \
+         FROM turns WHERE timestamp >= ?1{agent}"
+    );
     let since = i64::try_from(since).unwrap_or(i64::MAX);
     let mut rows = conn.query(&query, libsql::params![since]).await?;
     let mut turns = Vec::new();
     while let Some(row) = rows.next().await? {
-        // `Row::get` panics when a stored value has another type.
-        let (libsql::Value::Text(tool_names), libsql::Value::Integer(tokens)) =
-            (row.get_value(0)?, row.get_value(1)?)
-        else {
+        // `Row::get` also panics when a stored value has another type.
+        let values = (row.get_value(0)?, row.get_value(1)?, row.get_value(2)?);
+        let valid = match values {
+            (
+                libsql::Value::Blob(names),
+                libsql::Value::Integer(tokens),
+                libsql::Value::Integer(1),
+            ) => String::from_utf8(names).ok().map(|names| (names, tokens)),
+            _ => None,
+        };
+        let Some((tool_names, tokens)) = valid else {
             return Err(crate::errors::TokenSaveError::Config {
                 message: "a recorded turn has an invalid value".into(),
             });

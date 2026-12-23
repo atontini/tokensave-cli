@@ -14057,10 +14057,10 @@ PRAGMA table_info(turns)
 #### Q0445 — `select_turns`: Recorded Claude Code navigation turns
 
 ```sql
-SELECT tool_names, {tool_result_tokens | 0} FROM turns WHERE timestamp >= ?1[ AND agent = 'claude']
+SELECT CAST(tool_names AS BLOB), {tool_result_tokens | 0}, typeof(tool_names) = 'text' FROM turns WHERE timestamp >= ?1[ AND agent = 'claude']
 ```
 
-Both run in [`src/accounting/discover.rs`](../src/accounting/discover.rs) in one read transaction on the global database, opened with `OpenFlags::SQLITE_OPEN_READ_ONLY` after the compatibility preflight. `?1` is the first Unix timestamp of the window, in seconds. A legacy table without `tool_result_tokens` reads as `0` (unmeasured). One without `agent` holds only Claude Code turns, so the filter is left out. A missing table yields no turns. Neither statement creates, migrates or writes the database.
+Both run in [`src/accounting/discover.rs`](../src/accounting/discover.rs) in one read transaction on the global database, opened with `OpenFlags::SQLITE_OPEN_READ_ONLY` after the compatibility preflight. `?1` is the first Unix timestamp of the window, in seconds. A legacy table without `tool_result_tokens` reads as `0` (unmeasured). One without `agent` holds only Claude Code turns, so the filter is left out. A missing table yields no turns. The names are read as bytes and checked as UTF-8, so an invalid value is an error. Neither statement creates, migrates or writes the database.
 
 #### Q0446 — `tests::a_concurrent_migration_cannot_change_a_running_report` (inline test): Migrate a legacy table during a read
 
