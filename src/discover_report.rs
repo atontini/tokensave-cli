@@ -5,7 +5,7 @@ use serde::Serialize;
 use crate::accounting::discover::{self, DiscoverReport};
 use crate::accounting::metrics;
 use crate::errors::{Result, TokenSaveError};
-use crate::global_db::global_db_path;
+use crate::global_db::{global_db_path, GlobalDb};
 
 /// Time windows supported by the Discover browser.
 pub const RANGES: &[&str] = &["today", "7d", "30d", "month", "all"];
@@ -89,7 +89,11 @@ fn unavailable() -> TokenSaveError {
 /// changing the accounting database.
 pub async fn collect(since: &str) -> Result<DiscoverReport> {
     let path = global_db_path().ok_or_else(unavailable)?;
-    let rows = discover::recorded_turns(&path, metrics::parse_range(since)).await?;
+    let rows = GlobalDb::read_nav_turns(&path, metrics::parse_range(since))
+        .await
+        .map_err(|error| TokenSaveError::Config {
+            message: format!("Could not read the TokenSave accounting database: {error}"),
+        })?;
     Ok(discover::analyze(&rows))
 }
 
