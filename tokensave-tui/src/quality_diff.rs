@@ -609,8 +609,12 @@ impl QualityDiffView {
         if matches!(self.step, Step::Search) || !self.search.is_empty() {
             shown.push_str(&format!(" | Search: {}", self.search));
         }
-        // The verdict comes first because a short terminal clips the rest.
-        let summary = Paragraph::new(vec![
+        // The verdict comes first because a short terminal clips the rest. A
+        // search or filter that hides findings follows it.
+        let narrowed = matches!(self.step, Step::Search)
+            || !self.search.is_empty()
+            || self.filter != Filter::Changes;
+        let mut lines = vec![
             verdict,
             Line::raw(format!(
                 "{} ({}) -> {} ({}) | Branch tips",
@@ -620,10 +624,10 @@ impl QualityDiffView {
                 short(&report.target_commit)
             )),
             Line::raw(counts.join(" | ")),
-            Line::raw(shown),
             Line::raw(format!("Project: {}", report.project)),
-        ])
-        .wrap(Wrap { trim: true });
+        ];
+        lines.insert(if narrowed { 1 } else { 3 }, Line::raw(shown));
+        let summary = Paragraph::new(lines).wrap(Wrap { trim: true });
         let height = u16::try_from(summary.line_count(area.width)).unwrap_or(u16::MAX);
         let [header, content] = Layout::vertical([
             // The verdict stays above the findings at every height.
@@ -952,6 +956,7 @@ mod tests {
 
         press(&mut view, KeyCode::Char('/'));
         assert!(view.captures_keys());
+        assert!(screen(&mut view, 80, 6).contains("Search:"));
         for character in "WORSE".chars() {
             press(&mut view, KeyCode::Char(character));
         }

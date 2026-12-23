@@ -407,11 +407,17 @@ impl InstallView {
                 );
                 frame.render_widget(Paragraph::new(text).wrap(Wrap { trim: true }), body);
             }
-            Step::Confirming { shown, .. }
-                if area.height < constants::REVIEW_HEIGHT
-                    || area.width < constants::REVIEW_WIDTH =>
-            {
+            Step::Confirming {
+                shown,
+                read,
+                offset,
+                ..
+            } if area.height < constants::REVIEW_HEIGHT || area.width < constants::REVIEW_WIDTH => {
                 *shown = false;
+                // Keys pressed while nothing is shown do not count as reading.
+                if !*read {
+                    *offset = 0;
+                }
                 frame.render_widget(Paragraph::new("Enlarge the terminal to review"), body);
             }
             Step::Confirming {
@@ -1137,6 +1143,14 @@ mod tests {
         let wide = screen(&mut view, 120, 6);
         assert!(wide.contains("Scope: Global"), "{wide}");
         assert!(!wide.contains("Y Apply"), "{wide}");
+        // Scrolling while the review is hidden does not count either.
+        for _ in 0..60 {
+            assert!(screen(&mut view, 120, 3).contains("Enlarge"));
+            press(&mut view, KeyCode::Down);
+        }
+        screen(&mut view, 120, 3);
+        let restored = screen(&mut view, 120, 6);
+        assert!(!restored.contains("Y Apply"), "{restored}");
         press(&mut view, KeyCode::Char('y'));
         assert!(!view.is_applying());
     }

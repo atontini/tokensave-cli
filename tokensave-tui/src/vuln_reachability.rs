@@ -166,6 +166,8 @@ pub(crate) struct VulnReachabilityView {
     verdict_filter: Option<VulnVerdict>,
     filter: String,
     original_filter: Option<String>,
+    /// The selection to restore when a search is cancelled.
+    original_selected: usize,
     matches: Vec<usize>,
     selected: usize,
     detail_scroll: Option<u16>,
@@ -185,6 +187,7 @@ impl VulnReachabilityView {
             verdict_filter: None,
             filter: String::new(),
             original_filter: None,
+            original_selected: 0,
             matches: Vec::new(),
             selected: 0,
             detail_scroll: None,
@@ -274,6 +277,7 @@ impl VulnReachabilityView {
     pub(crate) fn leave(&mut self) -> bool {
         if let Some(original) = self.original_filter.take() {
             self.filter = original;
+            self.selected = self.original_selected;
             self.apply_filter();
         }
         match self.step {
@@ -365,6 +369,10 @@ impl VulnReachabilityView {
                 }
                 KeyCode::Esc => {
                     self.filter = self.original_filter.take().unwrap_or_default();
+                    self.selected = self.original_selected;
+                    self.detail_scroll = None;
+                    self.apply_filter();
+                    return true;
                 }
                 KeyCode::Backspace => {
                     self.filter.pop();
@@ -423,6 +431,7 @@ impl VulnReachabilityView {
                 KeyCode::Char('/') => {
                     self.detail_scroll = None;
                     self.original_filter = Some(self.filter.clone());
+                    self.original_selected = self.selected;
                 }
                 _ => return false,
             }
@@ -434,7 +443,10 @@ impl VulnReachabilityView {
                 self.selected = 0;
                 self.apply_filter();
             }
-            KeyCode::Char('/') => self.original_filter = Some(self.filter.clone()),
+            KeyCode::Char('/') => {
+                self.original_filter = Some(self.filter.clone());
+                self.original_selected = self.selected;
+            }
             KeyCode::Esc if !self.filter.is_empty() => {
                 self.filter.clear();
                 self.selected = 0;
@@ -572,16 +584,21 @@ impl VulnReachabilityView {
                 // Named here too, because a short terminal hides the summary.
                 if report.borrowed_index.is_some() {
                     "NOT THIS BRANCH"
+                } else if self.reload_error.is_some() {
+                    "CHECK FAILED, OLD REPORT"
                 } else {
                     "Vulnerabilities"
                 },
                 report.project_root
             ))
-            .style(if refresh_failed || report.borrowed_index.is_some() {
-                theme.warning()
-            } else {
-                theme.accent()
-            }),
+            .style(
+                if refresh_failed || self.reload_error.is_some() || report.borrowed_index.is_some()
+                {
+                    theme.warning()
+                } else {
+                    theme.accent()
+                },
+            ),
             title,
         );
 
@@ -1099,6 +1116,25 @@ pub(crate) mod tests {
             assert!(failed.contains(expected), "{expected}\n{failed}");
         }
         assert!(draw(&mut view, 44, 6).contains("OLD, 3 omitted"));
+
+        // Without findings there is no list heading to say it.
+        let mut clean = VulnReachabilityView::new(false);
+        let mut none = sample_report(false);
+        none.findings.clear();
+        clean.poll(|request| Some((request, Ok(none))));
+        reload(&mut clean, Err("the index is locked".to_owned()));
+        assert!(draw(&mut clean, 44, 4).contains("CHECK FAILED"));
+
+        // Cancelling a search returns to the selected finding.
+        for code in [KeyCode::Char('/'), KeyCode::Char('x'), KeyCode::Esc] {
+            view.handle(KeyEvent::new(code, KeyModifiers::NONE));
+        }
+        assert_eq!(view.selected, 1);
+
+        // A successful lookup can carry a note, for example that it is not cached.
+        let mut online = sample_report(true);
+        online.advisory_data_age_seconds = Some(0);
+        assert!(!online.refresh_failed());
 
         let mut newer = sample_report(false);
         let mut added = newer.findings[0].clone();
