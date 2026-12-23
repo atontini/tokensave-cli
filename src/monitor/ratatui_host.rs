@@ -84,7 +84,6 @@ impl VulnLoad {
         std::thread::Builder::new()
             .name("tokensave-tui-vuln".to_owned())
             .spawn(move || {
-                // Declared before the runtime, whose drop waits for its lookup.
                 if flag.load(Ordering::Relaxed) {
                     return;
                 }

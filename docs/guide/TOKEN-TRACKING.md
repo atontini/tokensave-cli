@@ -285,10 +285,11 @@ tokensave reset-counter            # reset the session counter
 tokensave status                   # shows project + global lifetime totals + cost
 ```
 
-`tokensave status` renders the project index stats, language breakdown, cost row (today / 7d / efficiency), and project + worldwide lifetime totals:
+`tokensave status` renders the project index stats, language breakdown, cost row (today / 7d / efficiency), and project + worldwide lifetime totals. This example from the 8.0 preview shows the index of a clean clone of this repository with synthetic usage and savings figures. It was captured offline with savings in only one project, so the all-projects and worldwide totals are absent:
 
+<!-- Captured from 2dd4f0dc (8.0.0-rc.7, features medium,tui) with `tokensave status`, 92x42, isolated home, no network, synthetic ledger, one project. -->
 <p align="center">
-  <img src="../../src/resources/status-screenshot.png" alt="tokensave status output" width="640">
+  <img src="../../src/resources/status-screenshot.png" alt="tokensave status output for a demo index: savings, cost, sync times and files per language" width="640">
 </p>
 
 ## Worldwide counter

@@ -1,8 +1,13 @@
 //! Exercise the CLI with a disposable managed installation.
 
 use std::fs;
+use std::io::ErrorKind;
 use std::path::Path;
 use std::process::Command;
+use std::time::Duration;
+
+const BUSY_RETRIES: usize = 20;
+const BUSY_BACKOFF: Duration = Duration::from_millis(50);
 
 #[test]
 fn cargo_upgrade_and_channel_switch_preserve_the_managed_executable() {
@@ -31,14 +36,24 @@ fn cargo_upgrade_and_channel_switch_preserve_the_managed_executable() {
     fs::write(&manifest, &receipt).expect("write receipt");
     let original = fs::metadata(&binary).expect("binary metadata");
     let run = |args: &[&str]| {
-        Command::new(&binary)
+        let mut command = Command::new(&binary);
+        command
             .args(args)
             .current_dir(home)
             .env("HOME", home)
             .env("USERPROFILE", home)
-            .env("CARGO_HOME", &root)
-            .output()
-            .expect("run TokenSave")
+            .env("CARGO_HOME", &root);
+        // A child that another test forks during the copy above can hold the
+        // new executable open for writing until it calls exec.
+        for _ in 0..BUSY_RETRIES {
+            match command.output() {
+                Err(error) if error.kind() == ErrorKind::ExecutableFileBusy => {
+                    std::thread::sleep(BUSY_BACKOFF);
+                }
+                result => return result.expect("run TokenSave"),
+            }
+        }
+        command.output().expect("run TokenSave")
     };
 
     for args in [
