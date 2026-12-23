@@ -4,7 +4,7 @@ use std::io::{self, IsTerminal};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self as std_mpsc, TryRecvError};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use tokensave_tui::{
     AccountingReport, AccountingWindow, Activity, ActivityRow, AppHost, AppOptions, BranchReport,
@@ -59,26 +59,41 @@ impl Drop for DoctorLoad {
     }
 }
 
-/// Background worker for vulnerability reachability checks. Running outside the
-/// main Tokio runtime prevents an aborted online OSV lookup's `spawn_blocking`
-/// call from delaying TUI exit while cancelling the async future immediately.
+/// Background worker for vulnerability reachability checks. A detached thread
+/// owns the runtime, so a running OSV request cannot delay TUI exit. Dropping
+/// the load cancels it: no further request is sent and its result is discarded.
 struct VulnLoad {
     request: VulnRequest,
-    cancel: Option<tokio::sync::oneshot::Sender<()>>,
+    cancelled: Arc<AtomicBool>,
+    _cancel: tokio::sync::oneshot::Sender<()>,
     receiver: std_mpsc::Receiver<(VulnRequest, crate::errors::Result<VulnReachabilityReport>)>,
 }
 
 impl VulnLoad {
-    fn spawn(request: VulnRequest, project: Option<String>) -> io::Result<Self> {
-        let (cancel_tx, cancel_rx) = tokio::sync::oneshot::channel();
+    /// `online_lookup` lets one online check run at a time, including one that
+    /// was cancelled but still waits for its last request.
+    fn spawn(
+        request: VulnRequest,
+        project: Option<String>,
+        online_lookup: Arc<Mutex<()>>,
+    ) -> io::Result<Self> {
+        let (cancel, cancel_rx) = tokio::sync::oneshot::channel();
         let (sender, receiver) = std_mpsc::sync_channel(1);
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&cancelled);
         std::thread::Builder::new()
             .name("tokensave-tui-vuln".to_owned())
             .spawn(move || {
-                let runtime = match tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build()
-                {
+                // Declared before the runtime, whose drop waits for its lookup.
+                let _online = request.online.then(|| {
+                    online_lookup
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                });
+                if flag.load(Ordering::Relaxed) {
+                    return;
+                }
+                let runtime = match crate::host_services::cancellable_runtime(&flag) {
                     Ok(runtime) => runtime,
                     Err(error) => {
                         let _ = sender.send((request, Err(error.into())));
@@ -95,14 +110,14 @@ impl VulnLoad {
                         ) => Some(result),
                     }
                 });
-                runtime.shutdown_background();
                 if let Some(result) = outcome {
                     let _ = sender.send((request, result));
                 }
             })?;
         Ok(Self {
             request,
-            cancel: Some(cancel_tx),
+            cancelled,
+            _cancel: cancel,
             receiver,
         })
     }
@@ -110,7 +125,7 @@ impl VulnLoad {
 
 impl Drop for VulnLoad {
     fn drop(&mut self) {
-        self.cancel.take();
+        self.cancelled.store(true, Ordering::Relaxed);
     }
 }
 
@@ -367,6 +382,7 @@ fn run_app_with_filters(
         explore_branch: report_options.explore_branch,
         explore_load: tokio::task::JoinSet::new(),
         explore_generation: 0,
+        vuln_online_lookup: Arc::default(),
         tool_load: tokio::task::JoinSet::new(),
         gain_load: tokio::task::JoinSet::new(),
         gain_in_flight: None,
@@ -402,6 +418,7 @@ struct RatatuiHost {
     explore_load:
         tokio::task::JoinSet<Result<tokensave_tui::ExploreUpdate, tokensave_tui::ExploreFailure>>,
     explore_generation: u64,
+    vuln_online_lookup: Arc<Mutex<()>>,
     tool_load: tokio::task::JoinSet<crate::errors::Result<ToolUpdate>>,
     gain_load: tokio::task::JoinSet<crate::errors::Result<crate::gain_report::GainReport>>,
     gain_in_flight: Option<GainFilter>,
@@ -684,7 +701,11 @@ impl AppHost for RatatuiHost {
             self.vuln_load = None;
         }
         if self.vuln_load.is_none() {
-            match VulnLoad::spawn(request, self.project.clone()) {
+            match VulnLoad::spawn(
+                request,
+                self.project.clone(),
+                Arc::clone(&self.vuln_online_lookup),
+            ) {
                 Ok(load) => self.vuln_load = Some(load),
                 Err(error) => {
                     return Some((

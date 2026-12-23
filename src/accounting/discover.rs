@@ -275,6 +275,79 @@ fn turn_exclusions(tools: &[&str], counted: bool) -> Vec<ExclusionReason> {
     reasons
 }
 
+/// Read recorded Claude Code turns since a Unix timestamp through a read-only
+/// connection.
+///
+/// Unlike [`crate::global_db::GlobalDb::open_at`], this never creates or
+/// migrates the database, and a failed read is an error instead of a shorter
+/// list. An absent database or `turns` table means that nothing is recorded.
+/// Columns that a legacy database lacks take the defaults of their migration.
+pub async fn recorded_turns(
+    db_path: &std::path::Path,
+    since: u64,
+) -> crate::errors::Result<Vec<(String, u64)>> {
+    if !db_path.try_exists()? {
+        return Ok(Vec::new());
+    }
+    read_turns(db_path, since)
+        .await
+        .map_err(|error| crate::errors::TokenSaveError::Config {
+            message: format!("Could not read the TokenSave accounting database: {error}"),
+        })
+}
+
+async fn read_turns(
+    db_path: &std::path::Path,
+    since: u64,
+) -> crate::errors::Result<Vec<(String, u64)>> {
+    const BUSY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
+    crate::db::compatibility::preflight_with_busy_timeout(db_path, 0, BUSY_TIMEOUT).await?;
+    let db = libsql::Builder::new_local(db_path)
+        .flags(libsql::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .build()
+        .await?;
+    let conn = db.connect()?;
+    conn.busy_timeout(BUSY_TIMEOUT)?;
+
+    let mut columns = std::collections::HashSet::new();
+    let mut rows = conn.query("PRAGMA table_info(turns)", ()).await?;
+    while let Some(row) = rows.next().await? {
+        columns.insert(row.get::<String>(1)?);
+    }
+    if columns.is_empty() {
+        return Ok(Vec::new());
+    }
+    let result_tokens = if columns.contains("tool_result_tokens") {
+        "tool_result_tokens"
+    } else {
+        "0"
+    };
+    // Before the `agent` column existed, only Claude Code turns were recorded.
+    let agent = if columns.contains("agent") {
+        " AND agent = 'claude'"
+    } else {
+        ""
+    };
+    let query =
+        format!("SELECT tool_names, {result_tokens} FROM turns WHERE timestamp >= ?1{agent}");
+    let since = i64::try_from(since).unwrap_or(i64::MAX);
+    let mut rows = conn.query(&query, libsql::params![since]).await?;
+    let mut turns = Vec::new();
+    while let Some(row) = rows.next().await? {
+        // `Row::get` panics when a stored value has another type.
+        let (libsql::Value::Text(tool_names), libsql::Value::Integer(tokens)) =
+            (row.get_value(0)?, row.get_value(1)?)
+        else {
+            return Err(crate::errors::TokenSaveError::Config {
+                message: "a recorded turn has an invalid value".into(),
+            });
+        };
+        turns.push((tool_names, u64::try_from(tokens).unwrap_or(0)));
+    }
+    Ok(turns)
+}
+
 /// Analyze `(tool_names, input_tokens)` rows into a ranked [`DiscoverReport`].
 ///
 /// Pure function over already-fetched rows: deterministic, no I/O, no LLM. The
