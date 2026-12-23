@@ -25,6 +25,8 @@ use std::path::Path;
 /// Marker that starts a tokensave-managed rules block in a shared file.
 /// The full line is `BLOCK_START_PREFIX + " (agent: <id>, version: <hash>) -->"`.
 const BLOCK_START_PREFIX: &str = "<!-- tokensave rules begin";
+/// Precedes the agent id in the start marker.
+const BLOCK_AGENT: &str = " (agent: ";
 /// Marker that ends a tokensave-managed rules block in a shared file.
 const BLOCK_END_MARKER: &str = "<!-- tokensave rules end -->";
 /// Legacy heading marker used by pre-#441 installs in shared files.
@@ -572,8 +574,9 @@ pub fn remove_managed_rules_file(path: &Path) {
 /// Build the start marker for a tokensave rules block in a shared file.
 fn block_start_marker(agent_id: &str, body: &str) -> String {
     format!(
-        "{} (agent: {}, version: {}) -->",
+        "{}{}{}, version: {}) -->",
         BLOCK_START_PREFIX,
+        BLOCK_AGENT,
         agent_id,
         rules_hash(body)
     )
@@ -591,35 +594,48 @@ pub fn read_rules_block(path: &Path) -> Option<String> {
     Some(body)
 }
 
+/// The text of a line without the indentation or byte order mark before it.
+fn marker_text(line: &str) -> &str {
+    line.trim_start_matches(['\u{feff}', ' ', '\t'])
+}
+
 /// Find a tokensave rules block in `contents` and return the body inside the
-/// markers, the byte index of the start of the start-marker line, and the
-/// byte index of the end of the end-marker line (so callers can replace or
-/// remove the block).
+/// markers, the byte index of the start of the start-marker line (after a
+/// byte order mark), and the byte index of the end of the end-marker line (so
+/// callers can replace or remove the block).
+///
+/// Markers count only at the start of a line. A start marker without its own
+/// end marker is not a block, so the text after it is never taken for one.
 fn find_rules_block(contents: &str) -> Option<(String, usize, usize)> {
-    let start_idx = contents.find(BLOCK_START_PREFIX)?;
-    let start_line_start = contents[..start_idx].rfind('\n').map_or(0, |i| i + 1);
-    let start_line_end = contents[start_line_start..]
-        .find('\n')
-        .map_or(contents.len(), |i| start_line_start + i + 1);
-
-    let end_idx = contents[start_line_end..].find(BLOCK_END_MARKER)?;
-    let end_idx = start_line_end + end_idx;
-    let end_line_end = contents[end_idx..]
-        .find('\n')
-        .map_or(contents.len(), |i| end_idx + i + 1);
-
-    let body = contents[start_line_end..end_idx].trim().to_string();
-    Some((body, start_line_start, end_line_end))
+    let mut open = None;
+    let mut line_start = 0;
+    for line in contents.split_inclusive('\n') {
+        let line_end = line_start + line.len();
+        let text = marker_text(line);
+        if text.starts_with(BLOCK_START_PREFIX) {
+            let mark = line.len() - line.trim_start_matches('\u{feff}').len();
+            open = Some((line_start + mark, line_end));
+        } else if text.starts_with(BLOCK_END_MARKER) {
+            if let Some((start, body_start)) = open {
+                let body = contents[body_start..line_start].trim().to_string();
+                return Some((body, start, line_end));
+            }
+        }
+        line_start = line_end;
+    }
+    None
 }
 
 /// Whether the start line of `block` names `agent_id`.
 fn block_belongs_to(block: &str, agent_id: &str) -> bool {
     block.lines().next().is_some_and(|line| {
-        line.strip_prefix(BLOCK_START_PREFIX)
-            .and_then(|rest| rest.strip_prefix(" (agent: "))
-            .and_then(|rest| rest.strip_prefix(agent_id))
-            .is_some_and(|rest| rest.starts_with(','))
+        marker_text(line).starts_with(&format!("{BLOCK_START_PREFIX}{BLOCK_AGENT}{agent_id},"))
     })
+}
+
+/// Whether an installed body is the expected one, ignoring line endings.
+fn same_rules(installed: &str, expected: &str) -> bool {
+    installed.trim_end().replace("\r\n", "\n") == expected.trim_end()
 }
 
 /// Like [`find_rules_block`], for the first block that `agent_id` owns.
@@ -667,8 +683,10 @@ pub fn write_rules_block(path: &Path, agent_id: &str, body: &str) -> Result<bool
     let new_contents = if let Some((installed_body, start, end)) =
         find_agent_rules_block(&contents, agent_id)
     {
-        // Already current?
-        if installed_body.trim_end() == body.trim_end() {
+        // Already current, without a later duplicate?
+        if same_rules(&installed_body, body)
+            && find_agent_rules_block(&contents[end..], agent_id).is_none()
+        {
             return Ok(false);
         }
         // Refresh in place (issue #621): the new block takes the old one's
@@ -1037,10 +1055,12 @@ pub fn check_shared_rules_block(dc: &mut DoctorCounters, path: &Path, agent_id: 
 
     let contents = std::fs::read_to_string(path).unwrap_or_default();
 
-    let block_count = contents
-        .lines()
-        .filter(|line| block_belongs_to(line, agent_id))
-        .count();
+    let mut block_count = 0;
+    let mut rest = contents.as_str();
+    while let Some((_, _, end)) = find_agent_rules_block(rest, agent_id) {
+        block_count += 1;
+        rest = &rest[end..];
+    }
     if block_count > 1 {
         dc.warn(&format!(
             "found {block_count} tokensave rules blocks for {agent_id} in {} — run `tokensave install --agent {agent_id}` to collapse duplicates",
@@ -1049,7 +1069,7 @@ pub fn check_shared_rules_block(dc: &mut DoctorCounters, path: &Path, agent_id: 
     }
 
     if let Some((installed_body, _, _)) = find_agent_rules_block(&contents, agent_id) {
-        if installed_body.trim_end() == expected.trim_end() {
+        if same_rules(&installed_body, &expected) {
             dc.pass(&format!(
                 "rules block up to date in {} (version {})",
                 path.display(),
@@ -1829,6 +1849,77 @@ mod tests {
             assert!(result.contains(&droid), "{result}");
             assert!(find_agent_rules_block(&result, "pi").is_some(), "{result}");
             assert_eq!(result.contains("Keep."), contents.contains("Keep."));
+        }
+    }
+
+    #[test]
+    fn damaged_or_unusual_markers_do_not_cost_other_content() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("AGENTS.md");
+        let block = |id: &str| {
+            let body = expected_rules_markdown(id).unwrap();
+            format!(
+                "{}\n\n{body}\n\n{BLOCK_END_MARKER}\n",
+                block_start_marker(id, &body)
+            )
+        };
+        let (droid, pi) = (block("droid"), block("pi"));
+        let orphan = block_start_marker("droid", "old");
+        // Contents, and text that has to survive every step.
+        let cases = [
+            // The end marker of Droid's block is missing.
+            (format!("{orphan}\n\nMine.\n\n{pi}"), vec!["Mine."]),
+            (format!("{pi}\n{orphan}\n\nMine.\n"), vec!["Mine."]),
+            // Prose names the marker.
+            (
+                format!("About `{BLOCK_START_PREFIX}`.\n\n{pi}\nMine.\n"),
+                vec!["About `", "Mine."],
+            ),
+            (
+                format!("{BLOCK_END_MARKER}\n\nMine.\n\n{pi}"),
+                vec!["Mine."],
+            ),
+            // Droid's duplicates surround Pi's block.
+            (format!("{droid}\n{pi}\nMine.\n\n{droid}"), vec!["Mine."]),
+            // A byte order mark, indentation and Windows line endings.
+            (
+                format!("\u{feff}{droid}\nMine.\n\n{pi}"),
+                vec!["\u{feff}", "Mine."],
+            ),
+            (format!("  {droid}\nMine.\n\n{pi}"), vec!["Mine."]),
+            (
+                format!("{droid}\nMine.\n\n{pi}").replace('\n', "\r\n"),
+                vec!["Mine."],
+            ),
+        ];
+        for (contents, kept) in cases {
+            std::fs::write(&path, &contents).unwrap();
+            let read = || std::fs::read_to_string(&path).unwrap();
+            let count = |id| {
+                let contents = read();
+                let mut rest = contents.as_str();
+                let mut count = 0;
+                while let Some((_, _, end)) = find_agent_rules_block(rest, id) {
+                    count += 1;
+                    rest = &rest[end..];
+                }
+                count
+            };
+            let intact = || kept.iter().all(|text| read().contains(text));
+
+            let body = |id| expected_rules_markdown(id).unwrap();
+            write_rules_block(&path, "droid", &body("droid")).unwrap();
+            assert_eq!((count("droid"), count("pi")), (1, 1), "{contents}");
+            assert!(intact(), "{contents}");
+            for id in ["droid", "pi"] {
+                let mut dc = DoctorCounters::new();
+                check_shared_rules_block(&mut dc, &path, id);
+                assert_eq!((dc.issues, dc.warnings), (0, 0), "{id}: {contents}");
+                assert!(!write_rules_block(&path, id, &body(id)).unwrap(), "{id}");
+            }
+            assert!(remove_rules_block(&path, "droid").unwrap());
+            assert_eq!((count("droid"), count("pi")), (0, 1), "{contents}");
+            assert!(intact(), "{contents}");
         }
     }
 
