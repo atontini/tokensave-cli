@@ -102,14 +102,18 @@ pub(crate) struct BenchView {
     message: Option<u16>,
     /// Whether the message of a failed run was closed to reach its rows.
     message_closed: bool,
+    /// Whether another branch was selected after the plan was made.
+    outdated: bool,
 }
 
 impl BenchView {
-    /// Drop a plan for another branch, but keep results until the next reload.
+    /// Drop a plan for another branch. Results stay, marked, until a reload.
     pub(crate) fn branch_changed(&mut self) -> bool {
         let unused = self.current.is_none();
         if unused {
             self.reload();
+        } else {
+            self.outdated = true;
         }
         unused
     }
@@ -170,7 +174,7 @@ impl BenchView {
     fn start(&mut self) -> bool {
         let ready = matches!(&self.plan, Some(Ok(plan)) if !plan.tasks.is_empty());
         let running = matches!(&self.current, Some(run) if run.state == RunState::Running);
-        if !ready || running {
+        if !ready || running || self.outdated {
             return false;
         }
         let finished = self.current.replace(Run {
@@ -274,6 +278,8 @@ impl BenchView {
             (Some(_), _) => "Up/Down Scroll  Esc Back",
             (None, RunState::Running) if run.rows.is_empty() => "Esc Cancel",
             (None, RunState::Running) => "Esc Cancel  Enter Details",
+            _ if self.outdated && run.rows.is_empty() => "R Reload",
+            _ if self.outdated => "Enter Details  R Reload",
             _ if run.rows.is_empty() => "S Run again  R Reload",
             _ => "Enter Details  S Run again  R Reload",
         };
@@ -291,7 +297,7 @@ impl BenchView {
             return;
         }
 
-        let summary = summary_lines(plan, run, self.previous.as_ref(), theme);
+        let summary = summary_lines(plan, run, self.previous.as_ref(), self.outdated, theme);
         let paragraph = Paragraph::new(summary.clone()).wrap(Wrap { trim: true });
         let height = u16::try_from(paragraph.line_count(body.width)).unwrap_or(u16::MAX);
         let failed = matches!(run.state, RunState::Failed(_));
@@ -302,11 +308,13 @@ impl BenchView {
         {
             // Show the whole error before the rows.
             self.message = Some(scroll_text(frame, body, summary, message));
-            if !run.rows.is_empty() {
-                frame.render_widget(Clear, footer);
-                let controls = "Up/Down Scroll  Esc Rows  S Run again";
-                frame.render_widget(Paragraph::new(controls), footer);
-            }
+            let controls = if run.rows.is_empty() {
+                "Up/Down Scroll  R Reload"
+            } else {
+                "Up/Down Scroll  Esc Rows  R Reload"
+            };
+            frame.render_widget(Clear, footer);
+            frame.render_widget(Paragraph::new(controls), footer);
             return;
         }
         let [header, content] = Layout::vertical([
@@ -374,9 +382,16 @@ fn summary_lines<'a>(
     plan: &'a BenchPlan,
     run: &'a Run,
     previous: Option<&Run>,
+    outdated: bool,
     theme: Theme,
 ) -> Vec<Line<'a>> {
-    let progress = format!("{}/{} queries", run.rows.len(), plan.tasks.len());
+    let progress = format!(
+        "Index: {}{} | {}/{} queries",
+        plan.branch.as_deref().unwrap_or("default"),
+        if outdated { " (not selected)" } else { "" },
+        run.rows.len(),
+        plan.tasks.len()
+    );
     let mut lines = vec![match &run.state {
         RunState::Running => Line::styled(format!("Running | {progress}"), theme.accent()),
         RunState::Complete => Line::styled(format!("Complete | {progress}"), theme.success()),
@@ -698,8 +713,18 @@ mod tests {
         let mut view = ready();
         press(&mut view, KeyCode::Char('s'));
         deliver(&mut view, vec![completed("find a", 300)]);
+        assert!(screen(&mut view, 80, 14).contains("Index: main | 1/"));
         assert!(!view.branch_changed());
-        assert!(screen(&mut view, 80, 14).contains("find a"));
+        deliver(&mut view, vec![BenchUpdate::Finished]);
+        for height in [4, 14] {
+            let results = screen(&mut view, 80, height);
+            assert!(results.contains("Index: main (not selected)"), "{results}");
+            assert!(results.contains("find a"), "{results}");
+            assert!(!results.contains("S Run again"), "{results}");
+        }
+        assert!(!press(&mut view, KeyCode::Char('s')));
+        assert!(press(&mut view, KeyCode::Char('r')));
+        assert!(!view.outdated);
     }
 
     #[test]
@@ -716,7 +741,7 @@ mod tests {
         );
         let first = screen(&mut view, 120, 14);
         for expected in [
-            "Complete | 2/2 queries",
+            "Complete | Index: main | 2/2 queries",
             "80.0%  find a",
             "!  0.0%  find b",
             "No earlier complete run",
@@ -726,12 +751,12 @@ mod tests {
 
         press(&mut view, KeyCode::Char('s'));
         deliver(&mut view, vec![completed("find a", 100)]);
-        assert!(screen(&mut view, 80, 12).contains("Running | 1/2 queries"));
+        assert!(screen(&mut view, 80, 12).contains("Running | Index: main | 1/2 queries"));
         assert!(view.cancel(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)));
         assert!(!view.poll(|_| panic!("a cancelled run must not continue")));
         let partial = screen(&mut view, 80, 12);
         assert!(
-            partial.contains("PARTIAL | Cancelled | 1/2 queries"),
+            partial.contains("PARTIAL | Cancelled | Index: main | 1/2 queries"),
             "{partial}"
         );
         assert!(partial.contains("90.0% (+10.0)  find a"), "{partial}");
@@ -746,7 +771,10 @@ mod tests {
             ],
         );
         let failed = screen(&mut view, 80, 12);
-        assert!(failed.contains("PARTIAL | Failed | 1/2"), "{failed}");
+        assert!(
+            failed.contains("PARTIAL | Failed | Index: main | 1/2"),
+            "{failed}"
+        );
         assert!(failed.contains("database closed"), "{failed}");
         assert!(failed.contains("70.0% (-10.0)  find a"), "{failed}");
     }
