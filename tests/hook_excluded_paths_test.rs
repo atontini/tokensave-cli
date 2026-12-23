@@ -27,6 +27,7 @@ fn write_config(root: &Path, exclude: &[&str]) {
     let config = TokenSaveConfig {
         root_dir: root.to_string_lossy().to_string(),
         exclude: exclude.iter().map(|s| (*s).to_string()).collect(),
+        default_exclude: Vec::new(),
         ..TokenSaveConfig::default()
     };
     save_config(root, &config).expect("save config");

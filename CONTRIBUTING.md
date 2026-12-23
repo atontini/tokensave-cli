@@ -499,6 +499,10 @@ them as described in [Crediting Issue Authors](#crediting-issue-authors).
 - Target `main` for bug fixes and stable features.
 - Target `beta` for experimental or breaking changes.
 - Keep PRs focused — one logical change per PR.
+- For new capabilities and substantial command changes, follow the
+  [MCP-first review](AGENTS.md#mcp-first-command-development). Identify the
+  shared API or MCP surface and explain any CLI-only or plugin-only behavior
+  in the issue or PR.
 - Include test coverage for new behavior.
 - Update `CHANGELOG.md` under an `[Unreleased]` section.
 - Credit the people who proposed the change; see [Crediting Issue Authors](#crediting-issue-authors).

@@ -582,7 +582,7 @@ async fn test_indexes_exist_after_full_migration() {
     assert!(index_exists(&conn, "idx_edges_source").await);
     assert!(index_exists(&conn, "idx_edges_target").await);
     assert!(index_exists(&conn, "idx_edges_kind").await);
-    assert!(index_exists(&conn, "idx_edges_source_kind").await);
+    assert!(index_exists(&conn, "idx_edges_source_kind_line").await);
     assert!(index_exists(&conn, "idx_edges_target_kind").await);
     assert!(index_exists(&conn, "idx_edges_unique").await);
 
@@ -1373,7 +1373,7 @@ async fn test_migrate_v15_restores_missing_indexes_and_triggers() {
     assert!(index_exists(&conn, "idx_nodes_file_path_start_line").await);
 
     // Edge indexes
-    assert!(index_exists(&conn, "idx_edges_source_kind").await);
+    assert!(index_exists(&conn, "idx_edges_source_kind_line").await);
     assert!(index_exists(&conn, "idx_edges_target_kind").await);
     assert!(index_exists(&conn, "idx_edges_kind").await);
     assert!(index_exists(&conn, "idx_edges_unique").await);
