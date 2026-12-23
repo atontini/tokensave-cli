@@ -172,9 +172,9 @@ pub(crate) mod presentation {
     ) -> Result<()> {
         let _running = RUNNING.lock().await;
         let graph = TokenSave::open_read_only(&selection.root, selection.branch.as_deref()).await?;
-        if graph.serving_branch() != planned_index.as_deref()
-            || crate::branch::current_branch(&selection.root) != *planned_checkout
-        {
+        let checkout_changed =
+            || crate::branch::current_branch(&selection.root) != *planned_checkout;
+        if graph.serving_branch() != planned_index.as_deref() || checkout_changed() {
             return Err(TokenSaveError::Config {
                 message: "The branch changed. Press R to reload.".to_owned(),
             });
@@ -189,6 +189,13 @@ pub(crate) mod presentation {
             }
         })
         .await?;
+        if checkout_changed() {
+            return Err(TokenSaveError::Config {
+                message: "The checkout changed during the run, so the results mix two branches. \
+                          Press R to reload."
+                    .to_owned(),
+            });
+        }
         Ok(())
     }
 
@@ -275,6 +282,37 @@ pub(crate) mod presentation {
                 updates.try_recv(),
                 Err(TryRecvError::Disconnected)
             ));
+        }
+
+        #[tokio::test]
+        async fn a_checkout_during_a_run_fails_it() {
+            let (directory, selection) = fixture().await;
+            let git = directory.path().join(".git");
+            std::fs::create_dir_all(git.join("objects")).unwrap();
+            std::fs::create_dir_all(git.join("refs")).unwrap();
+            let checkout = |name| {
+                std::fs::write(git.join("HEAD"), format!("ref: refs/heads/{name}\n")).unwrap();
+            };
+            checkout("main");
+            let shown = plan(selection.clone()).await.unwrap();
+            assert_eq!(shown.checkout.as_deref(), Some("main"));
+            let planned = (shown.branch, shown.checkout);
+            let queries = vec![
+                Query {
+                    task: "find hello".to_owned(),
+                };
+                50
+            ];
+            let (sender, updates) = std::sync::mpsc::channel();
+            let switch = async {
+                while updates.try_recv().is_err() {
+                    tokio::task::yield_now().await;
+                }
+                checkout("other");
+            };
+            let (result, ()) = tokio::join!(run(selection, &planned, &queries, sender), switch);
+            let error = result.unwrap_err().to_string();
+            assert!(error.contains("checkout changed during the run"), "{error}");
         }
 
         #[tokio::test]

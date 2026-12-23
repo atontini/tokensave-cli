@@ -6,7 +6,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::Line;
-use ratatui::widgets::{Paragraph, Wrap};
+use ratatui::widgets::{Clear, Paragraph, Wrap};
 
 use crate::display::{format_number, format_token_count};
 use crate::theme::Theme;
@@ -100,9 +100,20 @@ pub(crate) struct BenchView {
     detail: Option<u16>,
     /// Scroll offset while a message fills the view instead of the rows.
     message: Option<u16>,
+    /// Whether the message of a failed run was closed to reach its rows.
+    message_closed: bool,
 }
 
 impl BenchView {
+    /// Drop a plan for another branch, but keep results until the next reload.
+    pub(crate) fn branch_changed(&mut self) -> bool {
+        let unused = self.current.is_none();
+        if unused {
+            self.reload();
+        }
+        unused
+    }
+
     /// Forget the plan and results, for example after a project change.
     pub(crate) fn reload(&mut self) {
         *self = Self::default();
@@ -174,6 +185,7 @@ impl BenchView {
         self.selected = 0;
         self.detail = None;
         self.message = None;
+        self.message_closed = false;
         true
     }
 
@@ -202,13 +214,20 @@ impl BenchView {
             KeyCode::Enter if self.current.is_none() && key.kind == KeyEventKind::Press => {
                 return self.start();
             }
-            KeyCode::Enter if rows > 0 => self.detail = Some(0),
+            KeyCode::Enter if rows > 0 && self.message.is_none() => self.detail = Some(0),
             KeyCode::Char('r' | 'R') if !running => self.reload(),
             KeyCode::Up | KeyCode::Down if self.message.is_some() => {
                 self.message = self.message.map(|offset| match key.code {
                     KeyCode::Up => offset.saturating_sub(1),
                     _ => offset.saturating_add(1),
                 });
+            }
+            KeyCode::Esc if self.message.is_some() && rows > 0 => {
+                self.message = None;
+                self.message_closed = true;
+            }
+            KeyCode::Enter | KeyCode::Home | KeyCode::End if self.message.is_some() => {
+                return false;
             }
             KeyCode::Up => self.selected = self.selected.saturating_sub(1),
             KeyCode::Down => self.selected = (self.selected + 1).min(rows.saturating_sub(1)),
@@ -276,13 +295,22 @@ impl BenchView {
         let paragraph = Paragraph::new(summary.clone()).wrap(Wrap { trim: true });
         let height = u16::try_from(paragraph.line_count(body.width)).unwrap_or(u16::MAX);
         let failed = matches!(run.state, RunState::Failed(_));
-        if failed && self.detail.is_none() && height > body.height.saturating_sub(2) {
+        if failed
+            && !self.message_closed
+            && self.detail.is_none()
+            && height > body.height.saturating_sub(2)
+        {
             // Show the whole error before the rows.
             self.message = Some(scroll_text(frame, body, summary, message));
+            if !run.rows.is_empty() {
+                frame.render_widget(Clear, footer);
+                let controls = "Up/Down Scroll  Esc Rows  S Run again";
+                frame.render_widget(Paragraph::new(controls), footer);
+            }
             return;
         }
         let [header, content] = Layout::vertical([
-            Constraint::Length(height.min(body.height.saturating_sub(2))),
+            Constraint::Length(height.min(body.height.saturating_sub(2).max(1))),
             Constraint::Min(0),
         ])
         .areas(body);
@@ -650,8 +678,28 @@ mod tests {
         );
         screen(&mut view, 36, 4);
         assert!(scroll(&mut view).contains("END"));
+        // The rows come back before one can be opened.
+        assert!(!press(&mut view, KeyCode::Enter));
+        assert!(press(&mut view, KeyCode::Esc));
+        let rows = screen(&mut view, 36, 4);
+        assert!(
+            rows.contains("find a") && rows.contains("PARTIAL"),
+            "{rows}"
+        );
         assert!(press(&mut view, KeyCode::Enter));
         assert!(screen(&mut view, 36, 4).contains("find a"));
+    }
+
+    #[test]
+    fn another_branch_replaces_only_an_unused_plan() {
+        let mut view = ready();
+        assert!(view.branch_changed());
+        assert!(view.plan.is_none());
+        let mut view = ready();
+        press(&mut view, KeyCode::Char('s'));
+        deliver(&mut view, vec![completed("find a", 300)]);
+        assert!(!view.branch_changed());
+        assert!(screen(&mut view, 80, 14).contains("find a"));
     }
 
     #[test]
