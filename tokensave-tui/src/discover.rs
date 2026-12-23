@@ -21,6 +21,7 @@ pub(crate) const SHORTCUTS: &[&str] = &[
     "Esc  Return to the list",
     "T  Change the reporting window",
     "R  Reload recorded turns",
+    "Run tokensave discover to import new sessions",
 ];
 
 /// One native navigation tool and its suggested TokenSave queries.
@@ -187,7 +188,11 @@ impl DiscoverView {
             "{} examined | {} replaceable | {}/{} measured",
             report.examined, report.replaceable, report.measured, report.replaceable,
         );
-        let estimate = token_summary(report.measured, report.addressable, report.recoverable);
+        let estimate = if report.replaceable == 0 {
+            "Nothing to estimate: no replaceable turns".to_owned()
+        } else {
+            token_summary(report.measured, report.addressable, report.recoverable)
+        };
         let summary = vec![Line::raw(coverage), Line::raw(estimate)];
         let summary = Paragraph::new(summary).wrap(Wrap { trim: true });
         let height = u16::try_from(summary.line_count(body.width)).unwrap_or(u16::MAX);
@@ -239,6 +244,9 @@ impl DiscoverView {
     /// fits, because a clipped number or unit still looks valid.
     fn compact_totals(&self, report: &DiscoverReport, width: u16) -> String {
         let range = self.range();
+        if report.replaceable == 0 {
+            return format!("{range}: none replaceable");
+        }
         if report.measured == 0 {
             return format!("{range}: no sizes");
         }
@@ -515,6 +523,10 @@ mod tests {
         assert!(draw(&mut view, 40).contains("No recorded Claude Code turns"));
         key(&mut view, KeyCode::Char('r'));
         assert!(view.poll(|_| Some(Ok(empty(4)))));
-        assert!(draw(&mut view, 120).contains("No replaceable navigation turns"));
+        let none = draw(&mut view, 120);
+        assert!(none.contains("No replaceable navigation turns"), "{none}");
+        assert!(none.contains("Nothing to estimate"), "{none}");
+        assert!(!none.contains("unavailable"), "{none}");
+        assert_eq!(view.compact_totals(&empty(4), 36), "7d: none replaceable");
     }
 }

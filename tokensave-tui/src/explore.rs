@@ -466,7 +466,7 @@ impl ExploreView {
 
     pub(crate) fn render(&mut self, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
         let [header, query, tabs, body, footer] = Layout::vertical([
-            Constraint::Length(self.header_height(area)),
+            Constraint::Length(self.header_height(area, theme)),
             Constraint::Length(1),
             Constraint::Length(1),
             Constraint::Min(0),
@@ -554,9 +554,9 @@ impl ExploreView {
         }
     }
 
-    fn header_height(&self, area: Rect) -> u16 {
+    fn header_height(&self, area: Rect, theme: Theme) -> u16 {
         let Some(index) = &self.index else { return 1 };
-        let paragraph = Paragraph::new(self.header_lines(index)).wrap(Wrap { trim: true });
+        let paragraph = Paragraph::new(self.header_lines(index, theme)).wrap(Wrap { trim: true });
         let lines = u16::try_from(paragraph.line_count(area.width)).unwrap_or(u16::MAX);
         lines.min(
             area.height
@@ -565,7 +565,7 @@ impl ExploreView {
     }
 
     /// Warnings come first, so that a short terminal cuts the identity instead.
-    fn header_lines<'a>(&self, index: &'a ExploreIndex) -> Vec<Line<'a>> {
+    fn header_lines<'a>(&self, index: &'a ExploreIndex, theme: Theme) -> Vec<Line<'a>> {
         let date = index
             .last_index_at
             .and_then(|ts| i64::try_from(ts).ok())
@@ -583,13 +583,16 @@ impl ExploreView {
             );
         let mut lines = Vec::new();
         if self.index_changed {
-            lines.push(Line::raw("The index changed, so the results were reloaded"));
+            lines.push(Line::styled(
+                "The index changed, so the results were reloaded",
+                theme.warning(),
+            ));
         }
         lines.extend(
             index
                 .warnings
                 .iter()
-                .map(|warning| Line::raw(format!("Warning: {warning}"))),
+                .map(|warning| Line::styled(format!("Warning: {warning}"), theme.warning())),
         );
         lines.extend([
             Line::raw(format!("Project  {} | Read-only", index.project)),
@@ -604,7 +607,7 @@ impl ExploreView {
     fn render_header(&self, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
         let lines = self.index.as_ref().map_or_else(
             || vec![Line::raw("Read-only graph")],
-            |index| self.header_lines(index),
+            |index| self.header_lines(index, theme),
         );
         frame.render_widget(
             Paragraph::new(lines)
@@ -634,7 +637,7 @@ impl ExploreView {
         if self.panel == Panel::DeadCode {
             lines.extend(
                 [
-                    "Private functions, no trait methods",
+                    "Non-public functions, no trait methods",
                     "Dynamic use is not covered",
                 ]
                 .map(|line| Line::styled(line, theme.accent())),

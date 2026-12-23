@@ -259,6 +259,19 @@ async fn tui_snapshot_matches_the_discover_report_and_preserves_coverage() {
     assert_eq!(recent["replaceable_turns"], 1);
     assert_eq!(recent["turns_with_measured_sizes"], 1);
 
+    // The importing command must not report lower totals either.
+    let raw = libsql::Builder::new_local(&db_path).build().await.unwrap();
+    let conn = raw.connect().unwrap();
+    conn.execute_batch("UPDATE turns SET tool_names = x'ff' WHERE message_id = 'legacy'")
+        .await
+        .unwrap();
+    drop((conn, raw));
+    let output = run(&["discover", "--since", "all", "--json"]);
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    assert!(error.contains("accounting database"), "{error}");
+
     // Keep this test isolated from the real global database on all platforms.
     let broken_home = TempDir::new().unwrap();
     let broken_db =
