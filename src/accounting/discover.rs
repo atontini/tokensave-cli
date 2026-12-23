@@ -58,9 +58,7 @@
 /// recoverable column, and the addressable figure stands on its own.
 pub const RECOVERABLE_FRACTION: f64 = 0.5;
 
-use crate::accounting::constants::{
-    BASH_SEARCH_EXCLUDED_PREFIX, BASH_SEARCH_TOOL, DISCOVER_BUSY_TIMEOUT,
-};
+use crate::accounting::constants::{BASH_SEARCH_EXCLUDED_PREFIX, BASH_SEARCH_TOOL};
 use crate::hooks::BashSearchExclusion;
 
 /// Which tokensave graph query would have replaced a navigation tool.
@@ -277,109 +275,10 @@ fn turn_exclusions(tools: &[&str], counted: bool) -> Vec<ExclusionReason> {
     reasons
 }
 
-/// Read recorded Claude Code turns since a Unix timestamp through a read-only
-/// connection.
-///
-/// Unlike [`crate::global_db::GlobalDb::open_at`], this never creates or
-/// migrates the database, and a failed read is an error instead of a shorter
-/// list. An absent database or `turns` table means that nothing is recorded.
-/// Columns that a legacy database lacks take the defaults of their migration.
-pub async fn recorded_turns(
-    db_path: &std::path::Path,
-    since: u64,
-) -> crate::errors::Result<Vec<(String, u64)>> {
-    if !db_path.try_exists()? {
-        return Ok(Vec::new());
-    }
-    read_turns(db_path, since)
-        .await
-        .map_err(|error| crate::errors::TokenSaveError::Config {
-            message: format!("Could not read the TokenSave accounting database: {error}"),
-        })
-}
-
-async fn read_turns(
-    db_path: &std::path::Path,
-    since: u64,
-) -> crate::errors::Result<Vec<(String, u64)>> {
-    crate::db::compatibility::preflight_with_busy_timeout(db_path, 0, DISCOVER_BUSY_TIMEOUT)
-        .await?;
-    let db = libsql::Builder::new_local(db_path)
-        .flags(libsql::OpenFlags::SQLITE_OPEN_READ_ONLY)
-        .build()
-        .await?;
-    let conn = db.connect()?;
-    conn.busy_timeout(DISCOVER_BUSY_TIMEOUT)?;
-    // One transaction, so that another process cannot migrate the table
-    // between the two reads and leave the query without its agent filter.
-    let snapshot = conn.transaction().await?;
-    let columns = turn_columns(&snapshot).await?;
-    select_turns(&snapshot, &columns, since).await
-}
-
-async fn turn_columns(
-    conn: &libsql::Connection,
-) -> crate::errors::Result<std::collections::HashSet<String>> {
-    let mut columns = std::collections::HashSet::new();
-    let mut rows = conn.query("PRAGMA table_info(turns)", ()).await?;
-    while let Some(row) = rows.next().await? {
-        columns.insert(row.get::<String>(1)?);
-    }
-    Ok(columns)
-}
-
-async fn select_turns(
-    conn: &libsql::Connection,
-    columns: &std::collections::HashSet<String>,
-    since: u64,
-) -> crate::errors::Result<Vec<(String, u64)>> {
-    if columns.is_empty() {
-        return Ok(Vec::new());
-    }
-    let result_tokens = if columns.contains("tool_result_tokens") {
-        "tool_result_tokens"
-    } else {
-        "0"
-    };
-    // Before the `agent` column existed, only Claude Code turns were recorded.
-    let agent = if columns.contains("agent") {
-        " AND agent = 'claude'"
-    } else {
-        ""
-    };
-    // libsql panics on text that is not UTF-8, so the names are read as bytes.
-    let query = format!(
-        "SELECT CAST(tool_names AS BLOB), {result_tokens}, typeof(tool_names) = 'text' \
-         FROM turns WHERE timestamp >= ?1{agent}"
-    );
-    let since = i64::try_from(since).unwrap_or(i64::MAX);
-    let mut rows = conn.query(&query, libsql::params![since]).await?;
-    let mut turns = Vec::new();
-    while let Some(row) = rows.next().await? {
-        // `Row::get` also panics when a stored value has another type.
-        let values = (row.get_value(0)?, row.get_value(1)?, row.get_value(2)?);
-        let valid = match values {
-            (
-                libsql::Value::Blob(names),
-                libsql::Value::Integer(tokens),
-                libsql::Value::Integer(1),
-            ) => String::from_utf8(names).ok().map(|names| (names, tokens)),
-            _ => None,
-        };
-        let Some((tool_names, tokens)) = valid else {
-            return Err(crate::errors::TokenSaveError::Config {
-                message: "a recorded turn has an invalid value".into(),
-            });
-        };
-        turns.push((tool_names, u64::try_from(tokens).unwrap_or(0)));
-    }
-    Ok(turns)
-}
-
 /// Analyze `(tool_names, input_tokens)` rows into a ranked [`DiscoverReport`].
 ///
 /// Pure function over already-fetched rows: deterministic, no I/O, no LLM. The
-/// caller supplies rows via [`recorded_turns`].
+/// caller supplies rows via [`crate::global_db::GlobalDb::read_nav_turns`].
 pub fn analyze(turns: &[(String, u64)]) -> DiscoverReport {
     let mut read = BucketStat {
         bucket: NavBucket::Read,
@@ -453,41 +352,6 @@ pub fn analyze(turns: &[(String, u64)]) -> DiscoverReport {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
-
-    #[tokio::test]
-    async fn a_concurrent_migration_cannot_change_a_running_report() {
-        let dir = tempfile::TempDir::new().unwrap();
-        let db = libsql::Builder::new_local(dir.path().join("ledger.db"))
-            .build()
-            .await
-            .unwrap();
-        let writer = db.connect().unwrap();
-        writer
-            .execute_batch(
-                "PRAGMA journal_mode = WAL;
-                 CREATE TABLE turns (timestamp INTEGER, tool_names TEXT);
-                 INSERT INTO turns VALUES (1, 'Read');",
-            )
-            .await
-            .unwrap();
-        let reader = db.connect().unwrap();
-        let snapshot = reader.transaction().await.unwrap();
-        let columns = turn_columns(&snapshot).await.unwrap();
-        writer
-            .execute_batch(
-                "ALTER TABLE turns ADD COLUMN agent TEXT NOT NULL DEFAULT 'claude';
-                 INSERT INTO turns VALUES (2, 'Read', 'codex');",
-            )
-            .await
-            .unwrap();
-        let turns = select_turns(&snapshot, &columns, 0).await.unwrap();
-        assert_eq!(turns, [("Read".to_owned(), 0)]);
-        drop(snapshot);
-
-        let columns = turn_columns(&reader).await.unwrap();
-        let turns = select_turns(&reader, &columns, 0).await.unwrap();
-        assert_eq!(turns.len(), 1, "other agents stay out of the report");
-    }
 
     fn t(tools: &str, input: u64) -> (String, u64) {
         (tools.to_string(), input)
