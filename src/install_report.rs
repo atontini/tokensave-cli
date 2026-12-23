@@ -724,7 +724,7 @@ pub(crate) mod presentation {
         }
 
         #[test]
-        fn agents_that_share_project_rules_report_the_same_file() {
+        fn only_the_owner_of_shared_project_rules_reports_their_content() {
             let directory = tempfile::tempdir().unwrap();
             let project_path = directory.path().join("project");
             std::fs::create_dir_all(&project_path).unwrap();
@@ -732,14 +732,15 @@ pub(crate) mod presentation {
             crate::agents::rules::write_rules_block(&rules, "pi", "Use TokenSave.").unwrap();
             let scope = InstallScope::Local { project_path };
             let agents = collect(&directory.path().join("home"), &scope).agents;
-            for id in ["pi", "droid", "opencode"] {
+            // The review of an install compares the paths and names the owner.
+            for (id, owns) in [("pi", true), ("droid", false), ("opencode", false)] {
                 let agent = agents.iter().find(|agent| agent.id == id).unwrap();
-                assert!(
-                    agent.files.iter().any(|file| {
-                        Path::new(&file.path) == rules && file.has_tokensave_content == Some(true)
-                    }),
-                    "{id}"
-                );
+                let file = agent
+                    .files
+                    .iter()
+                    .find(|file| Path::new(&file.path) == rules)
+                    .unwrap();
+                assert_eq!(file.has_tokensave_content, Some(owns), "{id}");
             }
         }
 
