@@ -169,6 +169,8 @@ enum Step {
         shown: bool,
         /// Whether the scope and every action, or the end, have been visible.
         read: bool,
+        /// The width that `offset` counts wrapped rows for.
+        width: u16,
     },
     /// The marked changes would undo each other.
     Conflict {
@@ -379,6 +381,7 @@ impl InstallView {
             offset: 0,
             shown: false,
             read: false,
+            width: 0,
         };
         true
     }
@@ -417,8 +420,16 @@ impl InstallView {
                 offset,
                 shown,
                 read,
+                width,
                 ..
             } => {
+                // Wrapped again, the same offset can skip rows not yet shown.
+                if *width != body.width {
+                    *width = body.width;
+                    if !*read {
+                        *offset = 0;
+                    }
+                }
                 heading = Line::styled(
                     format!("Apply these {} changes?", changes.len()),
                     theme.warning(),
@@ -1103,6 +1114,31 @@ mod tests {
         assert!(review.contains("Can replace older FILE.bak"), "{review}");
         press(&mut view, KeyCode::Char('y'));
         assert!(view.is_applying());
+    }
+
+    #[test]
+    fn a_wider_terminal_does_not_skip_unread_notes() {
+        let mut view = InstallView::new(false);
+        view.poll(|_| {
+            let mut update = inventory(false);
+            if let InstallUpdate::Inventory(inventory) = &mut update {
+                inventory.agents[0].notes = (0..12)
+                    .map(|index| format!("Note {index} {}", "text ".repeat(20)))
+                    .collect();
+            }
+            Some(Ok(update))
+        });
+        press(&mut view, KeyCode::Char(' '));
+        press(&mut view, KeyCode::Enter);
+        for _ in 0..40 {
+            assert!(!screen(&mut view, 40, 6).contains("Y Apply"));
+            press(&mut view, KeyCode::Down);
+        }
+        let wide = screen(&mut view, 120, 6);
+        assert!(wide.contains("Scope: Global"), "{wide}");
+        assert!(!wide.contains("Y Apply"), "{wide}");
+        press(&mut view, KeyCode::Char('y'));
+        assert!(!view.is_applying());
     }
 
     fn sharing() -> InstallView {
