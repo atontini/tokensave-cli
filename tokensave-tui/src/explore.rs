@@ -509,6 +509,8 @@ impl ExploreView {
             "Enter Search  Esc Cancel"
         } else if self.detail_scroll.is_some() {
             "Up/Down Scroll  Esc List  Backspace Previous"
+        } else if body.height == 0 && self.failure.is_none() {
+            "Enlarge the terminal to browse"
         } else {
             "/ Search  Tab Lists  Enter Open  D Details  Esc Back  R Reload"
         };
@@ -535,7 +537,6 @@ impl ExploreView {
 
         self.rows_hidden = body.height == 0;
         if self.rows_hidden {
-            frame.render_widget(Paragraph::new("Enlarge the terminal to browse"), footer);
             return;
         }
         self.wide = area.width >= constants::DETAIL_WIDTH;
@@ -1099,7 +1100,9 @@ mod tests {
                 assert!(screen.contains("> caller"), "{width}x{height}\n{screen}");
             }
             assert!(draw_at(&mut view, width, 7).contains("Fallback index"));
-            assert!(draw_at(&mut view, width, 3).contains("Enlarge the terminal"));
+            let short = draw_at(&mut view, width, 3);
+            assert!(short.contains("Enlarge the terminal to browse"), "{short}");
+            assert!(!short.contains("Details"), "{short}");
             let enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
             assert!(!view.handle(enter));
             draw_at(&mut view, width, 4);

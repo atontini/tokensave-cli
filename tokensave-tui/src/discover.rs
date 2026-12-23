@@ -17,6 +17,7 @@ pub(crate) const SHORTCUTS: &[&str] = &[
     "Tab  Switch opportunities and Bash exclusions",
     "Up / Down  Select a row or scroll its details",
     "Enter  Inspect the selected row",
+    "Home / End  First or last row",
     "Esc  Return to the list",
     "T  Change the reporting window",
     "R  Reload recorded turns",
@@ -127,6 +128,10 @@ impl DiscoverView {
             KeyCode::Down if self.detail_scroll.is_some() => {
                 self.detail_scroll = self.detail_scroll.map(|offset| offset.saturating_add(1));
             }
+            KeyCode::Home if self.detail_scroll.is_some() => self.detail_scroll = Some(0),
+            KeyCode::End if self.detail_scroll.is_some() => self.detail_scroll = Some(u16::MAX),
+            KeyCode::Home => self.selected = 0,
+            KeyCode::End => self.selected = self.row_count().saturating_sub(1),
             KeyCode::Up => self.selected = self.selected.saturating_sub(1),
             KeyCode::Down => {
                 self.selected = (self.selected + 1).min(self.row_count().saturating_sub(1))
@@ -189,8 +194,8 @@ impl DiscoverView {
         let available = body.height.saturating_sub(2);
         if height > available {
             // Keep the totals on screen when the summary has no room.
-            let totals =
-                Paragraph::new(self.compact_totals(report, title.width)).style(theme.accent());
+            let totals = Paragraph::new(self.compact_totals(report, title.width))
+                .style(theme.canvas().patch(theme.accent()));
             frame.render_widget(Clear, title);
             frame.render_widget(totals, title);
         }
@@ -430,6 +435,31 @@ mod tests {
             .draw(|frame| view.render(frame, frame.area(), Theme::Monochrome))
             .unwrap();
         terminal.backend().to_string()
+    }
+
+    #[test]
+    fn compact_totals_keep_the_canvas_and_home_and_end_move() {
+        let mut view = DiscoverView::new(RANGES, "30d");
+        view.poll(|_| Some(Ok(sample())));
+        let theme = Theme::TrueColor;
+        let mut terminal = Terminal::new(TestBackend::new(36, 5)).unwrap();
+        terminal
+            .draw(|frame| view.render(frame, frame.area(), theme))
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        assert_eq!(Some(buffer[(0, 0)].bg), theme.canvas().bg);
+        assert_eq!(Some(buffer[(35, 0)].bg), theme.canvas().bg);
+
+        key(&mut view, KeyCode::End);
+        assert_eq!(view.selected, 1);
+        key(&mut view, KeyCode::Home);
+        assert_eq!(view.selected, 0);
+        key(&mut view, KeyCode::Enter);
+        key(&mut view, KeyCode::End);
+        draw(&mut view, 36);
+        assert!(view.detail_scroll.is_some_and(|offset| offset < 100));
+        key(&mut view, KeyCode::Home);
+        assert_eq!(view.detail_scroll, Some(0));
     }
 
     #[test]

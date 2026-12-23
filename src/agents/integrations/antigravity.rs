@@ -354,7 +354,7 @@ impl AgentIntegration for AntigravityIntegration {
     }
 
     fn install_paths(&self, ctx: &InstallContext) -> Vec<PathBuf> {
-        if ctx.is_local() {
+        if ctx.is_local() || !permissions_management_enabled(&ctx.home) {
             Vec::new()
         } else {
             vec![cli_settings_path(&ctx.home)]
@@ -376,7 +376,7 @@ impl AgentIntegration for AntigravityIntegration {
         ] {
             if legacy.exists() {
                 effects.push(format!(
-                    "removes TokenSave from {}, and deletes the file if nothing else is left",
+                    "removes any TokenSave entry from {}, and deletes the file if nothing else is left",
                     legacy.display()
                 ));
             }
