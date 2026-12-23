@@ -7,6 +7,10 @@ and this project uses [maintenance-based versioning](TOKENSAVE-VERSIONING.md), n
 
 ## [Unreleased]
 
+### Changed
+
+- Monitor uses the shared terminal theme for its cards, coverage states, focus, and selection, with ANSI-256, ANSI-16, and monochrome fallbacks. Numeric table columns are right-aligned, and narrow tables shorten counts instead of clipping them. (Refs #1445)
+
 ### Fixed
 
 - Separate the language counts from the node kinds in the Ratatui Status view, which were printed without a gap. (Refs #1444)
