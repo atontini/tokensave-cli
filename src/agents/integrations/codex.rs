@@ -133,7 +133,11 @@ impl AgentIntegration for CodexIntegration {
         let config_path = codex_dir.join(codex_config::CONFIG_FILE);
 
         if has_user_approvals(&config_path, ctx) {
-            plan.skipped("MCP server", "contains user-managed tool approvals");
+            plan.kept(
+                "MCP server",
+                &config_path,
+                crate::agents::uninstall::USER_APPROVALS,
+            );
         } else {
             plan.toml_mcp(&config_path);
         }

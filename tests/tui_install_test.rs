@@ -232,11 +232,12 @@ fn every_file_an_install_writes_is_announced() {
                     .expect("files")
                     .iter()
                     .any(|file| file["path"] == name);
-                let noted = entry["notes"]
-                    .as_array()
-                    .expect("notes")
-                    .iter()
-                    .any(|note| note.as_str().expect("note").contains(name));
+                let noted = ["notes", "install_notes"].iter().any(|field| {
+                    let notes = entry[field].as_array().expect("notes");
+                    notes
+                        .iter()
+                        .any(|note| note.as_str().expect("note").contains(name))
+                });
                 if !listed && !noted {
                     missing.push(format!("{id} local={local}: {name}"));
                 }
@@ -247,7 +248,7 @@ fn every_file_an_install_writes_is_announced() {
 }
 
 fn notes(entry: &Value) -> String {
-    entry["notes"].to_string()
+    format!("{} {}", entry["notes"], entry["install_notes"])
 }
 
 #[test]
@@ -352,4 +353,79 @@ fn named_pipes_do_not_block_the_inventory() {
         .recv_timeout(std::time::Duration::from_secs(20))
         .expect("the inventory must not wait for a pipe");
     assert_eq!(agent(&report, "claude")["state"], "unknown");
+}
+
+#[test]
+fn a_reinstall_over_user_approvals_announces_every_file_and_backup() {
+    let cases = [
+        (
+            "codex",
+            ".codex/config.toml",
+            "[mcp_servers.tokensave]\ncommand = \"old\"\n\
+             [mcp_servers.tokensave.tools.demo]\napproval_mode = \"approve\"\n",
+        ),
+        (
+            "gemini",
+            ".gemini/settings.json",
+            r#"{"mcpServers":{"tokensave":{"command":"old","trust":true}}}"#,
+        ),
+        (
+            "qwen",
+            ".qwen/settings.json",
+            r#"{"mcpServers":{"tokensave":{"command":"old","trust":true}}}"#,
+        ),
+        (
+            "kiro",
+            ".kiro/agents/tokensave.json",
+            r#"{"name":"tokensave","allowedTools":["demo"]}"#,
+        ),
+    ];
+    let mut backups = 0;
+    for (id, file, contents) in cases {
+        let fixture = Fixture::new();
+        let settings = fixture.home.join(".tokensave");
+        std::fs::create_dir(&settings).expect("settings directory");
+        std::fs::write(settings.join("config.toml"), "manage_permissions = false\n")
+            .expect("user settings");
+        let config = file
+            .split('/')
+            .fold(fixture.home.clone(), |path, part| path.join(part));
+        std::fs::create_dir_all(config.parent().expect("parent")).expect("agent directory");
+        std::fs::write(&config, contents).expect("agent configuration");
+
+        let report = fixture.inventory(false);
+        let entry = agent(&report, id);
+        let listed: Vec<_> = entry["files"]
+            .as_array()
+            .expect("files")
+            .iter()
+            .map(|file| file["path"].as_str().expect("path"))
+            .collect();
+        assert!(listed.contains(&config.to_str().expect("path")), "{entry}");
+        assert!(notes(entry).contains("user-managed"), "{entry}");
+        if id != "kiro" {
+            assert_eq!(entry["state"], "installed", "{entry}");
+        }
+
+        let before = fixture.files();
+        let output = fixture.run(&["install", "--agent", id, "--git-hook", "no"]);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        for (path, contents) in fixture.files() {
+            if path.starts_with(&settings) || before.get(&path) == Some(&contents) {
+                continue;
+            }
+            let name = path.to_str().expect("fixture path");
+            let original = name.strip_suffix(".bak").unwrap_or(name);
+            backups += usize::from(original != name);
+            assert!(
+                listed.contains(&original) || notes(entry).contains(original),
+                "{id}: {name}"
+            );
+        }
+    }
+    assert!(backups > 0, "no install made a backup");
 }

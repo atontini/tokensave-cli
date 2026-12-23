@@ -5,7 +5,9 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-use crate::agents::uninstall::{Finding, UninstallPlan};
+use crate::agents::uninstall::{
+    Finding, UninstallPlan, OUTSIDE_PROJECT, USER_APPROVALS, USER_TRUST,
+};
 use crate::agents::{self, AgentIntegration, InstallContext, InstallScope};
 use crate::errors::{Result, TokenSaveError};
 
@@ -47,7 +49,9 @@ pub struct AgentEntry {
     pub files: Vec<ManagedFile>,
     /// Content that a removal keeps, and files that could not be inspected.
     pub notes: Vec<String>,
-    /// Changes when a new inventory of this agent would differ.
+    /// What an install changes besides `files`.
+    pub install_notes: Vec<String>,
+    /// Changes when these files or notes, or the content of a file, change.
     #[cfg(feature = "tui")]
     #[serde(skip)]
     pub(crate) fingerprint: [u8; 32],
@@ -112,14 +116,15 @@ fn entry(
     let id = agent.id();
     let mut files = Vec::new();
     let mut notes = Vec::new();
+    let mut install_notes = Vec::new();
     let mut owned = false;
     let mut unreadable = false;
     let mut mcp = false;
     let supported = !local || agent.supports_local();
     #[cfg(feature = "tui")]
-    let mut fingerprint = [0; 32];
+    let mut places = Vec::new();
     if supported {
-        notes.extend(agent.install_note(context));
+        install_notes.extend(agent.install_note(context));
         let base = match &context.scope {
             InstallScope::Local { project_path } => project_path,
             InstallScope::Global => &context.home,
@@ -128,22 +133,22 @@ fn entry(
         plan.plan_agent(agent, context);
         #[cfg(feature = "tui")]
         {
-            fingerprint = plan.fingerprint();
+            places.push(plan.fingerprint());
         }
         let prefix = format!("{} / ", agent.name());
         for (label, path, finding) in plan.findings() {
             let label = label.strip_prefix(&prefix).unwrap_or(label);
             let has_content = matches!(finding, Finding::Owned);
             owned |= has_content;
-            unreadable |= matches!(finding, Finding::Failed(_));
-            // A kept entry without a path is a registration the user has
-            // customized, so the integration is present.
+            unreadable |= matches!(finding, Finding::Failed(_) | Finding::Kept(OUTSIDE_PROJECT));
+            // A registration that the user has customized is also present.
             mcp |= label.contains("MCP")
-                && match path {
+                && match finding {
                     // Some entries cover more than the server, so their
                     // content alone does not prove a registration.
-                    Some(path) => has_content && (label == MCP_LABEL || holds_server(path)),
-                    None => matches!(finding, Finding::Kept(_)),
+                    Finding::Owned => label == MCP_LABEL || path.is_some_and(holds_server),
+                    Finding::Kept(reason) => [USER_APPROVALS, USER_TRUST].contains(&reason),
+                    Finding::Clear | Finding::Failed(_) => false,
                 };
             if let Finding::Kept(reason) | Finding::Failed(reason) = finding {
                 let place = path.map_or_else(String::new, |path| format!(" ({})", path.display()));
@@ -165,7 +170,14 @@ fn entry(
     }
     if !local && id == "claude" {
         if let Ok(directory) = std::env::current_dir() {
-            notes.extend(claude_project_notes(&directory));
+            let files = claude_project_files(&directory);
+            #[cfg(feature = "tui")]
+            places.extend(
+                files
+                    .iter()
+                    .map(|path| agents::uninstall::place_fingerprint(path)),
+            );
+            install_notes.extend(claude_project_notes(&files));
         }
     }
     let state = if !supported {
@@ -191,11 +203,27 @@ fn entry(
         installed: state == State::Installed,
         state,
         supports_local: agent.supports_local(),
+        #[cfg(feature = "tui")]
+        fingerprint: fingerprint(&places, &[&notes, &install_notes]),
         files,
         notes,
-        #[cfg(feature = "tui")]
-        fingerprint,
+        install_notes,
     }
+}
+
+#[cfg(feature = "tui")]
+fn fingerprint(places: &[[u8; 32]], notes: &[&[String]]) -> [u8; 32] {
+    use sha2::{Digest as _, Sha256};
+
+    let mut hash = Sha256::new();
+    for place in places {
+        hash.update(place);
+    }
+    for note in notes.iter().copied().flatten() {
+        hash.update((note.len() as u64).to_le_bytes());
+        hash.update(note);
+    }
+    hash.finalize().into()
 }
 
 /// Whether a JSON configuration registers `TokenSave` as an MCP server.
@@ -233,14 +261,18 @@ fn link_note(path: &Path, base: &Path) -> Option<String> {
     })
 }
 
-/// A global Claude Code install removes `TokenSave` from the configuration of
-/// the current directory, which no global path mentions.
-fn claude_project_notes(directory: &Path) -> Vec<String> {
+/// The configuration of the current directory that a global Claude Code install
+/// cleans up, which no global path mentions.
+fn claude_project_files(directory: &Path) -> [PathBuf; 2] {
     [
         directory.join(".mcp.json"),
         directory.join(".claude").join("settings.local.json"),
     ]
-    .into_iter()
+}
+
+fn claude_project_notes(files: &[PathBuf]) -> Vec<String> {
+    files
+    .iter()
     .filter(|path| {
         let config = agents::load_jsonc_file(path);
         config.pointer("/mcpServers/tokensave").is_some()
@@ -285,6 +317,8 @@ pub fn write_snapshot(local: bool) -> Result<()> {
 
 #[cfg(feature = "tui")]
 pub(crate) mod presentation {
+    use std::fs::File;
+    use std::io::{Read as _, Seek as _, SeekFrom};
     use std::path::Path;
     use std::process::{ExitStatus, Stdio};
     use std::sync::Arc;
@@ -294,7 +328,6 @@ pub(crate) mod presentation {
         InstallAction, InstallAgent, InstallChange, InstallFile, InstallInventory, InstallOutcome,
         InstallResult, InstallState,
     };
-    use tokio::io::{AsyncRead, AsyncReadExt as _};
     use tokio::process::Command;
     use tokio::sync::Mutex;
 
@@ -307,8 +340,8 @@ pub(crate) mod presentation {
 
         pub(super) const AGENT_TIMEOUT: Duration = Duration::from_secs(120);
         pub(super) const MAX_OUTPUT_LINES: usize = 40;
-        /// The end of each output stream that is kept in memory.
-        pub(super) const MAX_OUTPUT_BYTES: usize = 16 * 1024;
+        /// The end of each output stream that is shown.
+        pub(super) const MAX_OUTPUT_BYTES: u64 = 16 * 1024;
     }
 
     pub(crate) fn inventory(local: bool) -> Result<InstallInventory> {
@@ -340,6 +373,7 @@ pub(crate) mod presentation {
                         })
                         .collect(),
                     notes: agent.notes,
+                    install_notes: agent.install_notes,
                     fingerprint: agent.fingerprint,
                 })
                 .collect(),
@@ -453,33 +487,30 @@ pub(crate) mod presentation {
     }
 
     /// The exit status and the end of both output streams.
+    ///
+    /// The command writes to unnamed temporary files, not to pipes. A command
+    /// that outlives the terminal view must not fail halfway through its
+    /// changes because nothing reads its messages any more.
     async fn capture(mut command: Command) -> std::io::Result<(ExitStatus, Vec<u8>, Vec<u8>)> {
-        let mut child = command
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()?;
-        let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
-        let (status, stdout, stderr) =
-            tokio::join!(child.wait(), read_end(stdout), read_end(stderr));
-        Ok((status?, stdout?, stderr?))
+        let (stdout, stderr) = (tempfile::tempfile()?, tempfile::tempfile()?);
+        let status = command
+            .stdout(stdout.try_clone()?)
+            .stderr(stderr.try_clone()?)
+            .spawn()?
+            .wait()
+            .await?;
+        Ok((status, read_end(stdout)?, read_end(stderr)?))
     }
 
-    /// Read everything, so that the command never blocks, and keep the end.
-    async fn read_end(stream: Option<impl AsyncRead + Unpin>) -> std::io::Result<Vec<u8>> {
-        let mut kept = Vec::new();
-        let Some(mut stream) = stream else {
-            return Ok(kept);
-        };
-        let mut chunk = vec![0; constants::MAX_OUTPUT_BYTES];
-        loop {
-            let length = stream.read(&mut chunk).await?;
-            if length == 0 {
-                return Ok(kept);
-            }
-            kept.extend_from_slice(&chunk[..length]);
-            let excess = kept.len().saturating_sub(constants::MAX_OUTPUT_BYTES);
-            kept.drain(..excess);
-        }
+    fn read_end(mut file: File) -> std::io::Result<Vec<u8>> {
+        let length = file.metadata()?.len();
+        file.seek(SeekFrom::Start(
+            length.saturating_sub(constants::MAX_OUTPUT_BYTES),
+        ))?;
+        let mut end = Vec::new();
+        file.take(constants::MAX_OUTPUT_BYTES)
+            .read_to_end(&mut end)?;
+        Ok(end)
     }
 
     async fn run(
@@ -582,15 +613,18 @@ pub(crate) mod presentation {
     #[cfg(test)]
     #[allow(clippy::unwrap_used)]
     mod tests {
+        use super::super::{claude_project_files, claude_project_notes};
         use super::*;
 
-        #[tokio::test]
-        async fn output_is_drained_but_only_its_end_is_kept() {
-            let limit = constants::MAX_OUTPUT_BYTES;
-            let mut output = vec![b'a'; limit * 5 + 7];
-            output.extend_from_slice(b"the last words");
-            let kept = read_end(Some(output.as_slice())).await.unwrap();
-            assert_eq!(kept.len(), limit);
+        #[test]
+        fn only_the_end_of_the_output_is_kept() {
+            use std::io::Write as _;
+
+            let mut file = tempfile::tempfile().unwrap();
+            file.write_all(&vec![b'a'; 100_000]).unwrap();
+            file.write_all(b"the last words").unwrap();
+            let kept = read_end(file).unwrap();
+            assert_eq!(kept.len() as u64, constants::MAX_OUTPUT_BYTES);
             assert!(kept.ends_with(b"the last words"));
         }
 
@@ -632,6 +666,99 @@ pub(crate) mod presentation {
             let changes = reviewed();
             std::fs::write(&config, server(r#","other":{"command":"x"}"#)).unwrap();
             assert_eq!(changed_since_review(&home, &scope, &changes), ["cursor"]);
+        }
+
+        #[cfg(unix)]
+        #[test]
+        fn a_review_is_refused_after_a_link_changed_its_target() {
+            use std::os::unix::fs::symlink;
+
+            let directory = tempfile::tempdir().unwrap();
+            let home = directory.path().join("home");
+            let settings = home.join(".claude").join("settings.json");
+            std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
+            let changes = || {
+                let agents = collect(&home, &InstallScope::Global).agents;
+                let agent = agents.into_iter().find(|agent| agent.id == "claude");
+                agent
+                    .map(|agent| InstallChange {
+                        id: agent.id.to_owned(),
+                        name: agent.name.to_owned(),
+                        action: InstallAction::Install,
+                        fingerprint: agent.fingerprint,
+                    })
+                    .into_iter()
+                    .collect::<Vec<_>>()
+            };
+            // One target exists and one does not.
+            for (first, second) in [("one", "two"), ("two", "three")] {
+                std::fs::write(home.join("one"), "{}").unwrap();
+                let _ = std::fs::remove_file(&settings);
+                symlink(home.join(first), &settings).unwrap();
+                let reviewed = changes();
+                assert!(changed_since_review(&home, &InstallScope::Global, &reviewed).is_empty());
+                std::fs::remove_file(&settings).unwrap();
+                symlink(home.join(second), &settings).unwrap();
+                let changed = changed_since_review(&home, &InstallScope::Global, &reviewed);
+                assert_eq!(changed, ["claude"], "{first} to {second}");
+            }
+        }
+
+        #[test]
+        fn a_project_file_that_an_install_deletes_changes_its_fingerprint() {
+            let directory = tempfile::tempdir().unwrap();
+            let files = claude_project_files(directory.path());
+            let state = || {
+                let places = files
+                    .each_ref()
+                    .map(|path| agents::uninstall::place_fingerprint(path));
+                crate::install_report::fingerprint(&places, &[&claude_project_notes(&files)])
+            };
+            let absent = state();
+            let server = r#"{"mcpServers":{"tokensave":{"command":"tokensave"}}}"#;
+            std::fs::write(&files[0], server).unwrap();
+            let present = state();
+            assert_ne!(present, absent);
+            std::fs::write(&files[0], server.replace("}}}", "},\"other\":{}}}")).unwrap();
+            assert_ne!(state(), present);
+        }
+
+        #[cfg(unix)]
+        #[test]
+        fn a_command_left_running_finishes_after_the_view_has_gone() {
+            use std::os::unix::fs::PermissionsExt as _;
+
+            let directory = tempfile::tempdir().unwrap();
+            let program = directory.path().join("fake-tokensave");
+            std::fs::write(
+                &program,
+                "#!/bin/sh\nsleep 1\necho progress >&2 || exit 1\necho finished > done\n",
+            )
+            .unwrap();
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let runtime = tokio::runtime::Runtime::new().unwrap();
+            let results = runtime.block_on(apply_with_timeout(
+                &program,
+                Some(directory.path()),
+                vec![InstallChange {
+                    id: "demo".to_owned(),
+                    name: "Demo".to_owned(),
+                    action: InstallAction::Install,
+                    fingerprint: [0; 32],
+                }],
+                &Arc::default(),
+                Duration::from_millis(100),
+            ));
+            assert_eq!(results[0].outcome, InstallOutcome::StillRunning);
+            drop(runtime);
+            let done = directory.path().join("done");
+            for _ in 0..100 {
+                if done.exists() {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            panic!("the command did not finish");
         }
 
         #[test]

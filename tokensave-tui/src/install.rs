@@ -70,6 +70,8 @@ pub struct InstallAgent {
     pub state: InstallState,
     pub files: Vec<InstallFile>,
     pub notes: Vec<String>,
+    /// What an install changes besides `files`.
+    pub install_notes: Vec<String>,
     /// Identifies what was inspected. Copied into the reviewed changes.
     pub fingerprint: [u8; 32],
 }
@@ -412,7 +414,10 @@ impl InstallView {
                 let summary = rows(&text[..=changes.len()]);
                 let total = rows(&text);
                 *offset = scroll_text(frame, body, text, *offset);
-                *read |= summary <= height || usize::from(*offset) + height >= total;
+                // Notes name effects that the summary does not, so with notes
+                // the summary alone is not enough.
+                let noted = lines.iter().any(|line| line.starts_with(NOTE_PREFIX));
+                *read |= (summary <= height && !noted) || usize::from(*offset) + height >= total;
                 *shown = *read;
                 controls = match (*read, area.width) {
                     (true, 58..) => "Y Apply  Up/Down Scroll  Any other key cancels",
@@ -574,13 +579,21 @@ fn detail_lines(agent: &InstallAgent, theme: Theme) -> Vec<Line<'_>> {
         lines.push(Line::raw(format!("{} ({content})", file.label)));
         lines.push(Line::raw(format!("  {}", file.path)));
     }
-    if !agent.notes.is_empty() {
-        lines.push(Line::raw(""));
-        lines.push(Line::styled("Notes", theme.accent()));
-        lines.extend(agent.notes.iter().map(|note| Line::raw(note.as_str())));
+    for (heading, notes) in [
+        ("Notes", &agent.notes),
+        ("When installing", &agent.install_notes),
+    ] {
+        if !notes.is_empty() {
+            lines.push(Line::raw(""));
+            lines.push(Line::styled(heading, theme.accent()));
+            lines.extend(notes.iter().map(|note| Line::raw(note.as_str())));
+        }
     }
     lines
 }
+
+const NOTE_PREFIX: &str = "  Note: ";
+const BACKUP_NOTICE: &str = "  The previous content of a file can be saved next to it as FILE.bak, replacing an older backup.";
 
 fn review_lines(
     inventory: &InstallInventory,
@@ -619,7 +632,12 @@ fn review_lines(
             .to_owned(),
         );
         lines.extend(paths);
-        lines.extend(agent.notes.iter().map(|note| format!("  Note: {note}")));
+        let mut notes: Vec<_> = agent.notes.iter().collect();
+        if !removing {
+            lines.push(BACKUP_NOTICE.to_owned());
+            notes.extend(&agent.install_notes);
+        }
+        lines.extend(notes.iter().map(|note| format!("{NOTE_PREFIX}{note}")));
     }
     lines.push(String::new());
     if marked
@@ -628,7 +646,7 @@ fn review_lines(
     {
         lines.push(inventory.executable.as_ref().map_or_else(
             || "The tokensave executable was not found, so installs will fail.".to_owned(),
-            |path| format!("Registers: {path}"),
+            |path| format!("Registers: {path}, unless an existing registration still works."),
         ));
         lines.push(
             "Tool permissions: the defaults of `tokensave install`. Existing approvals are kept."
@@ -643,6 +661,10 @@ fn review_lines(
     }
     if inventory.project.is_none() {
         lines.push("Updates TokenSave's own list of installed agents.".to_owned());
+    } else {
+        lines.push(
+            "TokenSave's own settings in your user configuration can also be updated.".to_owned(),
+        );
     }
     lines.push("Git hooks are not changed.".to_owned());
     lines
@@ -719,6 +741,7 @@ mod tests {
                 has_tokensave_content: Some(state == InstallState::Installed),
             }],
             notes: Vec::new(),
+            install_notes: Vec::new(),
             fingerprint: [7; 32],
         }
     }
@@ -846,6 +869,7 @@ mod tests {
             "/demo/Alpha.json",
             "[+] Install Beta",
             "/demo/Beta.json",
+            "FILE.bak, replacing an older backup",
             "Registers: /demo/bin/tokensave",
             "Git hooks are not changed.",
         ] {
@@ -962,6 +986,33 @@ mod tests {
         assert!(review.contains("[+] Install Beta"), "{review}");
         press(&mut view, KeyCode::Char('y'));
         assert!(view.is_applying());
+    }
+
+    #[test]
+    fn notes_must_be_read_and_install_notes_do_not_describe_a_removal() {
+        for action in [InstallAction::Reinstall, InstallAction::Remove] {
+            let mut view = InstallView::new(false);
+            view.poll(|_| {
+                let mut update = inventory(false);
+                if let InstallUpdate::Inventory(inventory) = &mut update {
+                    inventory.agents[0].notes = vec!["Leads elsewhere.".to_owned()];
+                    inventory.agents[0].install_notes = vec!["Deletes a file.".to_owned()];
+                }
+                Some(Ok(update))
+            });
+            while view.marks[0] != Some(action) {
+                press(&mut view, KeyCode::Char(' '));
+            }
+            press(&mut view, KeyCode::Enter);
+            // The action fits, its notes do not.
+            assert!(!screen(&mut view, 60, 6).contains("Y Apply"));
+            let review = screen(&mut view, 100, 24);
+            assert!(review.contains("Y Apply"), "{review}");
+            assert!(review.contains("Note: Leads elsewhere."), "{review}");
+            let removing = action == InstallAction::Remove;
+            assert_eq!(review.contains("Deletes a file."), !removing, "{review}");
+            assert_eq!(review.contains("FILE.bak"), !removing, "{review}");
+        }
     }
 
     #[test]

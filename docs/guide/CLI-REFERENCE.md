@@ -201,9 +201,11 @@ on the current directory's project configuration instead.
 Nothing is marked at first. Space marks an install, reinstall, or removal, and
 `D` shows the files that the integration manages. Enter opens a review of
 every marked change with its scope and known paths. Only `Y` applies it, once
-every action or the end of the review has been on the screen. Any key other than
-Up/Down cancels. If an agent's files changed after the review, nothing is
-applied.
+every action has been on the screen. When the review has notes, you must first
+read to its end. Any key other than Up/Down cancels. If a file of a marked agent,
+the target of a link or a note changed after the review, nothing is applied.
+Installing can save the previous content of a file as `FILE.bak` and replaces an
+older backup.
 
 Each change runs `tokensave install` or `tokensave uninstall` for that agent
 with its default tool permissions, and reports its own result and messages. A
@@ -213,7 +215,8 @@ start the remaining changes.
 
 `tokensave tui install [--local] --json` prints a read-only inventory that
 also works without Ratatui. Each entry in `agents` has `id`, `name`,
-`detected`, `installed`, `state`, `supports_local`, `files`, and `notes`.
+`detected`, `installed`, `state`, `supports_local`, `files`, `notes`, and
+`install_notes` (what an install changes besides `files`).
 `state` is `installed`, `partial`, `unknown`, `not_installed`, or
 `unsupported`. A file's `has_tokensave_content` is null when `notes` explains
 why it could not be determined.
@@ -265,8 +268,9 @@ Press `/` to edit the search query and Enter to submit it. Tab cycles through
 Results, Callers, Callees, Impact, and Dead code. Use Up/Down to select a row,
 Enter to open details or follow a relationship, and Esc or Backspace to go
 back. Press `D` in any list to read the details and the selected row in full.
-Press `R` to reload. When the index changes while the view is open, Explore
-repeats the search and says so, so rows of two index versions never mix. The details show indexed complexity, edge
+Press `R` to reload. When a sync changes the index while the view is open,
+Explore repeats the search, says so and returns to the open list if its symbol
+still exists. While a sync runs, a warning says that rows may be incomplete. The details show indexed complexity, edge
 provenance, and unresolved call sites that name the symbol as a candidate.
 Source previews require matching indexed content. Dead-code rows are
 candidates because the graph cannot observe all dynamic uses.
@@ -275,7 +279,8 @@ Pass `--json QUERY` for a finite report that also works without Ratatui. It
 contains the served index context, up to 50 search matches, and the top
 match's details, direct callers, direct callees, and incoming impact up to
 two hops. Relationship lists show up to 50 rows each and indicate row
-truncation.
+truncation. The limits apply to the rows shown, so a query for a symbol with
+very many relationships can still take longer.
 
 Run `tokensave tui quality-diff [--base BRANCH] [--target BRANCH]` to open
 Intelligence → Quality Diff. It compares two tracked branch indexes at their
