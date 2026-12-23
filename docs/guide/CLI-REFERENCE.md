@@ -430,7 +430,7 @@ for the format mapping, limits, and write-enabled fixture experiment.
 
 ## Dependency advisory reachability
 
-Run these commands from an indexed project, or pass its directory as a positional argument..
+Run these commands from an indexed project, or pass its directory as a positional argument.
 
 ```bash
 tokensave vuln-reachability --online
