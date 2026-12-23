@@ -47,6 +47,10 @@ tokensave tui profile report
 tokensave tui gain
 tokensave tui cost
 tokensave tui discover
+tokensave tui vuln-reachability
+tokensave tui explore
+tokensave tui install
+tokensave tui quality-diff
 tokensave tui list
 tokensave tui branch list
 ```
@@ -99,6 +103,21 @@ for a finite snapshot.
 Discover ranks recorded navigation turns that a TokenSave query could have served,
 with a date-range filter. Use `tokensave tui discover --json` for a finite
 snapshot.
+
+Vulnerabilities combines cached OSV advisories with indexed imports and calls.
+It stays offline until you ask for an OSV lookup. Use
+`tokensave tui vuln-reachability --json` for a finite report.
+
+Explore searches an existing index and browses callers, callees, impact, and
+dead-code candidates. Use `tokensave tui explore --json QUERY` for a finite
+report.
+
+Install lists the supported agent integrations and shows the files a change
+affects before you confirm it. Use `tokensave tui install --json` for a finite
+read-only inventory.
+
+Quality Diff compares code quality at two indexed branch tips. Use
+`tokensave tui quality-diff --base BRANCH --json` for a finite report.
 
 List searches registered project paths and tracked branch indexes. Select an
 on-disk index to open it in Status. Use `tokensave tui list --json` for the

@@ -73,6 +73,10 @@ tokensave tui servers [--json]           # Inspect local MCP server processes an
 tokensave tui gain [--project PATH | --all] [--range RANGE] [--json]  # Explore recorded savings
 tokensave tui cost [--range RANGE] [--json]  # Explore local session costs and usage
 tokensave tui discover [--since RANGE] [--json]  # Browse missed navigation opportunities
+tokensave tui vuln-reachability [PATH] [--online] [--json]  # Browse advisory reachability, offline by default
+tokensave tui explore [--project PATH] [--branch NAME] [QUERY] [--json]  # Browse symbols and relationships in an existing index
+tokensave tui install [--local] [--json]  # Review and change agent integrations
+tokensave tui quality-diff [--base BRANCH] [--target BRANCH] [--json]  # Compare code quality at two indexed branches
 tokensave tui list [--json]             # Browse registered projects and tracked branch indexes
 tokensave tui branch list [--path PATH] [--json]  # Inspect tracked branch indexes for one project
 tokensave monitor                  # Live dashboard for activity across projects
