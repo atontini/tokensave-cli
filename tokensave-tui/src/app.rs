@@ -1060,18 +1060,18 @@ mod tests {
         assert!(view.poll(|_| {
             Some(Ok(DiscoverReport {
                 examined: 20_000,
-                replaceable: 12_300,
-                measured: 8_100,
-                addressable: 2_400_000,
-                recoverable: 1_200_000,
+                replaceable: 45_600,
+                measured: 12_300,
+                addressable: 246_800_000,
+                recoverable: 123_400_000,
                 recoverable_fraction: 0.5,
                 opportunities: vec![DiscoverOpportunity {
                     tool: "Read",
                     suggestion: "read",
-                    turns: 12_300,
-                    measured: 8_100,
-                    addressable: 2_400_000,
-                    recoverable: 1_200_000,
+                    turns: 45_600,
+                    measured: 12_300,
+                    addressable: 246_800_000,
+                    recoverable: 123_400_000,
                 }],
                 exclusions: Vec::new(),
             }))
@@ -1088,9 +1088,12 @@ mod tests {
             let screen = terminal.backend().to_string();
             assert!(screen.contains("> Read"), "{screen}");
             if height < 10 {
-                assert!(screen.contains("8.1k/12.3k measured | ~1.2M"), "{screen}");
+                assert!(
+                    screen.contains("month 12.3k/45.6k sized ~123.4M est."),
+                    "{screen}"
+                );
             } else {
-                assert!(screen.contains("8100/12300 measured"), "{screen}");
+                assert!(screen.contains("12300/45600 measured"), "{screen}");
             }
         }
     }

@@ -71,6 +71,7 @@ tokensave tui doctor [--json]            # Inspect installation health
 tokensave tui servers [--json]           # Inspect local MCP server processes and indexes
 tokensave tui gain [--project PATH | --all] [--range RANGE] [--json]  # Explore recorded savings
 tokensave tui cost [--range RANGE] [--json]  # Explore local session costs and usage
+tokensave tui discover [--since RANGE] [--json]  # Browse missed navigation opportunities
 tokensave tui list [--json]             # Browse registered projects and tracked branch indexes
 tokensave tui branch list [--path PATH] [--json]  # Inspect tracked branch indexes for one project
 tokensave monitor                  # Live dashboard for activity across projects
