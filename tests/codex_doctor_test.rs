@@ -175,10 +175,14 @@ fn tool_filters_that_hide_tokensave_tools_warn() {
 #[cfg(unix)]
 mod probe {
     use super::*;
+    use std::io::ErrorKind;
     use std::os::unix::fs::PermissionsExt;
+    use std::process::{Command, Stdio};
     use std::time::Duration;
     use tokensave::agents::mcp_probe::{probe_stdio_server, ProbeError, ProbeStage};
 
+    const BUSY_RETRIES: usize = 20;
+    const BUSY_BACKOFF: Duration = Duration::from_millis(50);
     const INITIALIZE_RESPONSE: &str = r#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{},"serverInfo":{"name":"stand-in","version":"0"}}}"#;
     const TOOLS_RESPONSE: &str = r#"{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"tokensave_search"},{"name":"tokensave_context"}]}}"#;
 
@@ -196,7 +200,33 @@ mod probe {
         std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
         std::fs::write(&bin, body).unwrap();
         std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        wait_until_executable(&bin);
         bin
+    }
+
+    /// A child that another test forks during the write can hold the file open
+    /// for writing until it calls exec. Once the file runs, no such child is left.
+    fn wait_until_executable(bin: &Path) {
+        for _ in 0..BUSY_RETRIES {
+            let mut command = Command::new(bin);
+            command
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+            match command.spawn() {
+                Err(error) if error.kind() == ErrorKind::ExecutableFileBusy => {
+                    std::thread::sleep(BUSY_BACKOFF);
+                }
+                child => {
+                    let mut child = child.expect("run the stand-in");
+                    let _ = child.kill();
+                    child.wait().expect("stop the stand-in");
+                    return;
+                }
+            }
+        }
+        // A test that expects a failing server must not pass for this reason.
+        panic!("the stand-in stays busy: {}", bin.display());
     }
 
     fn indexed_project(dir: &Path) -> PathBuf {
