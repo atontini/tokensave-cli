@@ -170,7 +170,11 @@ impl AgentIntegration for KiroIntegration {
         );
         let agent_path = managed_agent_path_in(&base);
         if has_user_approvals(&agent_path, ctx) {
-            plan.skipped("Managed agent", "contains user-managed tool approvals");
+            plan.kept(
+                "Managed agent",
+                &agent_path,
+                crate::agents::uninstall::USER_APPROVALS,
+            );
             return Ok(());
         }
         let owned = std::fs::symlink_metadata(&agent_path).is_ok_and(|meta| meta.is_file())

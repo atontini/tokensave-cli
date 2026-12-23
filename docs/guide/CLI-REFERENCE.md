@@ -199,9 +199,11 @@ on the current directory's project configuration instead.
 Nothing is marked at first. Space marks an install, reinstall, or removal, and
 `D` shows the files that the integration manages. Enter opens a review of
 every marked change with its scope and known paths. Only `Y` applies it, once
-every action or the end of the review has been on the screen. Any key other than
-Up/Down cancels. If an agent's files changed after the review, nothing is
-applied.
+every action has been on the screen. When the review has notes, you must first
+read to its end. Any key other than Up/Down cancels. If a file of a marked agent,
+the target of a link or a note changed after the review, nothing is applied.
+Installing can save the previous content of a file as `FILE.bak` and replaces an
+older backup.
 
 Each change runs `tokensave install` or `tokensave uninstall` for that agent
 with its default tool permissions, and reports its own result and messages. A
@@ -211,7 +213,8 @@ start the remaining changes.
 
 `tokensave tui install [--local] --json` prints a read-only inventory that
 also works without Ratatui. Each entry in `agents` has `id`, `name`,
-`detected`, `installed`, `state`, `supports_local`, `files`, and `notes`.
+`detected`, `installed`, `state`, `supports_local`, `files`, `notes`, and
+`install_notes` (what an install changes besides `files`).
 `state` is `installed`, `partial`, `unknown`, `not_installed`, or
 `unsupported`. A file's `has_tokensave_content` is null when `notes` explains
 why it could not be determined.
