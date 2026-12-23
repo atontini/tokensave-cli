@@ -82,6 +82,10 @@ whitespace-only string for either selector is treated as omitted. A nonblank
 `graph_branch` is optional and, when supplied, must name a tracked branch.
 Selected opens are read-only: they never initialize, sync, migrate, auto-track,
 or write graph/source data. They also do not contribute to savings accounting.
+From 8.0.0-rc.8, a search that finds nothing there allows a native search only
+when the project is the served one or contains one of the client's roots.
+With `literal: true`, a selected `graph_branch` must be checked out in that
+project, because the text comes from its working tree.
 Calls without selectors behave exactly as before.
 
 A scalar `graph_root` that resolves to the served project's root acts like

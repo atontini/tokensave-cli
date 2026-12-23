@@ -92,6 +92,16 @@ mod tests {
         let path = dir.join(name);
         std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // A process that another test forks at this moment can briefly inherit
+        // the write handle, and Linux refuses to run a file open for writing.
+        let deadline = Instant::now() + HOOK_PROBE_TIMEOUT;
+        while Command::new(&path)
+            .status()
+            .is_err_and(|error| error.kind() == std::io::ErrorKind::ExecutableFileBusy)
+        {
+            assert!(Instant::now() < deadline, "the script stays busy");
+            std::thread::sleep(HOOK_PROBE_POLL_INTERVAL);
+        }
         path.to_string_lossy().into_owned()
     }
 

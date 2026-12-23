@@ -177,29 +177,23 @@ See the [configuration guide](../USER-GUIDE.md#custom-language-extensions).
 
 ## Default excludes
 
-A new project's `.tokensave/config.json` starts with `exclude` globs for
-dependency, tool-state and build-output directories, such as `**/node_modules/**`,
-`**/vendor/**`, `**/.venv/**`, `**/target/**`, `**/build/**`, `**/out/**` and `bin/**`.
-Files under them are not indexed. Edit the list and run `tokensave sync` to change it.
+A new project's `.tokensave/config.json` lists built-in globs in
+`default_exclude` for dependency, tool-state and build-output directories, such
+as `**/node_modules/**`, `**/vendor/**`, `**/.venv/**`, `**/target/**`,
+`**/build/**`, `**/out/**` and `bin/**`. Your own globs go in `exclude`. Edit
+either list and run `tokensave sync` to change what is indexed.
 
-Three of these defaults, `**/build/**`, `**/out/**` and `bin/**`, are meant for
-generated output but are also common names for real source: a Python package
-imported as `build.extract`, or a `bin/` of scripts. When git tracks indexable
-files that only these globs exclude, `init` and `sync` print a warning:
+Files that git tracks under `build`, `target`, `vendor`, `out` or a top-level
+`bin` are indexed, because committed files there are usually source. Untracked
+files in those directories stay excluded. To keep such a directory out of the
+index, add its glob to `exclude`, for example `"**/vendor/**"`. `exclude`,
+`.gitignore`, the hidden-path rules and the file size limit still apply to
+tracked files.
 
-```text
-warning: excluded 2 tracked files by default build-output excludes (build: 2) — if they are source, remove "**/build/**" from exclude[] in .tokensave/config.json and run `tokensave sync` to index them (or add "build/**" to exclude[] to keep them excluded and silence this warning)
-```
-
-- To index the files, remove the named glob from `exclude` and run `tokensave sync`.
-- To keep them excluded, add the suggested explicit glob. A file matched by any
-  exclude glob other than these three defaults counts as deliberately excluded
-  and is not reported.
-
-Only files with an extension an extractor handles are counted. Files in hidden
-directories get their own warning instead. The other defaults are not reported:
-their contents are rarely source, and tracked `vendor/` code is usually excluded
-on purpose. The check needs a git repository and is skipped outside one.
+Before 8.0.0-rc.8, the built-in globs were part of `exclude` and also excluded
+tracked files. The first command that opens an existing project moves an
+unchanged built-in list to `default_exclude`. A list that was customized stays
+in `exclude`.
 
 ## Non-code artifacts
 
