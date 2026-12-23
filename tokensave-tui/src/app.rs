@@ -963,6 +963,7 @@ mod tests {
 
     use super::{HELP_SHORTCUTS, Input, Navigation, Theme, View};
     use crate::projects::InventoryCounts;
+    use crate::vuln_reachability::VulnReachabilityView;
 
     #[test]
     fn dashboard_routes_to_shared_views_and_retains_its_selection() {
@@ -1182,6 +1183,44 @@ mod tests {
                 );
             } else {
                 assert!(screen.contains("12300/45600 measured"), "{screen}");
+            }
+        }
+    }
+
+    #[test]
+    fn short_shells_keep_a_finding_and_its_evidence_on_screen() {
+        let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+        let nav = Navigation::new(View::VulnReachability);
+        let mut view = VulnReachabilityView::new(false);
+        let mut report = crate::vuln_reachability::tests::sample_report(false);
+        report.borrowed_index = Some("main".to_owned());
+        assert!(view.poll(|request| Some((request, Ok(report)))));
+        let render = |view: &mut VulnReachabilityView, height| {
+            let mut terminal = Terminal::new(TestBackend::new(36, height)).unwrap();
+            terminal
+                .draw(|frame| {
+                    if let Some(area) = nav.render(frame, Theme::Monochrome) {
+                        view.render(frame, area, Theme::Monochrome);
+                    }
+                })
+                .unwrap();
+            terminal.backend().to_string()
+        };
+        for filtered in [false, true] {
+            if filtered {
+                assert!(view.handle(key(KeyCode::Char('f'))));
+            }
+            for height in [8, 9, 10] {
+                let list = render(&mut view, height);
+                assert!(list.contains("> DEMO-001"), "{height}\n{list}");
+                assert!(list.contains("NOT THIS BRANCH"), "{height}\n{list}");
+                assert!(view.handle(key(KeyCode::Enter)));
+                let details = render(&mut view, height);
+                assert!(
+                    details.contains("Advisory: DEMO-001"),
+                    "{height}\n{details}"
+                );
+                assert!(view.handle(key(KeyCode::Esc)));
             }
         }
     }
