@@ -161,6 +161,8 @@ pub(crate) struct VulnReachabilityView {
     step: Step,
     generation: u64,
     report: Option<Result<VulnReachabilityReport, String>>,
+    /// Why the latest check failed while an earlier report stays on screen.
+    reload_error: Option<String>,
     verdict_filter: Option<VulnVerdict>,
     filter: String,
     original_filter: Option<String>,
@@ -179,6 +181,7 @@ impl VulnReachabilityView {
             },
             generation: 1,
             report: None,
+            reload_error: None,
             verdict_filter: None,
             filter: String::new(),
             original_filter: None,
@@ -210,10 +213,42 @@ impl VulnReachabilityView {
         if completed != request {
             return false;
         }
-        self.report = Some(report);
         self.step = Step::Browse;
         self.detail_scroll = None;
+        let report = match (report, &self.report) {
+            // An online result can be costly to repeat, so it stays.
+            (Err(error), Some(Ok(_))) => {
+                self.reload_error = Some(error);
+                return true;
+            }
+            (report, _) => report,
+        };
+        self.reload_error = None;
+        let selected = match &self.report {
+            Some(Ok(earlier)) => self
+                .matches
+                .get(self.selected)
+                .and_then(|index| earlier.findings.get(*index))
+                .cloned(),
+            _ => None,
+        };
+        self.report = Some(report);
         self.apply_filter();
+        if let (Some(selected), Some(Ok(report))) = (selected, &self.report) {
+            let same = |finding: &VulnFinding| {
+                finding.advisory == selected.advisory
+                    && finding.ecosystem == selected.ecosystem
+                    && finding.package == selected.package
+                    && finding.version == selected.version
+            };
+            if let Some(position) = self
+                .matches
+                .iter()
+                .position(|index| report.findings.get(*index).is_some_and(same))
+            {
+                self.selected = position;
+            }
+        }
         true
     }
 
@@ -654,6 +689,12 @@ impl VulnReachabilityView {
             Span::styled("Advisory data: UNAVAILABLE", theme.warning())
         };
         let mut lines = Vec::new();
+        if let Some(error) = &self.reload_error {
+            lines.push(Line::styled(
+                format!("Check failed, showing the earlier report: {error}"),
+                theme.error(),
+            ));
+        }
         if let Some(branch) = &report.borrowed_index {
             lines.push(Line::styled(
                 format!("NOT THIS BRANCH: evidence is from {branch}. Use tokensave branch add to index another branch."),
@@ -733,15 +774,19 @@ impl VulnReachabilityView {
             Constraint::Min(0),
         ])
         .areas(area);
-        frame.render_widget(
-            Paragraph::new(format!(
-                "Advisory findings ({}/{})",
-                self.matches.len(),
-                report.findings.len()
-            ))
-            .style(theme.accent()),
-            heading,
+        // A short terminal has no room for the summary that says this too.
+        let mut title = format!(
+            "Advisory findings ({}/{})",
+            self.matches.len(),
+            report.findings.len()
         );
+        if self.reload_error.is_some() {
+            title.push_str(", OLD");
+        }
+        if report.omitted_findings > 0 {
+            title.push_str(&format!(", {} omitted", report.omitted_findings));
+        }
+        frame.render_widget(Paragraph::new(title).style(theme.accent()), heading);
 
         if self.matches.is_empty() {
             frame.render_widget(
@@ -1036,6 +1081,32 @@ pub(crate) mod tests {
             .draw(|frame| view.render(frame, frame.area(), Theme::Monochrome))
             .unwrap();
         terminal.backend().to_string()
+    }
+
+    fn reload(view: &mut VulnReachabilityView, report: Result<VulnReachabilityReport, String>) {
+        assert!(view.handle(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::NONE)));
+        assert!(view.poll(|request| Some((request, report))));
+    }
+
+    #[test]
+    fn a_failed_reload_keeps_the_report_and_a_new_one_keeps_the_selection() {
+        let mut view = VulnReachabilityView::new(false);
+        view.poll(|request| Some((request, Ok(sample_report(false)))));
+        view.handle(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        reload(&mut view, Err("the index is locked".to_owned()));
+        let failed = draw(&mut view, 120, 24);
+        for expected in ["showing the earlier report", "index is locked", "DEMO-002"] {
+            assert!(failed.contains(expected), "{expected}\n{failed}");
+        }
+        assert!(draw(&mut view, 44, 6).contains("OLD, 3 omitted"));
+
+        let mut newer = sample_report(false);
+        let mut added = newer.findings[0].clone();
+        added.advisory = "DEMO-000".to_owned();
+        newer.findings.insert(0, added);
+        reload(&mut view, Ok(newer));
+        assert_eq!(view.selected, 2);
+        assert!(!draw(&mut view, 120, 24).contains("earlier report"));
     }
 
     #[test]
@@ -1405,7 +1476,7 @@ pub(crate) mod tests {
             assert!(!screen.contains("No advisories found"), "{screen}");
         }
 
-        assert!(view.handle(key(KeyCode::Char('r'))));
+        let mut view = VulnReachabilityView::new(false);
         assert!(view.poll(|request| Some((request, Err("Project is not initialized".to_owned())))));
         let error_screen = draw(&mut view, 100, 20);
         assert!(
