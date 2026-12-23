@@ -7,6 +7,10 @@ and this project uses [maintenance-based versioning](TOKENSAVE-VERSIONING.md), n
 
 ## [Unreleased]
 
+### Fixed
+
+- Separate the language counts from the node kinds in the Ratatui Status view, which were printed without a gap. (Refs #1444)
+
 ## [8.0.0-rc.8] - 2026-12-23
 
 Eighth release candidate for 8.0.0, built on `tokensave-core` 0.1.11 and
