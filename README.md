@@ -550,16 +550,35 @@ The `tokensave status` header includes a cost row showing today's spend, 7-day t
 
 Task classification categories: Coding, Debugging, Feature Dev, Refactoring, Testing, Exploration, Planning, Delegation, Git Ops, Build/Deploy, Brainstorming, Conversation, General. Classification is deterministic (pattern matching on tool names and Bash commands), requires no LLM calls, and is adapted from [AgentSeal/codeburn](https://github.com/AgentSeal/codeburn).
 
+### Terminal app
+
+```bash
+tokensave tui          # open the dashboard
+tokensave tui gain     # open one view directly
+```
+
+The terminal app is a preview of 8.0. It needs `8.0.0-rc.8` or later with the default `tui` feature; stable 7.x releases do not include it. See [Release candidates](docs/guide/INSTALLATION.md#release-candidates) for how to get one. A release candidate can also update the agent integrations that a stable install in the same home directory uses, as described in [Versioning and upgrades](docs/guide/INSTALLATION.md#versioning-and-upgrades). The [release notes](CHANGELOG.md) cover changes to project indexes.
+
+Browse savings, costs, projects, branch indexes and installation health in one terminal app. Press `Ctrl+P` to choose a view and `?` for its keys. The Gain view shows estimated savings by day and by tool (synthetic demo figures):
+
+<!-- Captured from 2dd4f0dc (8.0.0-rc.7, features medium,tui) with `tokensave tui gain`, 120x25, isolated home, synthetic ledger. -->
+<p align="center">
+  <img src="src/resources/tui-gain-screenshot.png" alt="Gain view of the terminal app with demo data: estimated tokens saved per day beside totals per tool" width="800">
+</p>
+
+The [CLI reference](docs/guide/CLI-REFERENCE.md) describes every view.
+
 ### Live monitor
 
 ```bash
 tokensave monitor
 ```
 
-A global TUI that shows MCP tool calls from all projects in real time, via a shared memory-mapped ring buffer at `~/.tokensave/monitor.mmap`. Each entry shows the project name, tool name, and token delta. A cost panel at the top shows today's spend, savings, efficiency, and top model (refreshed every 30 seconds).
+A global TUI that shows MCP tool calls from all projects in real time, via a shared memory-mapped ring buffer at `~/.tokensave/monitor.mmap`. Two tables show estimated tokens saved by project and by tool. The cards above them show estimated cost for today and the past seven days and lifetime estimated savings, and the coverage panel names today's top model (refreshed every 30 seconds). The screenshot shows the 8.0 preview with synthetic demo figures; 7.x releases use an earlier layout.
 
+<!-- Captured from 2dd4f0dc (8.0.0-rc.7, features medium,tui) with `tokensave tui monitor`, 120x25, isolated home, synthetic activity. -->
 <p align="center">
-  <img src="src/resources/monitor-screenshot.png" alt="tokensave monitor TUI" width="800">
+  <img src="src/resources/monitor-screenshot.png" alt="Monitor view with demo data: cost and savings cards above tables of estimated savings by project and by tool" width="800">
 </p>
 
 ### Memory diagnostics
@@ -594,10 +613,11 @@ tokensave reset-counter            # reset the session counter
 tokensave status                   # shows project + global lifetime totals + cost
 ```
 
-`tokensave status` renders the project index stats, language breakdown, cost row (today / 7d / efficiency), and project + worldwide lifetime totals:
+`tokensave status` renders the project index stats, language breakdown, cost row (today / 7d / efficiency), and project + worldwide lifetime totals. This example from the 8.0 preview shows the index of a clean clone of this repository with synthetic usage and savings figures. It was captured offline with savings in only one project, so the all-projects and worldwide totals are absent:
 
+<!-- Captured from 2dd4f0dc (8.0.0-rc.7, features medium,tui) with `tokensave status`, 92x42, isolated home, no network, synthetic ledger, one project. -->
 <p align="center">
-  <img src="src/resources/status-screenshot.png" alt="tokensave status output" width="640">
+  <img src="src/resources/status-screenshot.png" alt="tokensave status output for a demo index: savings, cost, sync times and files per language" width="640">
 </p>
 
 ### Worldwide counter
