@@ -245,7 +245,7 @@ impl DiscoverView {
             let message = if self.exclusions {
                 "No recorded Bash exclusions in this window."
             } else if report.examined == 0 {
-                "No Claude Code turns recorded. Run tokensave discover to import local sessions."
+                "No recorded Claude Code turns in this window. Press T for another window, or run tokensave discover to import local sessions."
             } else {
                 "No replaceable navigation turns in this window."
             };
@@ -454,7 +454,7 @@ mod tests {
             exclusions: Vec::new(),
         };
         assert!(view.poll(|_| Some(Ok(empty(0)))));
-        assert!(draw(&mut view, 40).contains("No Claude Code turns recorded."));
+        assert!(draw(&mut view, 40).contains("No recorded Claude Code turns"));
         key(&mut view, KeyCode::Char('r'));
         assert!(view.poll(|_| Some(Ok(empty(4)))));
         assert!(draw(&mut view, 120).contains("No replaceable navigation turns"));
