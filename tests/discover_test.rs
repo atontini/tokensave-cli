@@ -176,8 +176,12 @@ async fn tui_snapshot_matches_the_discover_report_and_preserves_coverage() {
     assert!(seed(&db, "measured", timestamp, 1000, "Read").await);
     assert!(seed(&db, "legacy", 1, 0, "Read").await);
     assert!(seed(&db, "excluded", timestamp, 2000, "Bash:grep,Edit").await);
+    let mut other = turn("other-agent", timestamp, 0, "Read");
+    other.agent = "droid".to_owned();
+    assert!(db.insert_turn(&other).await);
     drop(db);
 
+    // Turns of other agents stay out of the Claude Code totals.
     let report = snapshot();
     assert_eq!(report["total_turns"], 3);
     assert_eq!(report["replaceable_turns"], 2);
