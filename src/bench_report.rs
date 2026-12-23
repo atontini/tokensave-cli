@@ -18,6 +18,10 @@ fn load_queries(path: Option<&str>) -> Result<Vec<Query>> {
 
 async fn run(root: &Path, queries: &[Query], max_nodes: usize) -> Result<BenchReport> {
     let graph = TokenSave::open_read_only(root, None).await?;
+    // Standard output stays identical to `tokensave bench --json`.
+    if let Some(warning) = graph.fallback_warning() {
+        eprintln!("warning: {warning}");
+    }
     let options = BenchOptions {
         max_nodes,
         ..BenchOptions::default()
@@ -49,6 +53,10 @@ pub(crate) mod presentation {
     use crate::bench::{self, AggregateReport, BenchOptions, Query, QueryProgress};
     use crate::errors::{Result, TokenSaveError};
     use crate::tokensave::TokenSave;
+
+    /// Held while queries run. A cancelled run finishes its current query first,
+    /// and a new run waits for it, so that they do not distort each other's times.
+    static RUNNING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
     /// The index and query set selected when the view was opened.
     #[derive(Clone)]
@@ -84,7 +92,7 @@ pub(crate) mod presentation {
 
         /// Run the queries that the view showed.
         pub(crate) fn run(selection: Selection, plan: &BenchPlan) -> Self {
-            let branch = plan.branch.clone();
+            let branches = (plan.branch.clone(), plan.checkout.clone());
             let queries: Vec<_> = plan
                 .tasks
                 .iter()
@@ -92,7 +100,7 @@ pub(crate) mod presentation {
                 .collect();
             Self::spawn(|updates| async move {
                 let progress = updates.clone();
-                let update = match run(selection, branch.as_deref(), &queries, progress).await {
+                let update = match run(selection, &branches, &queries, progress).await {
                     Ok(()) => BenchUpdate::Finished,
                     Err(error) => BenchUpdate::Failed(error.to_string()),
                 };
@@ -127,13 +135,15 @@ pub(crate) mod presentation {
     async fn plan(selection: Selection) -> Result<BenchPlan> {
         let queries = load_queries(selection.queries.as_deref())?;
         let graph = TokenSave::open_read_only(&selection.root, selection.branch.as_deref()).await?;
+        let checkout = crate::branch::current_branch(&selection.root);
         Ok(BenchPlan {
             project: selection.root.display().to_string(),
             branch: graph.serving_branch().map(str::to_owned),
-            warning: graph.fallback_warning().map(str::to_owned).or_else(|| {
-                let checkout = crate::branch::current_branch(&selection.root);
-                checkout_warning(selection.branch.as_deref(), checkout.as_deref())
-            }),
+            warning: graph
+                .fallback_warning()
+                .map(str::to_owned)
+                .or_else(|| checkout_warning(selection.branch.as_deref(), checkout.as_deref())),
+            checkout,
             query_set: selection
                 .queries
                 .unwrap_or_else(|| "Built-in default set".to_owned()),
@@ -156,14 +166,17 @@ pub(crate) mod presentation {
 
     async fn run(
         selection: Selection,
-        planned_branch: Option<&str>,
+        (planned_index, planned_checkout): &(Option<String>, Option<String>),
         queries: &[Query],
         updates: Sender<BenchUpdate>,
     ) -> Result<()> {
+        let _running = RUNNING.lock().await;
         let graph = TokenSave::open_read_only(&selection.root, selection.branch.as_deref()).await?;
-        if graph.serving_branch() != planned_branch {
+        if graph.serving_branch() != planned_index.as_deref()
+            || crate::branch::current_branch(&selection.root) != *planned_checkout
+        {
             return Err(TokenSaveError::Config {
-                message: "The served branch changed. Press R to reload.".to_owned(),
+                message: "The branch changed. Press R to reload.".to_owned(),
             });
         }
         let options = BenchOptions {
@@ -219,8 +232,7 @@ pub(crate) mod presentation {
             assert!(checkout_warning(Some("feature"), None).is_some());
         }
 
-        #[tokio::test]
-        async fn a_run_refuses_an_index_other_than_the_planned_one() {
+        async fn fixture() -> (tempfile::TempDir, Selection) {
             let directory = tempfile::tempdir().unwrap();
             std::fs::write(directory.path().join("a.rs"), "pub fn hello() {}\n").unwrap();
             let graph = TokenSave::init(directory.path()).await.unwrap();
@@ -232,18 +244,59 @@ pub(crate) mod presentation {
                 queries: None,
                 max_nodes: 5,
             };
+            (directory, selection)
+        }
+
+        #[tokio::test]
+        async fn a_dropped_run_starts_no_further_query() {
+            let (_directory, selection) = fixture().await;
+            let mut shown = plan(selection.clone()).await.unwrap();
+            shown.tasks = vec!["find hello".to_owned(); 50];
+            let mut load = Load::run(selection.clone(), &shown);
+            while load.poll().is_none() {
+                tokio::task::yield_now().await;
+            }
+            let (_, unused) = std::sync::mpsc::channel();
+            let updates = std::mem::replace(&mut load.updates, unused);
+            drop(load);
+            // The next run waits until the dropped one has ended.
+            shown.tasks.truncate(1);
+            let next = Load::run(selection, &shown);
+            let finished = loop {
+                match next.poll() {
+                    Some(BenchUpdate::Completed { .. }) => {}
+                    Some(update) => break matches!(update, BenchUpdate::Finished),
+                    None => tokio::task::yield_now().await,
+                }
+            };
+            assert!(finished);
+            assert!(updates.try_iter().count() <= 1);
+            assert!(matches!(
+                updates.try_recv(),
+                Err(TryRecvError::Disconnected)
+            ));
+        }
+
+        #[tokio::test]
+        async fn a_run_refuses_branches_other_than_the_planned_ones() {
+            let (_directory, selection) = fixture().await;
             let shown = plan(selection.clone()).await.unwrap();
             let (sender, updates) = std::sync::mpsc::channel();
-            let error = run(selection.clone(), Some("elsewhere"), &[], sender.clone())
-                .await
-                .unwrap_err();
-            assert!(error.to_string().contains("Press R to reload"));
+            let planned = (shown.branch, shown.checkout);
+            let other = Some("elsewhere".to_owned());
+            for changed in [
+                (other.clone(), planned.1.clone()),
+                (planned.0.clone(), other),
+            ] {
+                let error = run(selection.clone(), &changed, &[], sender.clone())
+                    .await
+                    .unwrap_err();
+                assert!(error.to_string().contains("Press R to reload"));
+            }
             let queries = [Query {
                 task: "find hello".to_owned(),
             }];
-            run(selection, shown.branch.as_deref(), &queries, sender)
-                .await
-                .unwrap();
+            run(selection, &planned, &queries, sender).await.unwrap();
             assert!(matches!(
                 updates.try_recv(),
                 Ok(BenchUpdate::Completed { .. })

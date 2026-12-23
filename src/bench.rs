@@ -156,6 +156,9 @@ pub fn measure_baseline(
 }
 
 /// Run parsed queries, calling `on_query` after each completed query.
+///
+/// The database calls can finish without suspending, so this yields before each
+/// query. An aborted task therefore stops after at most one query.
 pub async fn run_queries(
     cg: &TokenSave,
     queries: &[Query],
@@ -164,6 +167,7 @@ pub async fn run_queries(
 ) -> Result<BenchReport> {
     let mut results = Vec::with_capacity(queries.len());
     for q in queries {
+        tokio::task::yield_now().await;
         let started = Instant::now();
         let options = BuildContextOptions {
             max_nodes: opts.max_nodes,

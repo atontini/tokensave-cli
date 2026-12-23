@@ -27,6 +27,8 @@ tokensave bench --max-nodes 5
 
 Totals over the 10 default questions. "Without" is the full content of every file the context comes from; real agents sometimes read only part of a file, and this measurement does not run an agent or check answers (see the end-to-end benchmark below).
 
+To choose when to run the same benchmark and compare runs interactively, open the [Bench view](CLI-REFERENCE.md) with `tokensave tui bench` (8.0 preview).
+
 The default query set targets patterns present in most application codebases (CLIs, daemons, services). Run it on your own project with `tokensave bench` to see your numbers, or write a tailored query file (`--queries my.toml`) for tighter recall.
 
 ## Benchmark suite (`tokensave-benchmarks`)

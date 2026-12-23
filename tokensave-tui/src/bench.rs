@@ -33,6 +33,8 @@ pub(crate) const SHORTCUTS: &[&str] = &[
 pub struct BenchPlan {
     pub project: String,
     pub branch: Option<String>,
+    /// The checked-out branch, whose files give the baseline.
+    pub checkout: Option<String>,
     pub warning: Option<String>,
     pub query_set: String,
     pub max_nodes: usize,
@@ -96,6 +98,8 @@ pub(crate) struct BenchView {
     previous: Option<Run>,
     selected: usize,
     detail: Option<u16>,
+    /// Scroll offset while a message fills the view instead of the rows.
+    message: Option<u16>,
 }
 
 impl BenchView {
@@ -169,6 +173,7 @@ impl BenchView {
         }
         self.selected = 0;
         self.detail = None;
+        self.message = None;
         true
     }
 
@@ -199,6 +204,12 @@ impl BenchView {
             }
             KeyCode::Enter if rows > 0 => self.detail = Some(0),
             KeyCode::Char('r' | 'R') if !running => self.reload(),
+            KeyCode::Up | KeyCode::Down if self.message.is_some() => {
+                self.message = self.message.map(|offset| match key.code {
+                    KeyCode::Up => offset.saturating_sub(1),
+                    _ => offset.saturating_add(1),
+                });
+            }
             KeyCode::Up => self.selected = self.selected.saturating_sub(1),
             KeyCode::Down => self.selected = (self.selected + 1).min(rows.saturating_sub(1)),
             KeyCode::Home => self.selected = 0,
@@ -214,6 +225,7 @@ impl BenchView {
             Constraint::Length(u16::from(area.height > 1)),
         ])
         .areas(area);
+        let message = self.message.take().unwrap_or_default();
         let plan = match &self.plan {
             None => {
                 frame.render_widget(Paragraph::new("Checking the index and query set..."), body);
@@ -222,18 +234,18 @@ impl BenchView {
             Some(Err(error)) => {
                 let mut lines = vec![Line::styled("Benchmark unavailable", theme.warning())];
                 lines.extend(error.lines().map(Line::raw));
-                frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), body);
-                frame.render_widget(Paragraph::new("R Retry"), footer);
+                self.message = Some(scroll_text(frame, body, lines, message));
+                frame.render_widget(Paragraph::new("R Retry  Up/Down Scroll"), footer);
                 return;
             }
             Some(Ok(plan)) => plan,
         };
         let Some(run) = &self.current else {
-            render_plan(frame, body, plan, theme);
+            self.message = Some(scroll_text(frame, body, plan_lines(plan, theme), message));
             let controls = if plan.tasks.is_empty() {
-                "R Reload"
+                "R Reload  Up/Down Scroll"
             } else {
-                "Enter Start  R Reload"
+                "Enter Start  R Reload  Up/Down Scroll"
             };
             frame.render_widget(Paragraph::new(controls), footer);
             return;
@@ -260,15 +272,21 @@ impl BenchView {
             return;
         }
 
-        let summary = Paragraph::new(summary_lines(plan, run, self.previous.as_ref(), theme))
-            .wrap(Wrap { trim: true });
-        let height = u16::try_from(summary.line_count(body.width)).unwrap_or(u16::MAX);
+        let summary = summary_lines(plan, run, self.previous.as_ref(), theme);
+        let paragraph = Paragraph::new(summary.clone()).wrap(Wrap { trim: true });
+        let height = u16::try_from(paragraph.line_count(body.width)).unwrap_or(u16::MAX);
+        let failed = matches!(run.state, RunState::Failed(_));
+        if failed && self.detail.is_none() && height > body.height.saturating_sub(2) {
+            // Show the whole error before the rows.
+            self.message = Some(scroll_text(frame, body, summary, message));
+            return;
+        }
         let [header, content] = Layout::vertical([
             Constraint::Length(height.min(body.height.saturating_sub(2))),
             Constraint::Min(0),
         ])
         .areas(body);
-        frame.render_widget(summary, header);
+        frame.render_widget(paragraph, header);
         let [list, _, detail] = Layout::horizontal([
             Constraint::Fill(1),
             Constraint::Length(if wide { 2 } else { 0 }),
@@ -295,9 +313,13 @@ impl BenchView {
     }
 }
 
-fn render_plan(frame: &mut Frame<'_>, area: Rect, plan: &BenchPlan, theme: Theme) {
-    let mut lines = vec![
-        Line::styled("Retrieval benchmark", theme.accent()),
+fn plan_lines(plan: &BenchPlan, theme: Theme) -> Vec<Line<'_>> {
+    let mut lines = vec![Line::styled("Retrieval benchmark", theme.accent())];
+    // Before the rest, so that a short terminal shows it.
+    if let Some(warning) = &plan.warning {
+        lines.push(Line::styled(warning.as_str(), theme.warning()));
+    }
+    lines.extend([
         Line::raw(format!("Project: {}", plan.project)),
         Line::raw(format!(
             "Index: {}",
@@ -309,10 +331,7 @@ fn render_plan(frame: &mut Frame<'_>, area: Rect, plan: &BenchPlan, theme: Theme
             plan.tasks.len(),
             plan.max_nodes
         )),
-    ];
-    if let Some(warning) = &plan.warning {
-        lines.push(Line::styled(warning.as_str(), theme.warning()));
-    }
+    ]);
     lines.push(Line::raw(""));
     lines.push(if plan.tasks.is_empty() {
         Line::styled("The query set is empty.", theme.warning())
@@ -320,7 +339,7 @@ fn render_plan(frame: &mut Frame<'_>, area: Rect, plan: &BenchPlan, theme: Theme
         Line::raw("Nothing has run yet. Press Enter to start.")
     });
     lines.extend(constants::CAUTIONS.map(Line::raw));
-    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), area);
+    lines
 }
 
 fn summary_lines<'a>(
@@ -506,6 +525,7 @@ mod tests {
         BenchUpdate::Plan(BenchPlan {
             project: "/demo/project".to_owned(),
             branch: Some("main".to_owned()),
+            checkout: Some("main".to_owned()),
             warning: None,
             query_set: "Built-in default set".to_owned(),
             max_nodes: 20,
@@ -598,6 +618,40 @@ mod tests {
         empty.poll(|_| updates.pop());
         assert!(!press(&mut empty, KeyCode::Enter));
         assert!(screen(&mut empty, 80, 14).contains("query set is empty"));
+    }
+
+    #[test]
+    fn short_terminals_can_scroll_to_every_warning_and_error() {
+        fn scroll(view: &mut BenchView) -> String {
+            let mut seen = screen(view, 36, 4);
+            for _ in 0..30 {
+                assert!(press(view, KeyCode::Down));
+                seen += &screen(view, 36, 4);
+            }
+            seen
+        }
+        let mut view = BenchView::default();
+        let mut updates = vec![plan(&["find a", "find b"])];
+        if let BenchUpdate::Plan(plan) = &mut updates[0] {
+            plan.warning = Some("Index and files differ".to_owned());
+        }
+        view.poll(|_| updates.pop());
+        assert!(screen(&mut view, 36, 4).contains("Index and files differ"));
+        assert!(scroll(&mut view).contains("Correctness is not measured"));
+
+        press(&mut view, KeyCode::Char('s'));
+        let error = "the database could not be read because of a long reason END";
+        deliver(
+            &mut view,
+            vec![
+                completed("find a", 300),
+                BenchUpdate::Failed(error.to_owned()),
+            ],
+        );
+        screen(&mut view, 36, 4);
+        assert!(scroll(&mut view).contains("END"));
+        assert!(press(&mut view, KeyCode::Enter));
+        assert!(screen(&mut view, 36, 4).contains("find a"));
     }
 
     #[test]
