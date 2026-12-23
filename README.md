@@ -557,7 +557,7 @@ tokensave tui          # open the dashboard
 tokensave tui gain     # open one view directly
 ```
 
-The terminal app is a preview of 8.0. The commands above need `8.0.0-rc.8` or later with the default `tui` feature. If you manage tokensave with Homebrew or Scoop, install the candidate separately, for example with `cargo install tokensave --version 8.0.0-rc.8 --locked`. Other installs can follow [Release candidates](docs/guide/INSTALLATION.md#release-candidates). Candidates keep their own project indexes, so you also need to run `tokensave init` in each project. **If you also use a stable install in the same home directory,** that `init` can update the agent integrations and Git hooks that tokensave has installed, so that your agents use the candidate. To go back, run `reinstall` with the stable executable, for example `/path/to/stable/tokensave reinstall`. See the [release notes](CHANGELOG.md) for details.
+The terminal app is a preview of 8.0. It needs `8.0.0-rc.8` or later with the default `tui` feature; stable 7.x releases do not include it. See [Release candidates](docs/guide/INSTALLATION.md#release-candidates) for how to get one. A release candidate can also update the agent integrations and Git hooks that a stable install in the same home directory uses, so check the [release notes](CHANGELOG.md) before you try it.
 
 Browse savings, costs, projects, branch indexes and installation health in one terminal app. Press `Ctrl+P` to choose a view and `?` for its keys. The Gain view shows estimated savings by day and by tool (synthetic demo figures):
 
