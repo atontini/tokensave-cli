@@ -166,6 +166,11 @@ enum Step {
         /// Whether the scope and every action, or the end, have been visible.
         read: bool,
     },
+    /// The marked changes would undo each other.
+    Conflict {
+        lines: Vec<String>,
+        offset: u16,
+    },
     Applying {
         project: Option<PathBuf>,
         changes: Vec<InstallChange>,
@@ -288,6 +293,12 @@ impl InstallView {
                 KeyCode::Down => *offset = offset.saturating_add(1),
                 _ => return false,
             },
+            Step::Conflict { offset, .. } => match key.code {
+                KeyCode::Esc | KeyCode::Enter => self.step = Step::Browsing,
+                KeyCode::Up => *offset = offset.saturating_sub(1),
+                KeyCode::Down => *offset = offset.saturating_add(1),
+                _ => return false,
+            },
             Step::Results { offset, .. } => match key.code {
                 KeyCode::Esc | KeyCode::Enter | KeyCode::Char('r' | 'R') => self.reload(),
                 KeyCode::Up => *offset = offset.saturating_sub(1),
@@ -343,6 +354,11 @@ impl InstallView {
             .collect();
         if marked.is_empty() {
             return false;
+        }
+        let lines = conflict_lines(&marked);
+        if !lines.is_empty() {
+            self.step = Step::Conflict { lines, offset: 0 };
+            return true;
         }
         self.step = Step::Confirming {
             project: inventory.project.clone(),
@@ -429,6 +445,12 @@ impl InstallView {
                     (false, 31..) => "Down Read on  Other keys cancel",
                     (false, _) => "Down On  N Cancel",
                 };
+            }
+            Step::Conflict { lines, offset } => {
+                heading = Line::styled("These changes conflict", theme.warning());
+                controls = "Esc Back  Up/Down Scroll";
+                let text = lines.iter().map(|line| Line::raw(line.as_str())).collect();
+                *offset = scroll_text(frame, body, text, *offset);
             }
             Step::Results { results, offset } => {
                 let applied = results
@@ -598,6 +620,47 @@ fn detail_lines(agent: &InstallAgent, theme: Theme) -> Vec<Line<'_>> {
 const NOTE_PREFIX: &str = "  Note: ";
 const BACKUP_NOTICE: &str = "  The previous content of a file can be saved next to it as FILE.bak, replacing an older backup.";
 
+/// The files whose TokenSave content a removal deletes and `other` also has.
+fn shared_files<'a>(
+    removed: &'a InstallAgent,
+    other: &'a InstallAgent,
+) -> impl Iterator<Item = &'a str> {
+    removed
+        .files
+        .iter()
+        .filter(|file| file.has_tokensave_content == Some(true))
+        .filter(|file| other.files.iter().any(|known| known.path == file.path))
+        .map(|file| file.path.as_str())
+}
+
+/// Installs and removals that write the same file. Their order would decide
+/// the result, and a removal could undo an install that was just reported.
+fn conflict_lines(marked: &[(&InstallAgent, InstallAction)]) -> Vec<String> {
+    let mut lines = Vec::new();
+    let removals = marked
+        .iter()
+        .filter(|(_, action)| *action == InstallAction::Remove);
+    for (removed, _) in removals {
+        for (agent, action) in marked {
+            if *action == InstallAction::Remove {
+                continue;
+            }
+            lines.extend(shared_files(removed, agent).map(|path| {
+                format!(
+                    "{} is marked for removal and {} for {}, but both use {path}.",
+                    removed.name,
+                    agent.name,
+                    action.label().to_lowercase()
+                )
+            }));
+        }
+    }
+    if !lines.is_empty() {
+        lines.push("Nothing was changed. Apply the removal first, then the install.".to_owned());
+    }
+    lines
+}
+
 fn review_lines(
     inventory: &InstallInventory,
     marked: &[(&InstallAgent, InstallAction)],
@@ -643,6 +706,20 @@ fn review_lines(
             .to_owned(),
         );
         lines.extend(paths);
+        if removing {
+            let kept = inventory
+                .agents
+                .iter()
+                .filter(|other| !marked.iter().any(|(marked, _)| marked.id == other.id));
+            for other in kept {
+                lines.extend(shared_files(agent, other).map(|path| {
+                    format!(
+                        "{NOTE_PREFIX}{} uses the same file. This can also remove TokenSave from {}: {path}",
+                        other.name, other.name
+                    )
+                }));
+            }
+        }
         let mut notes: Vec<_> = agent.notes.iter().collect();
         if !removing {
             lines.push(BACKUP_NOTICE.to_owned());
@@ -995,6 +1072,64 @@ mod tests {
         assert!(review.contains("Can replace older FILE.bak"), "{review}");
         press(&mut view, KeyCode::Char('y'));
         assert!(view.is_applying());
+    }
+
+    fn sharing() -> InstallView {
+        let mut view = InstallView::new(false);
+        view.poll(|_| {
+            let mut update = inventory(false);
+            if let InstallUpdate::Inventory(inventory) = &mut update {
+                inventory.agents[1] = agent("Beta", InstallState::Installed);
+                for agent in &mut inventory.agents[..2] {
+                    agent.files[0].path = "/demo/shared.json".to_owned();
+                }
+            }
+            Some(Ok(update))
+        });
+        view
+    }
+
+    #[test]
+    fn a_removal_names_other_agents_that_use_the_same_file() {
+        let mut view = sharing();
+        press(&mut view, KeyCode::Char(' '));
+        press(&mut view, KeyCode::Char(' '));
+        press(&mut view, KeyCode::Enter);
+        // The note has to be read before the change can be applied.
+        assert!(!screen(&mut view, 80, 6).contains("Y Apply"));
+        let review = screen(&mut view, 120, 24);
+        assert!(
+            review.contains("remove TokenSave from Beta: /demo/shared.json"),
+            "{review}"
+        );
+        press(&mut view, KeyCode::Esc);
+        // Nobody is surprised when both are removed.
+        press(&mut view, KeyCode::Down);
+        press(&mut view, KeyCode::Char(' '));
+        press(&mut view, KeyCode::Char(' '));
+        press(&mut view, KeyCode::Enter);
+        let review = screen(&mut view, 120, 24);
+        assert!(review.contains("Apply these 2 changes?"), "{review}");
+        assert!(!review.contains("uses the same file"), "{review}");
+    }
+
+    #[test]
+    fn an_install_and_a_removal_of_the_same_file_cannot_be_applied_together() {
+        let mut view = sharing();
+        press(&mut view, KeyCode::Char(' '));
+        press(&mut view, KeyCode::Down);
+        press(&mut view, KeyCode::Char(' '));
+        press(&mut view, KeyCode::Char(' '));
+        press(&mut view, KeyCode::Enter);
+        let conflict = screen(&mut view, 120, 10);
+        for expected in ["changes conflict", "/demo/shared.json", "removal first"] {
+            assert!(conflict.contains(expected), "{expected}\n{conflict}");
+        }
+        press(&mut view, KeyCode::Char('y'));
+        assert!(!view.is_applying());
+        assert!(!view.poll(|_| panic!("a conflict must not start work")));
+        assert!(press(&mut view, KeyCode::Esc));
+        assert_eq!(view.marks[0], Some(InstallAction::Reinstall));
     }
 
     #[test]

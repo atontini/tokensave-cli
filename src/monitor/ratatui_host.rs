@@ -1178,6 +1178,7 @@ fn accounting_window(window: LocalWindow) -> AccountingWindow {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 

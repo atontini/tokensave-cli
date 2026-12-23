@@ -213,7 +213,9 @@ Each change runs `tokensave install` or `tokensave uninstall` for that agent
 with its default tool permissions, and reports its own result and messages. A
 failure does not stop the remaining agents. Git hooks are not changed. If a
 command takes longer than two minutes, the view leaves it running and does not
-start the remaining changes.
+start the remaining changes. Some agents share a file, such as `.mcp.json` in
+a project. The review of a removal names the other agents that use it. An
+install and a removal that share a file cannot be applied together.
 
 `tokensave tui install [--local] --json` prints a read-only inventory that
 also works without Ratatui. Each entry in `agents` has `id`, `name`,
@@ -221,7 +223,8 @@ also works without Ratatui. Each entry in `agents` has `id`, `name`,
 `install_notes` (what an install changes besides `files`).
 `state` is `installed`, `partial`, `unknown`, `not_installed`, or
 `unsupported`. A file's `has_tokensave_content` is null when `notes` explains
-why it could not be determined.
+why it could not be determined, and for files with the label `written by an
+install only`, which a removal does not change.
 
 Run `tokensave tui verify [PATH]` to open System → Verify. Use Enter to inspect
 a finding and its suggested action, Escape to return, and `R` to rerun.
@@ -355,8 +358,8 @@ the checked-out branch. If that branch borrows another index, or the project has
 no branch tracking, the view shows the result and notes that it was not cached.
 
 `tokensave tui vuln-reachability [PATH] [--online] --json` outputs the same JSON
-report as `tokensave vuln-reachability` and works without Ratatui.
-[Dependency advisory reachability](#dependency-advisory-reachability)
+report as `tokensave vuln-reachability` and works without Ratatui. See
+[Dependency advisory reachability](#dependency-advisory-reachability).
 
 Run `tokensave tui gain` to open Usage → Gain. Use `T` to cycle date ranges,
 `P` to switch between the selected project and all projects, `Tab` to switch
