@@ -370,6 +370,11 @@ async fn an_online_view_writes_its_cache_without_branch_maintenance() {
     assert_eq!(cache(false, None).await, (true, main, None));
     assert_eq!(TokenSave::list_tracked_branches(root), Some(tracked));
 
+    // A detached commit is served from the default branch's index.
+    git(&["switch", "-q", "--detach"]);
+    let main = Some("main".to_owned());
+    assert_eq!(cache(true, Some("other")).await, (false, main, None));
+
     git(&["switch", "-q", "main"]);
     // An interrupted index run must not be repaired by an advisory lookup.
     let state = tokensave::config::get_tokensave_dir(root);

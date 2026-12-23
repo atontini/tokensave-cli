@@ -15,6 +15,11 @@ use toml_edit::{DocumentMut, Item};
 const MAX_CONFIG_BYTES: u64 = 16 * 1024 * 1024;
 const MCP_SERVER_NAME: &str = "tokensave";
 const INSTALLED_AGENTS: &str = "installed_agents";
+/// Reasons for keeping an entry that the user has customized.
+pub(crate) const USER_APPROVALS: &str = "contains user-managed tool approvals";
+pub(crate) const USER_TRUST: &str = "contains user-managed trust";
+/// Reason for leaving a file that a project-scoped change must not follow.
+pub(crate) const OUTSIDE_PROJECT: &str = "file resolves outside the project";
 const NO_OWNED_CONTENT: &str = "no TokenSave-owned content";
 
 #[derive(Default)]
@@ -136,6 +141,11 @@ impl UninstallPlan {
         self.push(label, None, Change::Skipped(reason));
     }
 
+    /// A file whose `TokenSave` content is left alone.
+    pub(crate) fn kept(&mut self, label: &str, path: &Path, reason: &'static str) {
+        self.push(label, Some(path), Change::Skipped(reason));
+    }
+
     pub fn failed(&mut self, label: impl Into<String>, reason: String) {
         self.push(label, None, Change::Failed(reason));
     }
@@ -173,7 +183,7 @@ impl UninstallPlan {
                         fs::canonicalize(root).is_ok_and(|root| !canonical.starts_with(root))
                     }) =>
                 {
-                    Change::Skipped("file resolves outside the project")
+                    Change::Skipped(OUTSIDE_PROJECT)
                 }
                 Ok(canonical) => match transform(&original) {
                     Ok(Some(removal)) => Change::Edit {
@@ -372,8 +382,9 @@ impl UninstallPlan {
         })
     }
 
-    /// Identifies the inspected places, their real paths and their contents.
-    /// It changes when a plan made later would differ.
+    /// Identifies the inspected places, their real paths and their contents,
+    /// whatever the inventory found there: an install can also write a file
+    /// that a removal leaves alone.
     #[cfg(feature = "tui")]
     pub(crate) fn fingerprint(&self) -> [u8; 32] {
         let mut hash = Sha256::new();
@@ -383,20 +394,14 @@ impl UninstallPlan {
         };
         for entry in &self.entries {
             add(entry.label.as_bytes());
-            let path = entry.path.as_deref().unwrap_or(Path::new(""));
-            add(path.as_os_str().as_encoded_bytes());
             match &entry.change {
                 Change::Absent => add(b"absent"),
                 Change::Skipped(reason) => add(reason.as_bytes()),
                 Change::Failed(error) => add(error.as_bytes()),
-                Change::Edit {
-                    fingerprint,
-                    canonical,
-                    ..
-                } => {
-                    add(fingerprint);
-                    add(canonical.as_os_str().as_encoded_bytes());
-                }
+                Change::Edit { fingerprint, .. } => add(fingerprint),
+            }
+            if let Some(path) = &entry.path {
+                add(&place_fingerprint(path));
             }
         }
         hash.finalize().into()
@@ -536,6 +541,35 @@ impl Entry {
 
 /// The text of a settings file, following links. `None` when it is absent, not
 /// a regular file (a pipe would block), too large or not UTF-8.
+/// Identifies a path, the real file it leads to and the content of that file.
+#[cfg(feature = "tui")]
+pub(crate) fn place_fingerprint(path: &Path) -> [u8; 32] {
+    let mut hash = Sha256::new();
+    let mut add = |part: &[u8]| {
+        hash.update((part.len() as u64).to_le_bytes());
+        hash.update(part);
+    };
+    add(path.as_os_str().as_encoded_bytes());
+    match super::resolve_symlink_target(path) {
+        Ok(target) => add(target.as_os_str().as_encoded_bytes()),
+        Err(error) => add(error.as_bytes()),
+    }
+    match fs::canonicalize(path) {
+        Ok(real) => {
+            add(real.as_os_str().as_encoded_bytes());
+            // Opening a special file could block, so only regular files are read.
+            if fs::metadata(&real).is_ok_and(|metadata| metadata.is_file()) {
+                let mut content = Vec::new();
+                let read = fs::File::open(&real)
+                    .and_then(|file| file.take(MAX_CONFIG_BYTES + 1).read_to_end(&mut content));
+                add(read.map_or(b"unreadable".as_slice(), |_| content.as_slice()));
+            }
+        }
+        Err(error) => add(error.kind().to_string().as_bytes()),
+    }
+    hash.finalize().into()
+}
+
 pub(crate) fn read_settings(path: &Path) -> Option<String> {
     let path = fs::canonicalize(path).ok()?;
     read_config(&path).ok().flatten()

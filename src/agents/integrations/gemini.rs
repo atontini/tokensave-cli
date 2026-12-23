@@ -76,7 +76,11 @@ impl AgentIntegration for GeminiIntegration {
         let settings_path = gemini_dir.join("settings.json");
 
         if has_user_trust(&settings_path, ctx) {
-            plan.skipped("MCP server", "contains user-managed trust");
+            plan.kept(
+                "MCP server",
+                &settings_path,
+                crate::agents::uninstall::USER_TRUST,
+            );
         } else {
             plan.mcp(&settings_path, &["mcpServers"], false);
         }
