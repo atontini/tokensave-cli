@@ -310,7 +310,9 @@ open Intelligence → Bench. It shows the project, query set, and settings, and
 starts only when you press Enter or `S`. Completed queries appear as they
 finish. The run continues while another view is open. Escape cancels it after
 the current query and keeps the finished rows, marked as partial. Selecting
-another project cancels the run and clears the results of the session.
+another project cancels the run and clears the results of the session. After
+selecting another branch, the results stay, marked `(not selected)`. Press `R`
+to run on the new branch, or select the earlier branch again to continue.
 
 `S` runs the same queries again and compares them with the previous complete
 run of the session. Runs are not saved. Rows marked `!` have a caveat in their

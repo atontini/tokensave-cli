@@ -71,9 +71,14 @@ pub enum BenchRequest<'a> {
 
 pub enum BenchUpdate {
     Plan(BenchPlan),
-    Completed { row: BenchRow, totals: BenchTotals },
+    Completed {
+        row: BenchRow,
+        totals: BenchTotals,
+    },
     Finished,
     Failed(String),
+    /// The checkout or index no longer matches the plan, so only a reload helps.
+    Outdated(String),
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -82,6 +87,17 @@ enum RunState {
     Complete,
     Cancelled,
     Failed(String),
+}
+
+impl RunState {
+    /// Marks a row of a run that is not complete.
+    fn suffix(&self) -> &'static str {
+        match self {
+            Self::Running => " | Running",
+            Self::Complete => "",
+            Self::Cancelled | Self::Failed(_) => " | PARTIAL",
+        }
+    }
 }
 
 struct Run {
@@ -102,20 +118,22 @@ pub(crate) struct BenchView {
     message: Option<u16>,
     /// Whether the message of a failed run was closed to reach its rows.
     message_closed: bool,
-    /// Whether another branch was selected after the plan was made.
+    /// Whether the selected branch is not the one the plan was made for.
     outdated: bool,
+    /// Whether a run found that its plan no longer holds.
+    stale: bool,
 }
 
 impl BenchView {
-    /// Drop a plan for another branch. Results stay, marked, until a reload.
-    pub(crate) fn branch_changed(&mut self) -> bool {
-        let unused = self.current.is_none();
-        if unused {
-            self.reload();
-        } else {
-            self.outdated = true;
+    /// Drop an unused plan. Results stay until a reload, and are marked while
+    /// the selected branch is not the one they came from.
+    pub(crate) fn branch_changed(&mut self, selected: Option<&str>) -> bool {
+        if let (Some(Ok(plan)), Some(_)) = (&self.plan, &self.current) {
+            self.outdated = plan.branch.as_deref() != selected;
+            return false;
         }
-        unused
+        self.reload();
+        true
     }
 
     /// Forget the plan and results, for example after a project change.
@@ -152,6 +170,10 @@ impl BenchView {
                 }
                 (BenchUpdate::Finished, Some(run)) => run.state = RunState::Complete,
                 (BenchUpdate::Failed(error), Some(run)) => run.state = RunState::Failed(error),
+                (BenchUpdate::Outdated(error), Some(run)) => {
+                    run.state = RunState::Failed(error);
+                    self.stale = true;
+                }
                 (BenchUpdate::Failed(error), None) => self.plan = Some(Err(error)),
                 (_, None) => return changed,
             }
@@ -174,7 +196,7 @@ impl BenchView {
     fn start(&mut self) -> bool {
         let ready = matches!(&self.plan, Some(Ok(plan)) if !plan.tasks.is_empty());
         let running = matches!(&self.current, Some(run) if run.state == RunState::Running);
-        if !ready || running || self.outdated {
+        if !ready || running || self.outdated || self.stale {
             return false;
         }
         let finished = self.current.replace(Run {
@@ -278,8 +300,8 @@ impl BenchView {
             (Some(_), _) => "Up/Down Scroll  Esc Back",
             (None, RunState::Running) if run.rows.is_empty() => "Esc Cancel",
             (None, RunState::Running) => "Esc Cancel  Enter Details",
-            _ if self.outdated && run.rows.is_empty() => "R Reload",
-            _ if self.outdated => "Enter Details  R Reload",
+            _ if (self.outdated || self.stale) && run.rows.is_empty() => "R Reload",
+            _ if self.outdated || self.stale => "Enter Details  R Reload",
             _ if run.rows.is_empty() => "S Run again  R Reload",
             _ => "Enter Details  S Run again  R Reload",
         };
@@ -292,7 +314,10 @@ impl BenchView {
             .as_ref()
             .and_then(|previous| previous.rows.get(self.selected));
         if let (Some(offset), Some(row), false) = (self.detail, row, wide) {
-            let lines = detail_lines(row, earlier, theme);
+            let mut lines = detail_lines(row, earlier, theme);
+            // The summary is not on the screen, so say what this row belongs to.
+            let origin = format!("{}{}", index_label(plan, self.outdated), run.state.suffix());
+            lines.insert(1, Line::raw(origin));
             self.detail = Some(scroll_text(frame, body, lines, offset));
             return;
         }
@@ -349,6 +374,14 @@ impl BenchView {
     }
 }
 
+fn index_label(plan: &BenchPlan, outdated: bool) -> String {
+    format!(
+        "Index: {}{}",
+        plan.branch.as_deref().unwrap_or("default"),
+        if outdated { " (not selected)" } else { "" }
+    )
+}
+
 fn plan_lines(plan: &BenchPlan, theme: Theme) -> Vec<Line<'_>> {
     let mut lines = vec![Line::styled("Retrieval benchmark", theme.accent())];
     // Before the rest, so that a short terminal shows it.
@@ -386,9 +419,8 @@ fn summary_lines<'a>(
     theme: Theme,
 ) -> Vec<Line<'a>> {
     let progress = format!(
-        "Index: {}{} | {}/{} queries",
-        plan.branch.as_deref().unwrap_or("default"),
-        if outdated { " (not selected)" } else { "" },
+        "{} | {}/{} queries",
+        index_label(plan, outdated),
         run.rows.len(),
         plan.tasks.len()
     );
@@ -403,6 +435,10 @@ fn summary_lines<'a>(
             theme.error(),
         ),
     }];
+    // Before the totals it qualifies, so that a short terminal shows it.
+    if let Some(warning) = &plan.warning {
+        lines.push(Line::styled(warning.as_str(), theme.warning()));
+    }
     if !run.rows.is_empty() {
         let elapsed: Duration = run.rows.iter().map(|row| row.elapsed).sum();
         lines.push(Line::raw(format!(
@@ -421,9 +457,6 @@ fn summary_lines<'a>(
             (Some(_), _) => "Totals are compared once all queries complete.".to_owned(),
             (None, _) => "No earlier complete run in this session.".to_owned(),
         }));
-    }
-    if let Some(warning) = &plan.warning {
-        lines.push(Line::styled(warning.as_str(), theme.warning()));
     }
     lines.push(Line::raw(
         "Retrieval proxy, not an A/B evaluation. Correctness is not measured.",
@@ -708,13 +741,13 @@ mod tests {
     #[test]
     fn another_branch_replaces_only_an_unused_plan() {
         let mut view = ready();
-        assert!(view.branch_changed());
+        assert!(view.branch_changed(Some("feature")));
         assert!(view.plan.is_none());
         let mut view = ready();
         press(&mut view, KeyCode::Char('s'));
         deliver(&mut view, vec![completed("find a", 300)]);
         assert!(screen(&mut view, 80, 14).contains("Index: main | 1/"));
-        assert!(!view.branch_changed());
+        assert!(!view.branch_changed(Some("feature")));
         deliver(&mut view, vec![BenchUpdate::Finished]);
         for height in [4, 14] {
             let results = screen(&mut view, 80, height);
@@ -722,9 +755,54 @@ mod tests {
             assert!(results.contains("find a"), "{results}");
             assert!(!results.contains("S Run again"), "{results}");
         }
+        press(&mut view, KeyCode::Enter);
+        let detail = screen(&mut view, 80, 14);
+        assert!(detail.contains("Index: main (not selected)"), "{detail}");
+        press(&mut view, KeyCode::Esc);
+        // Selecting the branch of the results explicitly, or again, clears it.
+        assert!(!view.branch_changed(Some("main")));
+        let results = screen(&mut view, 80, 14);
+        assert!(!results.contains("not selected"), "{results}");
+        assert!(results.contains("S Run again"), "{results}");
+        assert!(!view.branch_changed(Some("feature")));
         assert!(!press(&mut view, KeyCode::Char('s')));
         assert!(press(&mut view, KeyCode::Char('r')));
         assert!(!view.outdated);
+    }
+
+    #[test]
+    fn an_index_without_branches_stays_selected() {
+        let mut view = ready();
+        if let Some(Ok(plan)) = &mut view.plan {
+            plan.branch = None;
+        }
+        press(&mut view, KeyCode::Char('s'));
+        deliver(
+            &mut view,
+            vec![completed("find a", 300), BenchUpdate::Finished],
+        );
+        assert!(!view.branch_changed(None));
+        assert!(screen(&mut view, 80, 14).contains("Index: default | "));
+    }
+
+    #[test]
+    fn a_run_whose_plan_no_longer_holds_offers_only_a_reload() {
+        let mut view = ready();
+        press(&mut view, KeyCode::Char('s'));
+        deliver(
+            &mut view,
+            vec![
+                completed("find a", 300),
+                BenchUpdate::Outdated("The checkout changed.".to_owned()),
+            ],
+        );
+        let screen = screen(&mut view, 80, 14);
+        assert!(screen.contains("The checkout changed."), "{screen}");
+        assert!(!screen.contains("S Run again"), "{screen}");
+        assert!(!press(&mut view, KeyCode::Char('s')));
+        assert_eq!(view.current.as_ref().map(|run| run.rows.len()), Some(1));
+        press(&mut view, KeyCode::Char('r'));
+        assert!(!view.stale);
     }
 
     #[test]

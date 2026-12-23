@@ -101,7 +101,8 @@ pub(crate) mod presentation {
             Self::spawn(|updates| async move {
                 let progress = updates.clone();
                 let update = match run(selection, &branches, &queries, progress).await {
-                    Ok(()) => BenchUpdate::Finished,
+                    Ok(None) => BenchUpdate::Finished,
+                    Ok(Some(reason)) => BenchUpdate::Outdated(reason.to_owned()),
                     Err(error) => BenchUpdate::Failed(error.to_string()),
                 };
                 let _ = updates.send(update);
@@ -164,20 +165,19 @@ pub(crate) mod presentation {
         })
     }
 
+    /// Run the queries, or say why the plan no longer holds.
     async fn run(
         selection: Selection,
         (planned_index, planned_checkout): &(Option<String>, Option<String>),
         queries: &[Query],
         updates: Sender<BenchUpdate>,
-    ) -> Result<()> {
+    ) -> Result<Option<&'static str>> {
         let _running = RUNNING.lock().await;
         let graph = TokenSave::open_read_only(&selection.root, selection.branch.as_deref()).await?;
         let checkout_changed =
             || crate::branch::current_branch(&selection.root) != *planned_checkout;
         if graph.serving_branch() != planned_index.as_deref() || checkout_changed() {
-            return Err(TokenSaveError::Config {
-                message: "The branch changed. Press R to reload.".to_owned(),
-            });
+            return Ok(Some("The branch changed. Press R to reload."));
         }
         let options = BenchOptions {
             max_nodes: selection.max_nodes,
@@ -190,13 +190,12 @@ pub(crate) mod presentation {
         })
         .await?;
         if checkout_changed() {
-            return Err(TokenSaveError::Config {
-                message: "The checkout changed during the run, so the results mix two branches. \
-                          Press R to reload."
-                    .to_owned(),
-            });
+            return Ok(Some(
+                "The checkout changed during the run, so the results mix two branches. \
+                 Press R to reload.",
+            ));
         }
-        Ok(())
+        Ok(None)
     }
 
     fn present(progress: &QueryProgress<'_>) -> Option<(BenchRow, BenchTotals)> {
@@ -311,7 +310,7 @@ pub(crate) mod presentation {
                 checkout("other");
             };
             let (result, ()) = tokio::join!(run(selection, &planned, &queries, sender), switch);
-            let error = result.unwrap_err().to_string();
+            let error = result.unwrap().unwrap();
             assert!(error.contains("checkout changed during the run"), "{error}");
         }
 
@@ -328,8 +327,9 @@ pub(crate) mod presentation {
             ] {
                 let error = run(selection.clone(), &changed, &[], sender.clone())
                     .await
-                    .unwrap_err();
-                assert!(error.to_string().contains("Press R to reload"));
+                    .unwrap()
+                    .unwrap();
+                assert!(error.contains("Press R to reload"));
             }
             let queries = [Query {
                 task: "find hello".to_owned(),

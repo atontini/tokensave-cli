@@ -939,7 +939,9 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
                             host.cancel_quality_diff();
                             bench.reload();
                             host.cancel_bench();
-                        } else if change == IndexChange::Branch && bench.branch_changed() {
+                        } else if change == IndexChange::Branch
+                            && bench.branch_changed(index.branch.as_deref())
+                        {
                             host.cancel_bench();
                         }
                         navigation.open(View::Status);
