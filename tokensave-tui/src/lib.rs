@@ -54,7 +54,8 @@ pub use monitor::run;
 pub use profile_report::{ProfileEngine, ProfileFinding, ProfileReport, ProfileRow};
 pub use projects::{ProjectIndex, ProjectRow};
 pub use quality_diff::{
-    QualityFinding, QualityOptions, QualityReport, QualityRequest, QualityStatus, QualityUpdate,
+    QualityBranch, QualityFinding, QualityOptions, QualityReport, QualityRequest, QualityStatus,
+    QualityUpdate,
 };
 pub use servers::ServerRow;
 pub use status::StatusReport;

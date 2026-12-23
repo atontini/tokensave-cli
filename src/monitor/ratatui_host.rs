@@ -542,6 +542,20 @@ impl RatatuiHost {
     }
 }
 
+/// Whether a newly selected index belongs to the project already open.
+fn index_change(previous: &Path, selected: &Path) -> IndexChange {
+    let same_project = previous == selected
+        || matches!(
+            (previous.canonicalize(), selected.canonicalize()),
+            (Ok(previous), Ok(selected)) if previous == selected
+        );
+    if same_project {
+        IndexChange::Branch
+    } else {
+        IndexChange::Project
+    }
+}
+
 impl AppHost for RatatuiHost {
     type Activity = RatatuiActivity;
 
@@ -578,16 +592,7 @@ impl AppHost for RatatuiHost {
         let previous = self.quality_root();
         self.status_load = tokio::task::JoinSet::new();
         self.status_index = Some(index.clone());
-        let same_project = previous == index.path
-            || matches!(
-                (previous.canonicalize(), index.path.canonicalize()),
-                (Ok(previous), Ok(selected)) if previous == selected
-            );
-        if same_project {
-            IndexChange::Branch
-        } else {
-            IndexChange::Project
-        }
+        index_change(&previous, &index.path)
     }
 
     fn poll_projects(&mut self) -> Option<Result<Vec<ProjectRow>, String>> {
@@ -750,7 +755,7 @@ impl AppHost for RatatuiHost {
                 QualityRequest::Branches => {
                     self.quality_load.spawn_blocking(move || {
                         let branches = crate::branches_report::collect_project(&root)?;
-                        Ok(QualityUpdate::Branches(branches.into_names()))
+                        Ok(QualityUpdate::Branches(branches.into_quality()))
                     });
                 }
                 QualityRequest::Compare { base, target } => {
@@ -1172,6 +1177,20 @@ fn accounting_window(window: LocalWindow) -> AccountingWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_another_project_counts_as_a_project_change() {
+        let directory = tempfile::tempdir().unwrap();
+        let (first, second) = (directory.path().join("a"), directory.path().join("b"));
+        std::fs::create_dir(&first).unwrap();
+        std::fs::create_dir(&second).unwrap();
+        assert_eq!(index_change(&first, &first), IndexChange::Branch);
+        let respelled = second.join("..").join("a");
+        assert_eq!(index_change(&first, &respelled), IndexChange::Branch);
+        assert_eq!(index_change(&first, &second), IndexChange::Project);
+        let missing = directory.path().join("missing");
+        assert_eq!(index_change(&first, &missing), IndexChange::Project);
+    }
 
     #[test]
     fn retries_wait_until_a_cancelled_online_check_has_ended() {

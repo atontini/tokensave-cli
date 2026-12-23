@@ -123,9 +123,16 @@ pub enum QualityRequest<'a> {
     Compare { base: &'a str, target: &'a str },
 }
 
+/// A tracked branch of the project.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct QualityBranch {
+    pub name: String,
+    /// Whether its index file exists.
+    pub indexed: bool,
+}
+
 pub enum QualityUpdate {
-    /// Names of the tracked branches.
-    Branches(Vec<String>),
+    Branches(Vec<QualityBranch>),
     Report(QualityReport),
 }
 
@@ -183,7 +190,7 @@ pub(crate) struct QualityDiffView {
     target: String,
     settings: Vec<String>,
     step: Step,
-    branches: Option<Result<Vec<String>, String>>,
+    branches: Option<Result<Vec<QualityBranch>, String>>,
     report: Option<Result<QualityReport, String>>,
     filter: Filter,
     search: String,
@@ -279,14 +286,20 @@ impl QualityDiffView {
         let requested = Some(self.target.as_str()).filter(|target| {
             targets
                 && *target != constants::CHECKOUT
-                && !branches.iter().any(|branch| branch == target)
+                && !branches.iter().any(|branch| branch.name == *target)
         });
         targets
             .then_some(constants::CHECKOUT)
             .into_iter()
             .chain(requested)
-            .chain(branches.iter().map(String::as_str))
+            .chain(branches.iter().map(|branch| branch.name.as_str()))
             .collect()
+    }
+
+    /// Whether the index file of a tracked branch is missing.
+    fn unindexed(&self, name: &str) -> bool {
+        matches!(&self.branches, Some(Ok(branches))
+            if branches.iter().any(|branch| branch.name == name && !branch.indexed))
     }
 
     fn visible(&self) -> Vec<&QualityFinding> {
@@ -372,6 +385,9 @@ impl QualityDiffView {
                 let Some(choice) = options.get(self.cursor).map(|&choice| choice.to_owned()) else {
                     return false;
                 };
+                if self.unindexed(&choice) {
+                    return false;
+                }
                 if matches!(self.step, Step::ChooseBase) {
                     self.base = Some(choice);
                     self.step = Step::ChooseTarget;
@@ -505,6 +521,8 @@ impl QualityDiffView {
             .map(|option| {
                 if option == constants::CHECKOUT {
                     "HEAD (the branch checked out now)".to_owned()
+                } else if self.unindexed(option) {
+                    format!("{option} (index file missing)")
                 } else {
                     option.to_owned()
                 }
@@ -677,7 +695,12 @@ fn detail_lines<'a>(
         || finding.file.clone(),
         |line| format!("{}:{line}", finding.file),
     );
-    vec![
+    let mut lines = Vec::new();
+    if !report.complete {
+        // Narrow details cover the verdict of the report.
+        lines.push(Line::styled("INCOMPLETE comparison", theme.warning()));
+    }
+    lines.extend([
         Line::styled(finding.subject(), theme.accent()),
         Line::raw(location),
         Line::raw(format!("{} | {}", finding.status.label(), finding.code)),
@@ -698,7 +721,8 @@ fn detail_lines<'a>(
         Line::raw(format!("Severity: {}", finding.severity)),
         Line::raw(format!("Confidence: {}", finding.confidence)),
         Line::raw(finding.explanation.as_str()),
-    ]
+    ]);
+    lines
 }
 
 fn render_error(frame: &mut Frame<'_>, area: Rect, title: &str, error: &str, theme: Theme) {
@@ -817,6 +841,13 @@ mod tests {
             .collect()
     }
 
+    fn branch(name: &str, indexed: bool) -> QualityBranch {
+        QualityBranch {
+            name: name.to_owned(),
+            indexed,
+        }
+    }
+
     #[test]
     fn branches_are_chosen_explicitly_before_comparing() {
         let mut view = view(None);
@@ -824,11 +855,16 @@ mod tests {
         assert!(view.poll(|request| {
             assert!(matches!(request, QualityRequest::Branches));
             Some(Ok(QualityUpdate::Branches(vec![
-                "feature".to_owned(),
-                "main".to_owned(),
+                branch("feature", true),
+                branch("main", true),
+                branch("stale", false),
             ])))
         }));
         assert!(!view.poll(|_| panic!("no comparison before a choice")));
+        press(&mut view, KeyCode::End);
+        assert!(screen(&mut view, 60, 8).contains("> stale (index file missing)"));
+        assert!(!press(&mut view, KeyCode::Enter));
+        press(&mut view, KeyCode::Home);
         press(&mut view, KeyCode::Down);
         press(&mut view, KeyCode::Enter);
         let target = screen(&mut view, 60, 8);
@@ -930,7 +966,7 @@ mod tests {
             target: Some("refs/heads/feature".to_owned()),
             settings: Vec::new(),
         });
-        let branches = vec!["feature".to_owned(), "main".to_owned()];
+        let branches = vec![branch("feature", true), branch("main", true)];
         assert!(view.poll(|_| Some(Ok(QualityUpdate::Branches(branches)))));
         press(&mut view, KeyCode::End);
         press(&mut view, KeyCode::Enter);
@@ -968,6 +1004,12 @@ mod tests {
         }
         let mut view = view(Some("main"));
         assert!(view.poll(|_| Some(Ok(report(false, all_statuses())))));
+        press(&mut view, KeyCode::Enter);
+        for (width, height) in [(80, 24), (36, 3)] {
+            let text = screen(&mut view, width, height);
+            assert!(text.contains("INCOMPLETE"), "{width}x{height}\n{text}");
+        }
+        press(&mut view, KeyCode::Esc);
         press(&mut view, KeyCode::Char('l'));
         let notes = screen(&mut view, 60, 8);
         assert!(notes.find("stale indexed") < notes.find("Tip-to-tip"));

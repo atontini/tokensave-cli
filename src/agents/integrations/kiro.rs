@@ -149,6 +149,10 @@ impl AgentIntegration for KiroIntegration {
         Ok(())
     }
 
+    fn install_paths(&self, ctx: &InstallContext) -> Vec<PathBuf> {
+        vec![cli_config_path_in(&kiro_base(ctx))]
+    }
+
     fn install_note(&self, ctx: &InstallContext) -> Option<String> {
         Some(format!(
             "An install can also set the default agent in {}.",

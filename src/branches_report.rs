@@ -84,10 +84,13 @@ pub fn write_snapshot(path: Option<String>) -> Result<()> {
 
 #[cfg(feature = "tui")]
 impl BranchReport {
-    pub(crate) fn into_names(self) -> Vec<String> {
+    pub(crate) fn into_quality(self) -> Vec<tokensave_tui::QualityBranch> {
         self.branches
             .into_iter()
-            .map(|branch| branch.name)
+            .map(|branch| tokensave_tui::QualityBranch {
+                name: branch.name,
+                indexed: branch.index_bytes.is_some(),
+            })
             .collect()
     }
 

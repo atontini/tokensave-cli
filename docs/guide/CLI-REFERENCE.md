@@ -201,7 +201,7 @@ on the current directory's project configuration instead.
 Nothing is marked at first. Space marks an install, reinstall, or removal, and
 `D` shows the files that the integration manages. Enter opens a review of
 every marked change with its scope and known paths. Only `Y` applies it, once
-every action has been on the screen. When the review has notes, you must first
+every action and the backup warning have been on the screen. When the review has notes, you must first
 read to its end. Any key other than Up/Down cancels. If a file of a marked agent,
 the target of a link or a note changed after the review, nothing is applied.
 Installing can save the previous content of a file as `FILE.bak` and replaces an
@@ -269,11 +269,15 @@ Results, Callers, Callees, Impact, and Dead code. Use Up/Down to select a row,
 Enter to open details or follow a relationship, and Esc or Backspace to go
 back. Press `D` in any list to read the details and the selected row in full.
 Press `R` to reload. When a sync changes the index while the view is open,
-Explore repeats the search, says so and returns to the open list if its symbol
-still exists. While a sync runs, a warning says that rows may be incomplete. The details show indexed complexity, edge
-provenance, and unresolved call sites that name the symbol as a candidate.
-Source previews require matching indexed content. Dead-code rows are
-candidates because the graph cannot observe all dynamic uses.
+Explore repeats the search, says so and returns to the open list. If the symbol
+of a relationship list no longer exists, it returns to Results. While a sync
+runs, a warning says that rows may be incomplete.
+
+The details show indexed complexity, edge provenance, and unresolved call sites
+that name the symbol as a candidate. Source previews require matching indexed
+content. Dead code lists only non-public functions and methods, without
+trait implementations. They are candidates because the graph cannot observe
+all dynamic uses.
 
 Pass `--json QUERY` for a finite report that also works without Ratatui. It
 contains the served index context, up to 50 search matches, and the top

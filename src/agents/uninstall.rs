@@ -539,8 +539,6 @@ impl Entry {
     }
 }
 
-/// The text of a settings file, following links. `None` when it is absent, not
-/// a regular file (a pipe would block), too large or not UTF-8.
 /// Identifies a path, the real file it leads to and the content of that file.
 #[cfg(feature = "tui")]
 pub(crate) fn place_fingerprint(path: &Path) -> [u8; 32] {
@@ -570,6 +568,8 @@ pub(crate) fn place_fingerprint(path: &Path) -> [u8; 32] {
     hash.finalize().into()
 }
 
+/// The text of a settings file, following links. `None` when it is absent, not
+/// a regular file (a pipe would block), too large or not UTF-8.
 pub(crate) fn read_settings(path: &Path) -> Option<String> {
     let path = fs::canonicalize(path).ok()?;
     read_config(&path).ok().flatten()
