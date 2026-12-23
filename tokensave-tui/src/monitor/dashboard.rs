@@ -7,7 +7,7 @@ use ratatui::style::{Modifier, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph, Row, Table, TableState, Wrap};
 
-use super::history::HistoryView;
+use super::history::{HistoryView, trend_lines};
 use super::input::MonitorAction;
 use crate::display::{format_number, format_token_count};
 use crate::theme::Theme;
@@ -34,6 +34,15 @@ mod constants {
     pub(super) const SHARE_WIDTH: u16 = 8;
     /// The share column with its bar.
     pub(super) const SHARE_BAR_WIDTH: u16 = 16;
+    pub(super) const SHARE_BAR_CELLS: usize = 7;
+    /// The narrowest table that shows share bars.
+    pub(super) const SHARE_BAR_MIN_TABLE: u16 = 50;
+    /// The narrowest view that pairs its panels side by side.
+    pub(super) const WIDE_VIEW: u16 = 110;
+    /// The narrowest view with a usage chart. It fits 30 buckets on one line.
+    pub(super) const TREND_MIN_VIEW: u16 = 114;
+    /// Two charts, the covered time, the legend and the borders.
+    pub(super) const TREND_HEIGHT: u16 = 6;
 }
 
 #[derive(Default)]
@@ -96,6 +105,8 @@ pub struct Dashboard {
     help: bool,
     filter_draft: Option<String>,
     pub(super) history: HistoryView,
+    /// The last frame showed the usage chart, so its history must stay fresh.
+    pub(super) trend_visible: bool,
     pub(super) activity_stale: bool,
     pub(super) accounting_loaded: bool,
     pub(super) accounting_stale: bool,
@@ -198,6 +209,7 @@ impl Dashboard {
             return;
         }
         frame.render_widget(Block::new().style(theme.canvas()), area);
+        self.trend_visible = false;
         if let Some(draft) = &self.filter_draft {
             let table = if self.tools_focused {
                 "tools"
@@ -272,17 +284,31 @@ impl Dashboard {
             return;
         }
 
-        let coverage = coverage_lines(report, area.width, theme);
+        let wide = area.width >= constants::WIDE_VIEW;
         let metric_height = if area.width >= 80 { 3 } else { 6 };
         let compact = area.height < metric_height + 13;
-        let coverage_height = if compact || coverage.is_empty() {
+        let min_table_height = if wide { 4 } else { 8 };
+        let panel_limit = area
+            .height
+            .saturating_sub(metric_height + min_table_height + 2);
+        // Coverage keeps the full width when half of it would hide a line.
+        let half = area.width / 2;
+        let half_coverage = coverage_lines(report, half, theme);
+        let half_height = wrapped_height(&half_coverage, half);
+        let trend =
+            !compact && area.width >= constants::TREND_MIN_VIEW && half_height <= panel_limit;
+        let (coverage, coverage_width) = if trend {
+            (half_coverage, half)
+        } else {
+            (coverage_lines(report, area.width, theme), area.width)
+        };
+        let coverage_height = if compact || (coverage.is_empty() && !trend) {
             0
         } else {
-            let min_table_height = if area.width >= 110 { 4 } else { 8 };
-            (coverage.len() as u16 + 2).min(
-                area.height
-                    .saturating_sub(metric_height + min_table_height + 2),
-            )
+            let trend_height = if trend { constants::TREND_HEIGHT } else { 0 };
+            wrapped_height(&coverage, coverage_width)
+                .max(trend_height)
+                .min(panel_limit)
         };
         let main = Layout::vertical([
             Constraint::Length(1),
@@ -298,15 +324,44 @@ impl Dashboard {
             main[0],
         );
         if !compact {
-            render_metrics(frame, main[1], report, theme);
+            render_metrics(frame, main[1], report, self.accounting_loaded, theme);
             if coverage_height > 0 {
+                let mut coverage_area = main[2];
+                if trend {
+                    let [trend, right] = Layout::horizontal([
+                        Constraint::Fill(1),
+                        Constraint::Length(coverage_width),
+                    ])
+                    .areas(main[2]);
+                    coverage_area = right;
+                    self.trend_visible = true;
+                    let stale = if self.history.stale { " · Stale" } else { "" };
+                    let title =
+                        format!(" Usage over time · {}{stale} ", self.history.range.label());
+                    let lines = trend_lines(&self.history, trend.width.saturating_sub(2), theme);
+                    frame.render_widget(
+                        Paragraph::new(lines).block(theme.panel().title(title)),
+                        trend,
+                    );
+                }
+                let coverage = if coverage.is_empty() {
+                    vec![if report.is_some() {
+                        Line::styled("No provider coverage", theme.muted())
+                    } else if self.accounting_loaded {
+                        Line::styled("Accounting unavailable", theme.error())
+                    } else {
+                        Line::styled("Loading accounting", theme.muted())
+                    }]
+                } else {
+                    coverage
+                };
                 frame.render_widget(
-                    Paragraph::new(coverage).block(
+                    Paragraph::new(coverage).wrap(Wrap { trim: false }).block(
                         theme
                             .panel()
                             .title(" Provider coverage · Today UTC / rolling 7d "),
                     ),
-                    main[2],
+                    coverage_area,
                 );
             }
         }
@@ -325,14 +380,14 @@ impl Dashboard {
         let mut tools = state.tool_rows(self.project.as_deref());
         self.tools.prepare_rows(&mut tools);
 
-        let areas = if area.width >= 110 {
+        let areas = if wide {
             Layout::horizontal([Constraint::Percentage(45), Constraint::Percentage(55)])
                 .split(main[3])
         } else {
             Layout::vertical([Constraint::Percentage(50), Constraint::Percentage(50)])
                 .split(main[3])
         };
-        let single_table = compact && main[3].height < 8 && area.width < 110;
+        let single_table = compact && main[3].height < 8 && !wide;
         let (project_area, tool_area) = if single_table {
             (main[3], main[3])
         } else {
@@ -373,10 +428,18 @@ fn render_metrics(
     frame: &mut Frame<'_>,
     area: Rect,
     report: Option<&AccountingReport>,
+    accounting_loaded: bool,
     theme: Theme,
 ) {
-    let money =
-        |value: Option<f64>| value.map_or_else(|| "N/A".to_owned(), |value| format!("${value:.2}"));
+    // Say why a value is missing.
+    let missing = match (report, accounting_loaded) {
+        (Some(_), _) => "No estimate",
+        (None, true) => "Unavailable",
+        (None, false) => "Loading",
+    };
+    let money = |value: Option<f64>| {
+        value.map_or_else(|| missing.to_owned(), |value| format!("${value:.2}"))
+    };
     let cards = [
         (
             "Est. USD today UTC",
@@ -393,7 +456,7 @@ fn render_metrics(
             report
                 .and_then(|r| r.lifetime_estimated_tokens_saved)
                 .map_or_else(
-                    || "N/A".to_owned(),
+                    || missing.to_owned(),
                     |tokens| format!("{} tokens", format_token_count(tokens)),
                 ),
             theme.success(),
@@ -412,7 +475,7 @@ fn render_metrics(
         for (cell, (label, value, style)) in cells.iter().zip(cards) {
             frame.render_widget(
                 Paragraph::new(value.as_str())
-                    .style(if value == "N/A" {
+                    .style(if value == missing {
                         theme.inactive()
                     } else {
                         *style
@@ -492,12 +555,26 @@ fn coverage_lines(
 
     if let Some(model) = report.top_model_today.as_deref() {
         lines.push(Line::from(format!(
-            "Top model today · {} ({})",
-            terminal_label(model),
-            usd(report.top_model_today_accounted_usd)
+            "Top model today · {} · {}",
+            usd(report.top_model_today_accounted_usd),
+            terminal_label(model)
         )));
     }
     lines
+}
+
+/// Height of a bordered panel whose lines wrap. The first word of a wrapped
+/// name moves to the next row, so each long line counts one spare row.
+fn wrapped_height(lines: &[Line<'_>], width: u16) -> u16 {
+    let inner = usize::from(width.saturating_sub(2)).max(1);
+    let rows: usize = lines
+        .iter()
+        .map(|line| match line.width().div_ceil(inner) {
+            0 | 1 => 1,
+            rows => rows + 1,
+        })
+        .sum();
+    u16::try_from(rows + 2).unwrap_or(u16::MAX)
 }
 
 fn terminal_label(name: &str) -> String {
@@ -556,6 +633,26 @@ fn count_cells(rows: &[ActivityRow<'_>], available: usize) -> (Vec<String>, usiz
     (cells, width)
 }
 
+fn share_line(fraction: f64, show_bar: bool, theme: Theme) -> Line<'static> {
+    if !show_bar {
+        return Line::from(format!("{:.1}%", fraction * 100.0));
+    }
+    // Different characters keep the bar readable without color and in the
+    // selected row, whose style replaces both colors.
+    let (fill, track) = if matches!(theme, Theme::Monochrome) {
+        ("#", ".")
+    } else {
+        ("█", "░")
+    };
+    let cells = constants::SHARE_BAR_CELLS;
+    let filled = ((fraction * cells as f64).round() as usize).min(cells);
+    Line::from(vec![
+        Span::raw(format!("{:>5.1}% ", fraction * 100.0)),
+        Span::styled(fill.repeat(filled), theme.chart()),
+        Span::styled(track.repeat(cells - filled), theme.track()),
+    ])
+}
+
 fn render_table(
     frame: &mut Frame<'_>,
     area: Rect,
@@ -587,7 +684,7 @@ fn render_table(
     selection.rows_visible = usize::from(area.height.saturating_sub(3));
 
     let show_share = total.is_some() && area.width >= 40;
-    let show_bar = show_share && area.width >= 75;
+    let show_bar = show_share && area.width >= constants::SHARE_BAR_MIN_TABLE;
     let share_width = match (show_share, show_bar) {
         (true, true) => constants::SHARE_BAR_WIDTH,
         (true, false) => constants::SHARE_WIDTH,
@@ -622,24 +719,16 @@ fn render_table(
         ];
         if show_share {
             values.push(
-                Line::from(total.filter(|&total| total > 0).map_or_else(
-                    || "N/A".to_owned(),
-                    |total| {
-                        let fraction = row.estimated_tokens_saved as f64 / total as f64;
-                        if show_bar {
-                            let fill = if matches!(theme, Theme::Monochrome) {
-                                "#"
-                            } else {
-                                "█"
-                            };
-                            let bar = fill.repeat((fraction * 7.0).round() as usize);
-                            format!("{:>5.1}% {bar:<7}", fraction * 100.0)
-                        } else {
-                            format!("{:.1}%", fraction * 100.0)
-                        }
-                    },
-                ))
-                .right_aligned(),
+                total
+                    .filter(|&total| total > 0)
+                    .map_or_else(
+                        || Line::from("N/A"),
+                        |total| {
+                            let fraction = row.estimated_tokens_saved as f64 / total as f64;
+                            share_line(fraction, show_bar, theme)
+                        },
+                    )
+                    .right_aligned(),
             );
         }
         Row::new(values)
@@ -911,6 +1000,11 @@ mod tests {
             if matches!(theme, Theme::Monochrome) {
                 cell("+> Projects");
                 cell("#######");
+            } else {
+                assert_eq!(
+                    cell("███████").fg,
+                    theme.selected().fg.unwrap_or(buffer[(0, 0)].fg)
+                );
             }
         }
 
@@ -920,6 +1014,75 @@ mod tests {
         let screen = draw(&mut terminal, &mut dashboard, &empty, &None);
         assert!(screen.contains("No observed activity"));
         assert!(screen.contains("/ Filter  H History  ? Help"));
+    }
+
+    #[test]
+    fn wide_views_show_usage_over_time_and_explain_missing_values() {
+        let state = TestActivity(vec![
+            entry("alpha", "tokensave_context", 750),
+            entry("bravo", "tokensave_search", 250),
+        ]);
+        let mut dashboard = Dashboard::default();
+        for (width, height, trend) in [
+            (80, 20, false),
+            (113, 40, false),
+            (114, 16, true),
+            (120, 20, true),
+            (160, 50, true),
+            (120, 15, false),
+        ] {
+            let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+            let screen = draw(&mut terminal, &mut dashboard, &state, &None);
+            assert_eq!(
+                screen.contains("Usage over time · Today UTC"),
+                trend,
+                "{width}×{height}\n{screen}"
+            );
+            assert_eq!(dashboard.trend_visible, trend);
+            assert!(
+                screen.contains("alpha") && screen.contains("? Help"),
+                "{screen}"
+            );
+        }
+
+        let mut terminal = Terminal::new(TestBackend::new(120, 24)).unwrap();
+        let screen = draw(&mut terminal, &mut dashboard, &state, &None);
+        assert!(screen.contains("Loading history"), "{screen}");
+        assert!(screen.contains("Loading accounting"), "{screen}");
+        assert!(screen.contains(" 75.0% █████░░"), "{screen}");
+        dashboard.accounting_loaded = true;
+        let screen = draw(&mut terminal, &mut dashboard, &state, &None);
+        assert!(screen.contains("Unavailable"), "{screen}");
+        assert!(screen.contains("Accounting unavailable"), "{screen}");
+
+        let model = "provider/a-long-model-name-that-needs-a-second-line";
+        let report = Some(AccountingReport {
+            top_model_today: Some(model.to_owned()),
+            top_model_today_accounted_usd: Some(12.34),
+            provider_coverage: (0..7)
+                .map(|index| SourceCoverage {
+                    agent: format!("provider-{index}"),
+                    state: CoverageState::Partial,
+                })
+                .collect(),
+            ..Default::default()
+        });
+        for (width, height) in [(114, 40), (114, 19), (114, 16), (120, 24)] {
+            terminal.backend_mut().resize(width, height);
+            let screen = draw(&mut terminal, &mut dashboard, &state, &report);
+            assert!(screen.contains("No estimate"), "{screen}");
+            assert!(!screen.contains("N/A"), "{screen}");
+            assert!(screen.contains("$12.34"), "{width}×{height}\n{screen}");
+            assert!(screen.contains("second-line"), "{width}×{height}\n{screen}");
+            assert!(screen.contains("provider-6"), "{width}×{height}\n{screen}");
+            assert_eq!(screen.contains("Usage over time"), height >= 19, "{height}");
+        }
+
+        // Another screen does not keep the history fresh for a hidden chart.
+        let mut state = state;
+        key(&mut dashboard, &mut state, KeyCode::Char('?'));
+        draw(&mut terminal, &mut dashboard, &state, &report);
+        assert!(!dashboard.trend_visible);
     }
 
     #[test]

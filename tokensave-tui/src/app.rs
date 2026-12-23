@@ -767,8 +767,8 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
             }
         }
         if let Some(feed) = &mut activity {
-            let changed = monitor.refresh(feed);
-            dirty |= changed && on_monitor && matches!(navigation.overlay, Overlay::None);
+            let shown = on_monitor && matches!(navigation.overlay, Overlay::None);
+            dirty |= monitor.refresh(feed, shown) && shown;
         }
 
         if dirty {
