@@ -330,6 +330,10 @@ mod tests {
         assert!(wide.contains("[Languages by files]"));
         assert!(wide.contains("Node kinds"));
         assert!(wide.contains("6  function"), "the panels must not touch");
+        let split = render(&view, 76, 24);
+        assert!(split.contains("6  function"), "{split}");
+        let single = render(&view, 75, 24);
+        assert!(!single.contains("function"), "{single}");
         assert!(wide.contains("1 commit since index update"));
         assert!(wide.find("Rust").unwrap() < wide.find("A language label").unwrap());
 
