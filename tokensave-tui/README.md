@@ -48,6 +48,7 @@ tokensave tui gain
 tokensave tui cost
 tokensave tui discover
 tokensave tui vuln-reachability
+tokensave tui explore
 tokensave tui list
 tokensave tui branch list
 ```
@@ -104,6 +105,10 @@ snapshot.
 Vulnerabilities combines cached OSV advisories with indexed imports and calls.
 It stays offline until you ask for an OSV lookup. Use
 `tokensave tui vuln-reachability --json` for a finite report.
+
+Explore searches an existing index and browses callers, callees, impact, and
+dead-code candidates. Use `tokensave tui explore --json QUERY` for a finite
+report.
 
 List searches registered project paths and tracked branch indexes. Select an
 on-disk index to open it in Status. Use `tokensave tui list --json` for the

@@ -17,6 +17,7 @@ use crate::cost::{CostOptions, CostReport, CostView};
 use crate::dashboard::Dashboard;
 use crate::discover::{self, DiscoverReport, DiscoverView};
 use crate::doctor::{DoctorSection, DoctorView};
+use crate::explore::{self, ExplorePoll, ExploreRequest, ExploreView};
 use crate::gain::{GainFilter, GainOptions, GainReport, GainView};
 use crate::memory::{MemoryReport, MemoryView};
 use crate::monitor::{self, MonitorView};
@@ -39,7 +40,7 @@ const SECTIONS: [&str; 6] = [
     "System",
     "Settings",
 ];
-const VIEWS: [View; 16] = [
+const VIEWS: [View; 17] = [
     View::Overview,
     View::Status,
     View::Projects,
@@ -49,6 +50,7 @@ const VIEWS: [View; 16] = [
     View::Cost,
     View::Discover,
     View::VulnReachability,
+    View::Explore,
     View::Doctor,
     View::Servers,
     View::Memory,
@@ -189,6 +191,7 @@ pub enum View {
     Monitor,
     Gain,
     Cost,
+    Explore,
     Discover,
     VulnReachability,
     Doctor,
@@ -206,7 +209,7 @@ impl View {
             Self::Overview | Self::Status => 0,
             Self::Projects | Self::Branches => 1,
             Self::Monitor | Self::Gain | Self::Cost => 2,
-            Self::Discover | Self::VulnReachability => 3,
+            Self::Discover | Self::VulnReachability | Self::Explore => 3,
             Self::Doctor | Self::Servers | Self::Memory | Self::ProfileReport | Self::Verify => 4,
             Self::Clean | Self::Tools => 5,
         }
@@ -221,6 +224,7 @@ impl View {
             Self::Monitor => "Monitor",
             Self::Gain => "Gain",
             Self::Cost => "Cost",
+            Self::Explore => "Explore",
             Self::Discover => "Discover",
             Self::VulnReachability => "Vulnerabilities",
             Self::Doctor => "Doctor",
@@ -240,6 +244,7 @@ pub struct AppOptions {
     pub gain: GainOptions,
     pub cost: CostOptions,
     pub verify_deep: bool,
+    pub explore_query: Option<String>,
     pub discover_ranges: &'static [&'static str],
     pub discover_since: &'static str,
     pub vuln_online: bool,
@@ -271,6 +276,17 @@ pub trait AppHost {
     fn poll_verify(&mut self, deep: bool) -> Option<Result<VerifyReport, String>>;
     /// Stop a pending index verification.
     fn cancel_verify(&mut self);
+    /// Poll the current Explore request. Results carry their original generation.
+    /// Reads after a search report [`ExploreFailure::IndexChanged`] when the
+    /// index no longer has `revision`.
+    ///
+    /// [`ExploreFailure::IndexChanged`]: crate::ExploreFailure::IndexChanged
+    fn poll_explore(
+        &mut self,
+        generation: u64,
+        request: ExploreRequest,
+        revision: Option<&str>,
+    ) -> ExplorePoll;
     /// Poll the missed navigation opportunities for the selected range.
     fn poll_discover(&mut self, since: &'static str) -> Option<Result<DiscoverReport, String>>;
     /// Poll dependency vulnerability reachability for the active request.
@@ -387,6 +403,7 @@ impl Navigation {
             Some(View::Cost) => COST_SHORTCUTS,
             Some(View::Discover) => discover::SHORTCUTS,
             Some(View::VulnReachability) => vuln_reachability::SHORTCUTS,
+            Some(View::Explore) => explore::SHORTCUTS,
             _ => &[],
         };
         HELP_SHORTCUTS.iter().chain(contextual).copied()
@@ -587,6 +604,7 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
             View::Memory => "tokensave tui memory --json",
             View::Discover => "tokensave tui discover --json",
             View::VulnReachability => "tokensave tui vuln-reachability --json",
+            View::Explore => "tokensave tui explore --json QUERY",
             View::ProfileReport => "tokensave tui profile report --json",
             View::Verify => "tokensave tui verify --json",
             View::Tools => "tokensave tui tool --json",
@@ -615,6 +633,7 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
     let mut servers = ServersView::default();
     let mut memory = MemoryView::default();
     let mut profile = ProfileView::default();
+    let mut explore = ExploreView::new(options.explore_query);
     let mut discover = DiscoverView::new(options.discover_ranges, options.discover_since);
     let mut vuln = VulnReachabilityView::new(options.vuln_online);
     let mut clean = CleanView::default();
@@ -642,6 +661,11 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
         }
         if navigation.view() == Some(View::Memory) {
             dirty |= memory.poll(Instant::now(), &mut || host.poll_memory());
+        }
+        if navigation.view() == Some(View::Explore) {
+            dirty |= explore.poll(|generation, request, revision| {
+                host.poll_explore(generation, request, revision)
+            });
         }
         if navigation.view() == Some(View::Discover) {
             dirty |= discover.poll(|since| host.poll_discover(since));
@@ -704,6 +728,8 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
                         servers.render(frame, content, theme);
                     } else if navigation.view() == Some(View::Memory) {
                         memory.render(frame, content, theme);
+                    } else if navigation.view() == Some(View::Explore) {
+                        explore.render(frame, content, theme);
                     } else if navigation.view() == Some(View::Discover) {
                         discover.render(frame, content, theme);
                     } else if navigation.view() == Some(View::VulnReachability) {
@@ -777,6 +803,13 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
             {
                 dirty |= changed;
             }
+            Event::Key(key)
+                if navigation.view() == Some(View::Explore)
+                    && matches!(navigation.overlay, Overlay::None)
+                    && let Some(changed) = explore.handle_query_key(key) =>
+            {
+                dirty |= changed;
+            }
             Event::Key(key) => match navigation.handle(key) {
                 Input::Quit => break,
                 Input::Handled => dirty = true,
@@ -815,6 +848,7 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
                     if let Some(index) = index {
                         if host.select_status_index(&index) {
                             status = StatusView::for_selected_index();
+                            explore.reload();
                         }
                         navigation.open(View::Status);
                         dirty = true;
@@ -845,6 +879,9 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
                 }
                 Input::PassThrough if navigation.view() == Some(View::Memory) => {
                     dirty |= memory.handle(key);
+                }
+                Input::PassThrough if navigation.view() == Some(View::Explore) => {
+                    dirty |= explore.handle(key);
                 }
                 Input::PassThrough if navigation.view() == Some(View::Discover) => {
                     dirty |= discover.handle(key);
@@ -1035,6 +1072,29 @@ mod tests {
         assert!(matches!(nav.handle(key(KeyCode::Esc)), Input::PassThrough));
         nav.handle(key(KeyCode::Char('1')));
         assert_eq!(nav.view(), Some(View::Overview));
+    }
+
+    #[test]
+    fn explore_is_available_in_intelligence_and_routes_browser_keys() {
+        let mut nav = Navigation::new(View::VulnReachability);
+        let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+        assert!(matches!(
+            nav.handle(key(KeyCode::Char(']'))),
+            Input::Handled
+        ));
+        assert_eq!(nav.view(), Some(View::Explore));
+        assert!(
+            nav.help_shortcuts()
+                .any(|shortcut| shortcut.contains("Edit query"))
+        );
+        for code in [
+            KeyCode::Char('/'),
+            KeyCode::Tab,
+            KeyCode::Enter,
+            KeyCode::Backspace,
+        ] {
+            assert!(matches!(nav.handle(key(code)), Input::PassThrough));
+        }
     }
 
     #[test]

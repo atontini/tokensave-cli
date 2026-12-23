@@ -30,6 +30,22 @@ pub struct Cli {
     pub command: Option<Commands>,
 }
 
+#[derive(clap::Args, Clone)]
+pub struct ExploreArgs {
+    /// Initialized project directory (defaults to discovery from the current directory)
+    #[arg(long)]
+    pub project: Option<String>,
+    /// Tracked branch index to read
+    #[arg(long)]
+    pub branch: Option<String>,
+    /// Symbol search query
+    #[arg(value_name = "QUERY")]
+    pub query: Option<String>,
+    /// Print one read-only report (requires QUERY)
+    #[arg(long, requires = "query")]
+    pub json: bool,
+}
+
 #[derive(Clone, Default, Subcommand)]
 pub enum TuiView {
     /// Open the overview dashboard (the default)
@@ -102,6 +118,8 @@ pub enum TuiView {
         #[arg(long)]
         json: bool,
     },
+    /// Browse symbols and relationships in a read-only index
+    Explore(ExploreArgs),
     /// Inspect read-only index integrity findings
     Verify {
         /// Project directory (defaults to the current project)
@@ -839,6 +857,8 @@ pub enum Commands {
         #[arg(long)]
         json: bool,
     },
+    /// Browse symbols and relationships in a read-only index
+    Explore(ExploreArgs),
     /// Run a reproducible retrieval benchmark against the current project.
     Bench {
         /// Path to a TOML query file (defaults to the shipped default set).

@@ -90,9 +90,9 @@ unchanged.
 
 ## Inventory summary
 
-- SQL-bearing source files: **43**.
-- SQL literal/template occurrences: **397**.
-- Functions retained for construction/binding context: **184**.
+- SQL-bearing source files: **44**.
+- SQL literal/template occurrences: **398**.
+- Functions retained for construction/binding context: **185**.
 
 ## Source file index
 
@@ -120,6 +120,7 @@ unchanged.
 | [src/db_integrity.rs](https://github.com/tokensave-dev/tokensave-core/blob/97ae508cc47ce648079dce7f88c7f6ad3f6cb250/src/db_integrity.rs) | 3 |
 | [src/doctor.rs](../src/doctor.rs) | 1 |
 | [src/edge_audit.rs](https://github.com/tokensave-dev/tokensave-core/blob/97ae508cc47ce648079dce7f88c7f6ad3f6cb250/src/edge_audit.rs) | 4 |
+| [src/explore_report.rs](../src/explore_report.rs) | 1 |
 | [src/extraction/fstar_extractor.rs](https://github.com/tokensave-dev/tokensave-core/blob/97ae508cc47ce648079dce7f88c7f6ad3f6cb250/src/extraction/fstar_extractor.rs) | 2 |
 | [src/extraction/ruby_extractor.rs](https://github.com/tokensave-dev/tokensave-core/blob/97ae508cc47ce648079dce7f88c7f6ad3f6cb250/src/extraction/ruby_extractor.rs) | 1 |
 | [src/extraction/ruby_template_extractor.rs](https://github.com/tokensave-dev/tokensave-core/blob/97ae508cc47ce648079dce7f88c7f6ad3f6cb250/src/extraction/ruby_template_extractor.rs) | 1 |
@@ -14045,3 +14046,13 @@ INSERT INTO conversation_summaries (conversation_id, workspace_uris) VALUES (?1,
 ```
 
 Binds `?1` (`conversation_id`) and `?2` (`workspace_uris` JSON array) inside unit tests only.
+
+### Explore report (`src/explore_report.rs`)
+
+#### Q0444 — `open_snapshot`: Hold one read transaction for a report
+
+```sql
+BEGIN
+```
+
+Runs in [`src/explore_report.rs`](../src/explore_report.rs) on the read-only connection of an open index, so that every query of one report sees the same committed graph. It binds no parameters, never writes, and ends when the connection closes.

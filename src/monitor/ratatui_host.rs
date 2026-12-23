@@ -190,6 +190,8 @@ struct ReportOptions {
     profile: report_view::Options,
     discover_since: Option<&'static str>,
     vuln_online: bool,
+    explore_branch: Option<String>,
+    explore_query: Option<String>,
 }
 
 /// Open Clean with the scope provided by the CLI.
@@ -302,6 +304,28 @@ pub fn run_app_with_vuln_reachability(project: Option<&str>, online: bool) -> io
     )
 }
 
+/// Open Explore with its initial project, branch, and query.
+pub fn run_app_with_explore(
+    project: Option<&str>,
+    branch: Option<String>,
+    query: Option<String>,
+) -> io::Result<()> {
+    run_app_with_filters(
+        View::Explore,
+        project,
+        GainFilter {
+            all: false,
+            range: crate::gain_report::DEFAULT_RANGE,
+        },
+        crate::cost_report::DEFAULT_RANGE,
+        ReportOptions {
+            explore_branch: branch,
+            explore_query: query,
+            ..ReportOptions::default()
+        },
+    )
+}
+
 fn run_app_with_filters(
     view: View,
     project: Option<&str>,
@@ -331,6 +355,7 @@ fn run_app_with_filters(
             initial_range: cost_range,
         },
         verify_deep: report_options.verify_deep,
+        explore_query: report_options.explore_query,
         discover_ranges: crate::discover_report::RANGES,
         discover_since: report_options
             .discover_since
@@ -356,6 +381,10 @@ fn run_app_with_filters(
         profile_load: tokio::task::JoinSet::new(),
         discover_load: tokio::task::JoinSet::new(),
         vuln_load: None,
+        explore_branch: report_options.explore_branch,
+        explore_load: tokio::task::JoinSet::new(),
+        explore_generation: 0,
+        explore_slot: Arc::default(),
         vuln_online_slot: Arc::default(),
         tool_load: tokio::task::JoinSet::new(),
         gain_load: tokio::task::JoinSet::new(),
@@ -388,6 +417,12 @@ struct RatatuiHost {
     profile_load: tokio::task::JoinSet<crate::errors::Result<tokensave_tui::ProfileReport>>,
     discover_load: tokio::task::JoinSet<crate::errors::Result<tokensave_tui::DiscoverReport>>,
     vuln_load: Option<VulnLoad>,
+    explore_branch: Option<String>,
+    explore_load:
+        tokio::task::JoinSet<Result<tokensave_tui::ExploreUpdate, tokensave_tui::ExploreFailure>>,
+    explore_generation: u64,
+    /// Cloned by the one Explore read that may run at a time.
+    explore_slot: Arc<()>,
     /// Cloned by the one online check that may run at a time.
     vuln_online_slot: Arc<()>,
     tool_load: tokio::task::JoinSet<crate::errors::Result<ToolUpdate>>,
@@ -602,6 +637,50 @@ impl AppHost for RatatuiHost {
 
     fn cancel_tool_read(&mut self) {
         self.tool_load = tokio::task::JoinSet::new();
+    }
+
+    fn poll_explore(
+        &mut self,
+        generation: u64,
+        request: tokensave_tui::ExploreRequest,
+        revision: Option<&str>,
+    ) -> tokensave_tui::ExplorePoll {
+        if self.explore_generation != generation {
+            // Discard an obsolete read. Database calls do not yield, so one
+            // that has started still runs to its end.
+            self.explore_load = tokio::task::JoinSet::new();
+        }
+        if self.explore_load.is_empty() {
+            // Wait for it, so that fast key presses cannot pile up reads.
+            let slot = free_slot(&self.explore_slot)?;
+            let index = self.status_index.clone();
+            let project = self.project.clone();
+            let branch = self.explore_branch.clone();
+            let revision = revision.map(str::to_owned);
+            self.explore_generation = generation;
+            self.explore_load.spawn(async move {
+                let _slot = slot;
+                let (root, branch) = index.map_or_else(
+                    || (crate::config::resolve_path_with_discovery(project), branch),
+                    |index| (index.path, index.branch),
+                );
+                crate::explore_report::presentation::collect(
+                    &root,
+                    branch.as_deref(),
+                    revision.as_deref(),
+                    request,
+                )
+                .await
+            });
+        }
+        self.explore_load.try_join_next().map(|result| {
+            let result = result.unwrap_or_else(|error| {
+                Err(tokensave_tui::ExploreFailure::Error(format!(
+                    "Explore report task failed: {error}"
+                )))
+            });
+            (self.explore_generation, result)
+        })
     }
 
     fn poll_discover(
