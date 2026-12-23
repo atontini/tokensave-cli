@@ -557,9 +557,9 @@ tokensave tui          # open the dashboard
 tokensave tui gain     # open one view directly
 ```
 
-The terminal app is a preview of 8.0. The commands above need `8.0.0-rc.8` or later with the default `tui` feature. If you manage tokensave with Homebrew or Scoop, install the candidate separately, for example with `cargo install tokensave --version 8.0.0-rc.8 --locked`. Other installs can follow [Release candidates](docs/guide/INSTALLATION.md#release-candidates). Candidates keep their own project indexes, so run `tokensave init` in each project first. See the [release notes](CHANGELOG.md) for details.
+The terminal app is a preview of 8.0. The commands above need `8.0.0-rc.8` or later with the default `tui` feature. If you manage tokensave with Homebrew or Scoop, install the candidate separately, for example with `cargo install tokensave --version 8.0.0-rc.8 --locked`. Other installs can follow [Release candidates](docs/guide/INSTALLATION.md#release-candidates). Candidates keep their own project indexes, so run `tokensave init` in each project first. **This also affects a stable install in the same home directory:** the first run of a candidate updates the agent integrations and Git hooks that tokensave has already installed, and your agents then use the candidate. To go back, run `tokensave install` with the stable version. See the [release notes](CHANGELOG.md) for details.
 
-Browse savings, costs, projects, branch indexes and installation health in one terminal app. Press `Ctrl+P` to choose a view and `?` for its keys. The Gain view shows estimated savings by day and by tool:
+Browse savings, costs, projects, branch indexes and installation health in one terminal app. Press `Ctrl+P` to choose a view and `?` for its keys. The Gain view shows estimated savings by day and by tool (synthetic demo figures):
 
 <!-- Captured from 2dd4f0dc (8.0.0-rc.7, features medium,tui) with `tokensave tui gain`, 120x25, isolated home, synthetic ledger. -->
 <p align="center">
@@ -574,7 +574,7 @@ The [CLI reference](docs/guide/CLI-REFERENCE.md) describes every view.
 tokensave monitor
 ```
 
-A global TUI that shows MCP tool calls from all projects in real time, via a shared memory-mapped ring buffer at `~/.tokensave/monitor.mmap`. Two tables show estimated tokens saved by project and by tool. The cards above them show estimated cost for today and the past seven days and lifetime estimated savings, and the coverage panel names today's top model (refreshed every 30 seconds). The screenshot shows the 8.0 preview; 7.x releases use an earlier layout.
+A global TUI that shows MCP tool calls from all projects in real time, via a shared memory-mapped ring buffer at `~/.tokensave/monitor.mmap`. Two tables show estimated tokens saved by project and by tool. The cards above them show estimated cost for today and the past seven days and lifetime estimated savings, and the coverage panel names today's top model (refreshed every 30 seconds). The screenshot shows the 8.0 preview with synthetic demo figures; 7.x releases use an earlier layout.
 
 <!-- Captured from 2dd4f0dc (8.0.0-rc.7, features medium,tui) with `tokensave tui monitor`, 120x25, isolated home, synthetic activity. -->
 <p align="center">
@@ -613,7 +613,7 @@ tokensave reset-counter            # reset the session counter
 tokensave status                   # shows project + global lifetime totals + cost
 ```
 
-`tokensave status` renders the project index stats, language breakdown, cost row (today / 7d / efficiency), and project + worldwide lifetime totals. This example comes from an isolated demo without network access, so it shows only the project total:
+`tokensave status` renders the project index stats, language breakdown, cost row (today / 7d / efficiency), and project + worldwide lifetime totals. This example shows the index of a clean clone of this repository with synthetic usage and savings figures. It was captured offline, so it shows only the project total:
 
 <p align="center">
   <img src="src/resources/status-screenshot.png" alt="tokensave status output for a demo index: savings, cost, sync times and files per language" width="640">
