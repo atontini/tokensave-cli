@@ -473,7 +473,7 @@ impl VulnReachabilityView {
                 title,
             );
             let message = if online {
-                "Refreshing advisories from OSV (sending declared dependency package names and versions)..."
+                "Checking advisories. If the cache needs a refresh, dependency names and versions are sent to OSV..."
             } else {
                 "Loading cached vulnerability reachability..."
             };
@@ -527,7 +527,8 @@ impl VulnReachabilityView {
         let refresh_failed = report.refresh_failed();
         let mode = match (report.online, refresh_failed) {
             (_, true) => "OSV refresh FAILED",
-            (true, false) => "Online",
+            // A fresh cache answers without contacting OSV.
+            (true, false) => "OSV or fresh cache",
             (false, false) => "Offline",
         };
         frame.render_widget(
@@ -568,7 +569,16 @@ impl VulnReachabilityView {
         ])
         .areas(body);
         if let Some(filter) = filter {
-            frame.render_widget(Paragraph::new(filter), filter_area);
+            // While typing, a long search scrolls so that its end stays visible.
+            let hidden = if editing {
+                filter
+                    .width()
+                    .saturating_sub(usize::from(filter_area.width))
+            } else {
+                0
+            };
+            let hidden = u16::try_from(hidden).unwrap_or(u16::MAX);
+            frame.render_widget(Paragraph::new(filter).scroll((0, hidden)), filter_area);
         }
 
         let summary_lines = self.summary_lines(report, theme);
@@ -702,11 +712,11 @@ impl VulnReachabilityView {
             .verdict_filter
             .map_or("all verdicts", VulnVerdict::label);
         let text = if self.original_filter.is_some() {
-            format!("Search: {}_ | Verdict: {verdict}", self.filter)
+            format!("Verdict: {verdict} | Search: {}_", self.filter)
         } else if self.filter.is_empty() {
             format!("Verdict filter: {verdict}")
         } else {
-            format!("Filter: {} | Verdict: {verdict}", self.filter)
+            format!("Verdict: {verdict} | Filter: {}", self.filter)
         };
         Some(Line::styled(text, theme.accent()))
     }
@@ -1310,6 +1320,10 @@ pub(crate) mod tests {
         assert!(view.handle(key(KeyCode::Char('/'))));
         assert!(view.handle(key(KeyCode::Char('#'))));
         assert!(draw(&mut view, 160, 24).contains("3 more were omitted"));
+        for ch in "a_long_search_with_its_end".chars() {
+            assert!(view.handle(key(KeyCode::Char(ch))));
+        }
+        assert!(draw(&mut view, 36, 12).contains("with_its_end_"));
         assert!(view.handle(key(KeyCode::Esc)));
 
         // Filter by package or advisory with `/`, then clear with Esc.
