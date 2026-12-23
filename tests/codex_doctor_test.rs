@@ -208,7 +208,12 @@ mod probe {
     /// for writing until it calls exec. Once the file runs, no such child is left.
     fn wait_until_executable(bin: &Path) {
         for _ in 0..BUSY_RETRIES {
-            match Command::new(bin).stdin(Stdio::null()).spawn() {
+            let mut command = Command::new(bin);
+            command
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+            match command.spawn() {
                 Err(error) if error.kind() == ErrorKind::ExecutableFileBusy => {
                     std::thread::sleep(BUSY_BACKOFF);
                 }
@@ -220,6 +225,8 @@ mod probe {
                 }
             }
         }
+        // A test that expects a failing server must not pass for this reason.
+        panic!("the stand-in stays busy: {}", bin.display());
     }
 
     fn indexed_project(dir: &Path) -> PathBuf {
