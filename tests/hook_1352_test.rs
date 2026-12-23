@@ -1,9 +1,9 @@
 //! #1352: the MCP server keeps the project it started in, while the hooks
 //! follow the session's directory. After the session moves into another
-//! indexed project, the native-search fallback (#1258) must still recover:
-//! a search that names that project as `graph_root` (what the blocking
-//! redirect suggests since tokensave-mcp 0.1.2) records its grant in that
-//! project, where the hook looks for it. A search without `graph_root`
+//! indexed project, a search that names that project as `graph_root` (what
+//! the blocking redirect suggests since tokensave-mcp 0.1.2) answers from it
+//! but records no native-search grant (#1258) there: a search must not write
+//! into a project that it only reads (#1441). A search without `graph_root`
 //! answers from the start project and leaves the other project's hook
 //! unchanged: grants never cross projects.
 
@@ -87,15 +87,16 @@ fn grep_allowed(root: &Path, symbol: &str) -> bool {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_search_naming_the_moved_project_grants_its_fallback_there() {
+async fn a_search_naming_the_moved_project_grants_no_fallback() {
     let (_tmp, server, moved) = served_and_moved().await;
     assert!(
         !grep_allowed(&moved, MOVED_SYMBOL),
         "the hook redirects an indexed symbol to tokensave"
     );
 
-    // The redirect's call, scoped so it finds nothing: the grant must land in
-    // the moved project, where its hook looks.
+    // The redirect's call, scoped so it finds nothing. The server cannot tell
+    // that the session moved, and a search must not write into a project that
+    // it only reads (#1441), so the moved project's hook keeps redirecting.
     let empty = search(
         &server,
         json!({
@@ -105,12 +106,12 @@ async fn a_search_naming_the_moved_project_grants_its_fallback_there() {
         }),
     )
     .await;
-    assert!(empty.contains("fallback:"), "{empty}");
+    assert!(empty.contains("count: 0"), "{empty}");
+    assert!(!empty.contains("fallback:"), "{empty}");
     assert!(
-        grep_allowed(&moved, MOVED_SYMBOL),
-        "the moved project's hook sees the grant"
+        !grep_allowed(&moved, MOVED_SYMBOL),
+        "no grant is recorded in the moved project"
     );
-    assert!(!grep_allowed(&moved, MOVED_SYMBOL), "the grant is one-shot");
 }
 
 #[tokio::test(flavor = "multi_thread")]
