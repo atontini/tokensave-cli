@@ -15,6 +15,26 @@ use crate::{AccountingReport, Activity, ActivityRow, CoverageState};
 
 const MAX_FILTER_CHARS: usize = 64;
 
+mod constants {
+    /// Shortcut hints, longest first. The first one that fits is shown.
+    pub(super) const HINTS: [&str; 5] = [
+        "Tab Focus  Enter Project  S Sort  / Filter  H History  ? Help  Q Quit",
+        "Tab Focus  / Filter  H History  ? Help  Q Quit",
+        "/ Filter  H History  ? Help  Q Quit",
+        "/ Filter  H History  ? Help",
+        "?|/|H|Tab",
+    ];
+    pub(super) const COUNT_HEADING: &str = "Est. tokens";
+    pub(super) const SHORT_COUNT_HEADING: &str = "Est.";
+    /// Name columns to keep before counts are shortened.
+    pub(super) const NAME_COLUMNS: usize = 8;
+    /// Borders, the selection marker, and one name column.
+    pub(super) const TABLE_FRAME_WIDTH: u16 = 5;
+    pub(super) const SHARE_WIDTH: u16 = 8;
+    /// The share column with its bar.
+    pub(super) const SHARE_BAR_WIDTH: u16 = 16;
+}
+
 #[derive(Default)]
 struct Selection {
     name: Option<String>,
@@ -340,12 +360,10 @@ impl Dashboard {
             );
         }
 
-        let hint = match area.width {
-            69.. => "Tab Focus  Enter Project  S Sort  / Filter  H History  ? Help  Q Quit",
-            38.. => "Tab Focus  / Filter  H History  ? Help",
-            27.. => "/ Filter  H History  ? Help",
-            _ => "? / H Tab",
-        };
+        let hint = constants::HINTS
+            .into_iter()
+            .find(|hint| hint.len() <= usize::from(area.width))
+            .unwrap_or("?");
         frame.render_widget(Line::styled(hint, theme.muted()), main[4]);
     }
 }
@@ -507,16 +525,12 @@ fn table_panel(theme: Theme, focused: bool, title: &str, selection: &Selection) 
     }
 }
 
-const COUNT_HEADING: &str = "Est. tokens";
-/// Name columns to keep before counts are shortened.
-const NAME_COLUMNS: usize = 8;
-
 /// Format the token counts and the width of their column. A clipped number
 /// still looks valid, so counts are shortened, then replaced by a marker.
 fn count_cells(rows: &[ActivityRow<'_>], available: usize) -> (Vec<String>, usize) {
     let largest = rows.iter().map(|row| row.estimated_tokens_saved).max();
     let digits = largest.unwrap_or(0).max(1).ilog10() as usize + 1;
-    let exact = digits + (digits - 1) / 3 + NAME_COLUMNS <= available;
+    let exact = digits + (digits - 1) / 3 + constants::NAME_COLUMNS <= available;
     let cells: Vec<_> = rows
         .iter()
         .map(|row| {
@@ -532,7 +546,12 @@ fn count_cells(rows: &[ActivityRow<'_>], available: usize) -> (Vec<String>, usiz
         })
         .collect();
     let longest = cells.iter().map(String::len).max().unwrap_or(0);
-    let width = longest.max(COUNT_HEADING.len().min(available));
+    let heading = if constants::COUNT_HEADING.len() + constants::NAME_COLUMNS <= available {
+        constants::COUNT_HEADING
+    } else {
+        constants::SHORT_COUNT_HEADING
+    };
+    let width = longest.max(heading.len().min(available));
     (cells, width)
 }
 
@@ -569,22 +588,23 @@ fn render_table(
     let show_share = total.is_some() && area.width >= 40;
     let show_bar = show_share && area.width >= 75;
     let share_width = match (show_share, show_bar) {
-        (true, true) => 16,
-        (true, false) => 8,
+        (true, true) => constants::SHARE_BAR_WIDTH,
+        (true, false) => constants::SHARE_WIDTH,
         (false, _) => 0,
     };
-    // Borders, selection marker, one name column, and the gap before each value.
+    // One gap before each value.
     let gaps = 1 + u16::from(show_share);
-    let available = usize::from(area.width.saturating_sub(share_width + gaps + 5));
+    let reserved = constants::TABLE_FRAME_WIDTH + share_width + gaps;
+    let available = usize::from(area.width.saturating_sub(reserved));
     let (counts, count_width) = count_cells(rows, available);
     let mut widths = vec![
         Constraint::Min(1),
         Constraint::Length(u16::try_from(count_width).unwrap_or(u16::MAX)),
     ];
-    let count_heading = if count_width >= COUNT_HEADING.len() {
-        COUNT_HEADING
+    let count_heading = if count_width >= constants::COUNT_HEADING.len() {
+        constants::COUNT_HEADING
     } else {
-        "Est."
+        constants::SHORT_COUNT_HEADING
     };
     let mut headers = vec![
         Line::from("Name"),
@@ -835,7 +855,7 @@ mod tests {
                 .draw(|frame| dashboard.render(frame, frame.area(), &state, Some(&report), theme))
                 .unwrap();
             let buffer = terminal.backend().buffer();
-            let cell = |text: &str| {
+            let position = |text: &str| {
                 for (y, row) in buffer
                     .content
                     .chunks(usize::from(buffer.area.width))
@@ -844,11 +864,12 @@ mod tests {
                     let line: String = row.iter().map(|cell| cell.symbol()).collect();
                     if let Some(byte) = line.find(text) {
                         let x = line[..byte].chars().count();
-                        return &buffer[(x as u16, y as u16)];
+                        return (x as u16, y as u16);
                     }
                 }
                 panic!("missing {text}");
             };
+            let cell = |text: &str| &buffer[position(text)];
 
             for (text, style) in [
                 ("TokenSave Monitor", theme.accent()),
@@ -866,6 +887,14 @@ mod tests {
                     style.fg.unwrap_or(buffer[(0, 0)].fg),
                     "{text}"
                 );
+            }
+            let border = |title| {
+                let (x, y) = position(title);
+                let corner = (0..x).rev().find(|&x| buffer[(x, y)].symbol() == "┌");
+                buffer[(corner.unwrap(), y)].style()
+            };
+            if !matches!(theme, Theme::Monochrome) {
+                assert_ne!(border("Projects ·"), border("Tools ·"));
             }
             cell("> Projects");
             let selection = cell("> demo-api");
@@ -927,15 +956,7 @@ mod tests {
                 !counts.is_empty() || row.contains(" -"),
                 "{width}: {screen}"
             );
-            let hint = if width >= 69 { "S Sort" } else { "?" };
-            assert!(screen.contains(hint), "{screen}");
-            let history = if width >= 27 {
-                "H History"
-            } else {
-                "? / H Tab"
-            };
-            assert!(screen.contains(history), "{width}: {screen}");
-            if width >= 80 {
+            if width >= 44 {
                 let percent = |name| {
                     let line = screen.lines().find(|line| line.contains(name)).unwrap();
                     line.chars().position(|ch| ch == '%').unwrap()
@@ -943,6 +964,51 @@ mod tests {
                 assert_eq!(percent("large"), percent("small"), "{screen}");
             }
         }
+    }
+
+    #[test]
+    fn the_longest_shortcut_hint_that_fits_is_shown() {
+        let state = TestActivity(vec![entry("alpha", "tokensave_context", 600)]);
+        for (width, expected) in [
+            (69, 0),
+            (68, 1),
+            (46, 1),
+            (45, 2),
+            (35, 2),
+            (34, 3),
+            (27, 3),
+            (26, 4),
+            (10, 4),
+        ] {
+            let mut terminal = Terminal::new(TestBackend::new(width, 24)).unwrap();
+            let screen = draw(&mut terminal, &mut Dashboard::default(), &state, &None);
+            let hint = constants::HINTS[expected];
+            assert!(screen.contains(hint), "{width}: {screen}");
+        }
+    }
+
+    #[test]
+    fn a_focused_tools_table_marks_counts_that_do_not_fit() {
+        let state = TestActivity(vec![
+            entry("demo", "tokensave_context", 19_000_000_900),
+            entry("demo", "tokensave_search", 100),
+        ]);
+        let mut dashboard = Dashboard {
+            tools_focused: true,
+            ..Dashboard::default()
+        };
+        let mut terminal = Terminal::new(TestBackend::new(12, 24)).unwrap();
+        let screen = draw(&mut terminal, &mut dashboard, &state, &None);
+        assert!(
+            screen.contains(" -│") && screen.contains("100│"),
+            "{screen}"
+        );
+
+        // Short counts leave their space to the names.
+        let state = TestActivity(vec![entry("demo", "tokensave_context", 600)]);
+        let mut terminal = Terminal::new(TestBackend::new(17, 24)).unwrap();
+        let screen = draw(&mut terminal, &mut dashboard, &state, &None);
+        assert!(screen.contains("> tokens"), "{screen}");
     }
 
     #[test]
