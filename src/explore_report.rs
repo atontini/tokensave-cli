@@ -190,7 +190,13 @@ async fn open_snapshot(root: &Path, branch: Option<&str>) -> Result<TokenSave> {
     Ok(graph)
 }
 
-async fn index_context(graph: &TokenSave, root: &Path) -> Result<IndexContext> {
+/// Counting commits walks the Git history, so only reports that show the count
+/// ask for it.
+async fn index_context(
+    graph: &TokenSave,
+    root: &Path,
+    count_commits: bool,
+) -> Result<IndexContext> {
     let syncing = sync_in_progress(root);
     let indexed_at = graph.last_index_time().await?;
     let synced_at = graph.db().get_metadata(constants::LAST_SYNC_AT).await?;
@@ -212,7 +218,8 @@ async fn index_context(graph: &TokenSave, root: &Path) -> Result<IndexContext> {
         .filter(|_| {
             // An index without branch tracking has no serving branch and
             // describes whatever is checked out.
-            !sync_in_progress
+            count_commits
+                && !sync_in_progress
                 && !graph.is_fallback()
                 && checkout.is_some()
                 && (branch.is_none() || checkout == branch)
@@ -436,7 +443,7 @@ pub async fn write_snapshot(
     }
     let root = crate::config::resolve_path_with_discovery(project);
     let graph = open_snapshot(&root, branch).await?;
-    let index = index_context(&graph, &root).await?;
+    let index = index_context(&graph, &root, true).await?;
     let matches = search(&graph, query).await?;
     let top_match = match matches.first() {
         Some(node) => Some(top_match(&graph, &root, node.clone()).await?),
@@ -479,13 +486,12 @@ pub(crate) mod presentation {
                 TokenSaveError::Config { .. } => ExploreFailure::Unavailable(error.to_string()),
                 _ => failure(error),
             })?;
-        let index: ExploreIndex = super::index_context(&graph, root)
+        let searching = matches!(request, ExploreRequest::Search(_));
+        let index: ExploreIndex = super::index_context(&graph, root, searching)
             .await
             .map_err(failure)?
             .into();
-        if !matches!(request, ExploreRequest::Search(_))
-            && Some(index.revision.as_str()) != revision
-        {
+        if !searching && Some(index.revision.as_str()) != revision {
             return Err(ExploreFailure::IndexChanged);
         }
         match request {

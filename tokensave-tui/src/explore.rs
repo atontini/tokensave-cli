@@ -631,10 +631,13 @@ impl ExploreView {
         };
         let mut lines = Vec::new();
         if self.panel == Panel::DeadCode {
-            lines.push(Line::styled(
-                "Non-public functions/methods | Dynamic use not covered",
-                theme.accent(),
-            ));
+            lines.extend(
+                [
+                    "Private functions, no trait methods",
+                    "Dynamic use is not covered",
+                ]
+                .map(|line| Line::styled(line, theme.accent())),
+            );
         }
         if self.panel == Panel::Impact
             && let Some(detail) = &self.detail
@@ -698,8 +701,9 @@ impl ExploreView {
         let mut lines = Vec::new();
         if self.panel == Panel::DeadCode {
             let Some(row) = self.row() else { return };
+            let marker = if reading { "> " } else { "" };
             lines.extend([
-                Line::raw(row.title.as_str()),
+                Line::raw(format!("{marker}{}", row.title)),
                 Line::raw(row.location.as_str()),
             ]);
             if !reading {
@@ -898,7 +902,7 @@ mod tests {
             ExploreUpdate::DeadCode(rows(vec![row("unused")])),
         );
         let wide = draw(&mut view, 120);
-        assert!(wide.contains("Dynamic use not covered"));
+        assert!(wide.contains("Dynamic use is not covered"));
         assert!(wide.contains("> unused"));
     }
 
@@ -1069,8 +1073,21 @@ mod tests {
             ExploreRequest::DeadCode,
             ExploreUpdate::DeadCode(rows(vec![row("unused")])),
         );
+        for width in [40, 100] {
+            let list = draw(&mut view, width);
+            assert!(list.contains("no trait methods"), "{width}\n{list}");
+            assert!(
+                list.contains("Dynamic use is not covered"),
+                "{width}\n{list}"
+            );
+        }
         assert!(view.handle(details));
         assert!(draw(&mut view, 40).contains("src/unused.rs"));
+        let title = row("unused").title;
+        assert_eq!(
+            draw(&mut view, 100).matches(&format!("> {title}")).count(),
+            2
+        );
     }
 
     #[test]

@@ -135,11 +135,16 @@ fn json_alias_and_tui_use_the_same_read_only_graph_report() {
         "fixture.rs::leaf"
     );
     assert_eq!(detail["impact_depth"], 2);
-    assert!(detail["impact"]["rows"]
-        .as_array()
-        .expect("impact rows")
-        .iter()
-        .any(|row| row["symbol"]["qualified_name"] == "fixture.rs::entry"));
+    // Each row shows the edge that reached it, not a structural edge.
+    for (name, line) in [("fixture.rs::wrapper", 3), ("fixture.rs::entry", 4)] {
+        let rows = detail["impact"]["rows"].as_array().expect("impact rows");
+        let row = rows
+            .iter()
+            .find(|row| row["symbol"]["qualified_name"] == name)
+            .expect("impacted symbol");
+        assert_eq!(row["kind"], "calls", "{row}");
+        assert_eq!(row["line"], line, "{row}");
+    }
 
     let branch = "fixture-index";
     let metadata = tokensave::branch_meta::BranchMeta::new(branch);
