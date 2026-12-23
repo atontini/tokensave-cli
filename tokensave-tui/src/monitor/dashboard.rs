@@ -17,13 +17,15 @@ const MAX_FILTER_CHARS: usize = 64;
 
 mod constants {
     /// Shortcut hints, longest first. The first one that fits is shown.
-    pub(super) const HINTS: [&str; 4] = [
+    pub(super) const HINTS: [&str; 5] = [
         "Tab Focus  Enter Project  S Sort  / Filter  H History  ? Help  Q Quit",
-        "Tab Focus  / Filter  H History  ? Help",
+        "Tab Focus  / Filter  H History  ? Help  Q Quit",
+        "/ Filter  H History  ? Help  Q Quit",
         "/ Filter  H History  ? Help",
         "?|/|H|Tab",
     ];
     pub(super) const COUNT_HEADING: &str = "Est. tokens";
+    pub(super) const SHORT_COUNT_HEADING: &str = "Est.";
     /// Name columns to keep before counts are shortened.
     pub(super) const NAME_COLUMNS: usize = 8;
     /// Borders, the selection marker, and one name column.
@@ -544,7 +546,12 @@ fn count_cells(rows: &[ActivityRow<'_>], available: usize) -> (Vec<String>, usiz
         })
         .collect();
     let longest = cells.iter().map(String::len).max().unwrap_or(0);
-    let width = longest.max(constants::COUNT_HEADING.len().min(available));
+    let heading = if constants::COUNT_HEADING.len() + constants::NAME_COLUMNS <= available {
+        constants::COUNT_HEADING
+    } else {
+        constants::SHORT_COUNT_HEADING
+    };
+    let width = longest.max(heading.len().min(available));
     (cells, width)
 }
 
@@ -597,7 +604,7 @@ fn render_table(
     let count_heading = if count_width >= constants::COUNT_HEADING.len() {
         constants::COUNT_HEADING
     } else {
-        "Est."
+        constants::SHORT_COUNT_HEADING
     };
     let mut headers = vec![
         Line::from("Name"),
@@ -965,11 +972,13 @@ mod tests {
         for (width, expected) in [
             (69, 0),
             (68, 1),
-            (38, 1),
-            (37, 2),
-            (27, 2),
-            (26, 3),
-            (10, 3),
+            (46, 1),
+            (45, 2),
+            (35, 2),
+            (34, 3),
+            (27, 3),
+            (26, 4),
+            (10, 4),
         ] {
             let mut terminal = Terminal::new(TestBackend::new(width, 24)).unwrap();
             let screen = draw(&mut terminal, &mut Dashboard::default(), &state, &None);
@@ -994,6 +1003,12 @@ mod tests {
             screen.contains(" -│") && screen.contains("100│"),
             "{screen}"
         );
+
+        // Short counts leave their space to the names.
+        let state = TestActivity(vec![entry("demo", "tokensave_context", 600)]);
+        let mut terminal = Terminal::new(TestBackend::new(17, 24)).unwrap();
+        let screen = draw(&mut terminal, &mut dashboard, &state, &None);
+        assert!(screen.contains("> tokens"), "{screen}");
     }
 
     #[test]

@@ -171,7 +171,8 @@ project and tool. Use
 tools. `Esc` returns to all tools. Press `/` to filter the focused table by a
 case-insensitive name substring. Press `Enter` to apply the filter, submit an
 empty filter to clear it, or press `Esc` to cancel editing. Project shares use
-the total observed activity. Press `?` for help, `Ctrl+R` to clear the live
+the total observed activity. Narrow tables shorten counts (`1.2M`) and show `-`
+for a count that does not fit. Press `?` for help, `Ctrl+R` to clear the live
 activity totals for this dashboard session, or `Q` or `Ctrl+C` to quit.
 
 Builds without the `tui` feature use the ANSI monitor for `tokensave monitor`.
