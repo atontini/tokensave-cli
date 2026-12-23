@@ -25,7 +25,7 @@ mod tools;
 mod verify;
 mod vuln_reachability;
 
-pub use app::{AppHost, AppOptions, View, run_app};
+pub use app::{AppHost, AppOptions, IndexChange, View, run_app};
 pub use branches::{BranchReport, BranchRow};
 pub use clean::{CleanOutcome, CleanPreview, CleanRequest, CleanUpdate};
 pub use cost::{

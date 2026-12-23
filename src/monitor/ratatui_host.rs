@@ -9,8 +9,8 @@ use std::sync::{Arc, Mutex};
 use tokensave_tui::{
     AccountingReport, AccountingWindow, Activity, ActivityRow, AppHost, AppOptions, BranchReport,
     CostOptions, CostReport, CoverageState, DoctorSection, GainFilter, GainOptions, GainReport,
-    HistoryRange, HistoryReport, MemoryReport, ProjectIndex, ProjectRow, ServerRow, SourceCoverage,
-    StatusReport, View,
+    HistoryRange, HistoryReport, IndexChange, MemoryReport, ProjectIndex, ProjectRow, ServerRow,
+    SourceCoverage, StatusReport, View,
 };
 use tokensave_tui::{
     CleanOutcome, CleanPreview, CleanRequest, CleanUpdate, InstallRequest, InstallUpdate,
@@ -407,9 +407,7 @@ fn run_app_with_filters(
         install_local: report_options.install_local,
         quality: tokensave_tui::QualityOptions {
             base: report_options.quality_base,
-            target: report_options
-                .quality_target
-                .unwrap_or_else(|| "HEAD".to_owned()),
+            target: report_options.quality_target,
             settings: super::quality_diff::describe(&report_options.quality_options),
         },
     };
@@ -487,6 +485,16 @@ struct RatatuiHost {
     cost_in_flight: Option<&'static str>,
 }
 
+impl RatatuiHost {
+    /// The project whose branches Quality Diff compares.
+    fn quality_root(&self) -> PathBuf {
+        self.status_index.as_ref().map_or_else(
+            || crate::config::resolve_path_with_discovery(self.project.clone()),
+            |index| index.path.clone(),
+        )
+    }
+}
+
 impl AppHost for RatatuiHost {
     type Activity = RatatuiActivity;
 
@@ -516,13 +524,23 @@ impl AppHost for RatatuiHost {
         })
     }
 
-    fn select_status_index(&mut self, index: &ProjectIndex) -> bool {
+    fn select_status_index(&mut self, index: &ProjectIndex) -> IndexChange {
         if self.status_index.as_ref() == Some(index) {
-            return false;
+            return IndexChange::Same;
         }
+        let previous = self.quality_root();
         self.status_load = tokio::task::JoinSet::new();
         self.status_index = Some(index.clone());
-        true
+        let same_project = previous == index.path
+            || matches!(
+                (previous.canonicalize(), index.path.canonicalize()),
+                (Ok(previous), Ok(selected)) if previous == selected
+            );
+        if same_project {
+            IndexChange::Branch
+        } else {
+            IndexChange::Project
+        }
     }
 
     fn poll_projects(&mut self) -> Option<Result<Vec<ProjectRow>, String>> {
@@ -638,10 +656,7 @@ impl AppHost for RatatuiHost {
         request: QualityRequest<'_>,
     ) -> Option<Result<QualityUpdate, String>> {
         if self.quality_load.is_empty() {
-            let root = self.status_index.as_ref().map_or_else(
-                || crate::config::resolve_path_with_discovery(self.project.clone()),
-                |index| index.path.clone(),
-            );
+            let root = self.quality_root();
             match request {
                 QualityRequest::Branches => {
                     self.quality_load.spawn_blocking(move || {

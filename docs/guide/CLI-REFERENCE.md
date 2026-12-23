@@ -277,7 +277,7 @@ number of findings per status. `F` changes the status filter, which hides
 unchanged findings at first. `/` searches files, symbols, and codes. Enter
 shows a finding's values and explanation, `L` the limitations and thresholds,
 and `B` returns to the branch choice. A comparison keeps running while another
-view is open. Escape cancels it.
+view is open. Escape or selecting another project cancels it.
 
 `tokensave tui quality-diff --base BRANCH --json` prints the same report as
 `tokensave quality-diff --json`, with the same thresholds, `--fail-on`,

@@ -260,6 +260,15 @@ pub struct AppOptions {
     pub quality: QualityOptions,
 }
 
+/// What a newly selected index changed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IndexChange {
+    Same,
+    /// Another index of the same project.
+    Branch,
+    Project,
+}
+
 /// Non-blocking host callbacks polled by the unified Ratatui shell.
 pub trait AppHost {
     type Activity: Activity;
@@ -268,8 +277,8 @@ pub trait AppHost {
     fn init_activity(&mut self) -> io::Result<Option<Self::Activity>>;
     /// Poll a pending read-only Status snapshot.
     fn poll_status(&mut self) -> Option<Result<StatusReport, String>>;
-    /// Switch the Status target and discard any obsolete load. Return whether it changed.
-    fn select_status_index(&mut self, index: &ProjectIndex) -> bool;
+    /// Switch the Status target and discard any obsolete load.
+    fn select_status_index(&mut self, index: &ProjectIndex) -> IndexChange;
     /// Poll the inventory of registered projects and their branch indexes.
     fn poll_projects(&mut self) -> Option<Result<Vec<ProjectRow>, String>>;
     /// Poll the branch inventory for the selected project, or the initial scope.
@@ -894,9 +903,13 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
                         projects.selected_target().cloned()
                     };
                     if let Some(index) = index {
-                        if host.select_status_index(&index) {
+                        let change = host.select_status_index(&index);
+                        if change != IndexChange::Same {
                             status = StatusView::for_selected_index();
                             explore.reload();
+                        }
+                        // A comparison names its own branches.
+                        if change == IndexChange::Project {
                             quality.project_changed();
                             host.cancel_quality_diff();
                         }
