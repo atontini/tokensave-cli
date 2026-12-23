@@ -611,7 +611,7 @@ impl AppHost for RatatuiHost {
                     });
                 }
                 InstallRequest::Apply { project, changes } => {
-                    let project = project.map(str::to_owned);
+                    let project = project.map(Path::to_owned);
                     let changes = changes.to_vec();
                     let running = std::sync::Arc::clone(&self.install_running);
                     self.install_load.spawn(async move {

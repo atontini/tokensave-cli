@@ -194,8 +194,10 @@ on the current directory's project configuration instead.
 
 Nothing is marked at first. Space marks an install, reinstall, or removal, and
 `D` shows the files that the integration manages. Enter opens a review of
-every marked change with its scope and known paths. Only `Y` applies it. Any
-key other than Up/Down cancels.
+every marked change with its scope and known paths. Only `Y` applies it, once
+every action or the end of the review has been on the screen. Any key other than
+Up/Down cancels. If an agent's files changed after the review, nothing is
+applied.
 
 Each change runs `tokensave install` or `tokensave uninstall` for that agent
 with its default tool permissions, and reports its own result and messages. A

@@ -1,7 +1,7 @@
 //! Read-only inventory of agent integrations, and the runner that applies a
 //! reviewed selection through the existing `install` and `uninstall` commands.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
@@ -47,6 +47,10 @@ pub struct AgentEntry {
     pub files: Vec<ManagedFile>,
     /// Content that a removal keeps, and files that could not be inspected.
     pub notes: Vec<String>,
+    /// Changes when a new inventory of this agent would differ.
+    #[cfg(feature = "tui")]
+    #[serde(skip)]
+    pub(crate) fingerprint: [u8; 32],
 }
 
 #[derive(Debug, Serialize)]
@@ -54,6 +58,9 @@ pub struct Inventory {
     pub scope: &'static str,
     /// The project a project-scoped change applies to.
     pub project: Option<String>,
+    /// The same project as a path, which may not be valid text.
+    #[serde(skip)]
+    pub project_path: Option<PathBuf>,
     /// The executable that an install registers.
     pub executable: Option<String>,
     pub agents: Vec<AgentEntry>,
@@ -84,6 +91,10 @@ pub fn collect(home: &Path, scope: &InstallScope) -> Inventory {
             InstallScope::Local { project_path } => Some(project_path.display().to_string()),
             InstallScope::Global => None,
         },
+        project_path: match scope {
+            InstallScope::Local { project_path } => Some(project_path.clone()),
+            InstallScope::Global => None,
+        },
         executable: agents::which_tokensave(),
         agents: agents::all_integrations()
             .iter()
@@ -105,13 +116,20 @@ fn entry(
     let mut unreadable = false;
     let mut mcp = false;
     let supported = !local || agent.supports_local();
+    #[cfg(feature = "tui")]
+    let mut fingerprint = [0; 32];
     if supported {
+        notes.extend(agent.install_note(context));
         let base = match &context.scope {
             InstallScope::Local { project_path } => project_path,
             InstallScope::Global => &context.home,
         };
         let mut plan = UninstallPlan::for_scope(&context.scope);
         plan.plan_agent(agent, context);
+        #[cfg(feature = "tui")]
+        {
+            fingerprint = plan.fingerprint();
+        }
         let prefix = format!("{} / ", agent.name());
         for (label, path, finding) in plan.findings() {
             let label = label.strip_prefix(&prefix).unwrap_or(label);
@@ -175,6 +193,8 @@ fn entry(
         supports_local: agent.supports_local(),
         files,
         notes,
+        #[cfg(feature = "tui")]
+        fingerprint,
     }
 }
 
@@ -266,7 +286,7 @@ pub fn write_snapshot(local: bool) -> Result<()> {
 #[cfg(feature = "tui")]
 pub(crate) mod presentation {
     use std::path::Path;
-    use std::process::Stdio;
+    use std::process::{ExitStatus, Stdio};
     use std::sync::Arc;
     use std::time::Duration;
 
@@ -274,10 +294,12 @@ pub(crate) mod presentation {
         InstallAction, InstallAgent, InstallChange, InstallFile, InstallInventory, InstallOutcome,
         InstallResult, InstallState,
     };
+    use tokio::io::{AsyncRead, AsyncReadExt as _};
     use tokio::process::Command;
     use tokio::sync::Mutex;
 
-    use super::{collect_current, State};
+    use super::{collect, collect_current, State};
+    use crate::agents::{self, InstallScope};
     use crate::errors::Result;
 
     mod constants {
@@ -285,12 +307,14 @@ pub(crate) mod presentation {
 
         pub(super) const AGENT_TIMEOUT: Duration = Duration::from_secs(120);
         pub(super) const MAX_OUTPUT_LINES: usize = 40;
+        /// The end of each output stream that is kept in memory.
+        pub(super) const MAX_OUTPUT_BYTES: usize = 16 * 1024;
     }
 
     pub(crate) fn inventory(local: bool) -> Result<InstallInventory> {
         let report = collect_current(local)?;
         Ok(InstallInventory {
-            project: report.project,
+            project: report.project_path,
             executable: report.executable,
             agents: report
                 .agents
@@ -316,6 +340,7 @@ pub(crate) mod presentation {
                         })
                         .collect(),
                     notes: agent.notes,
+                    fingerprint: agent.fingerprint,
                 })
                 .collect(),
         })
@@ -328,12 +353,36 @@ pub(crate) mod presentation {
     /// Each change runs the existing command in a child process with captured
     /// output, so installers cannot draw over the terminal view and a failure
     /// stays with its agent.
+    ///
+    /// Nothing starts if an agent's files changed after the review.
     pub(crate) async fn apply(
         executable: &Path,
-        project: Option<&str>,
+        project: Option<&Path>,
         changes: Vec<InstallChange>,
         running: &Arc<Mutex<()>>,
     ) -> Vec<InstallResult> {
+        let scope = project.map_or(InstallScope::Global, |project| InstallScope::Local {
+            project_path: project.to_owned(),
+        });
+        let reviewed = changes.clone();
+        let check = tokio::task::spawn_blocking(move || {
+            agents::home_dir().map(|home| changed_since_review(&home, &scope, &reviewed))
+        });
+        match check.await {
+            Ok(Some(changed)) if changed.is_empty() => {}
+            Ok(Some(changed)) => {
+                return refuse(changes, |change| {
+                    if changed.contains(&change.id) {
+                        "Its files changed after the review. Review the changes again."
+                    } else {
+                        "Nothing was applied, because another agent's files changed."
+                    }
+                });
+            }
+            Ok(None) | Err(_) => {
+                return refuse(changes, |_| "The current state could not be checked.");
+            }
+        }
         apply_with_timeout(
             executable,
             project,
@@ -344,9 +393,41 @@ pub(crate) mod presentation {
         .await
     }
 
+    /// The agents whose inventory differs from the reviewed one.
+    fn changed_since_review(
+        home: &Path,
+        scope: &InstallScope,
+        changes: &[InstallChange],
+    ) -> Vec<String> {
+        let current = collect(home, scope).agents;
+        changes
+            .iter()
+            .filter(|change| {
+                !current
+                    .iter()
+                    .any(|agent| agent.id == change.id && agent.fingerprint == change.fingerprint)
+            })
+            .map(|change| change.id.clone())
+            .collect()
+    }
+
+    fn refuse(
+        changes: Vec<InstallChange>,
+        reason: impl Fn(&InstallChange) -> &'static str,
+    ) -> Vec<InstallResult> {
+        changes
+            .into_iter()
+            .map(|change| InstallResult {
+                output: vec![reason(&change).to_owned()],
+                outcome: InstallOutcome::NotStarted,
+                change,
+            })
+            .collect()
+    }
+
     async fn apply_with_timeout(
         executable: &Path,
-        project: Option<&str>,
+        project: Option<&Path>,
         changes: Vec<InstallChange>,
         running: &Arc<Mutex<()>>,
         timeout: Duration,
@@ -371,9 +452,39 @@ pub(crate) mod presentation {
         results
     }
 
+    /// The exit status and the end of both output streams.
+    async fn capture(mut command: Command) -> std::io::Result<(ExitStatus, Vec<u8>, Vec<u8>)> {
+        let mut child = command
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
+        let (status, stdout, stderr) =
+            tokio::join!(child.wait(), read_end(stdout), read_end(stderr));
+        Ok((status?, stdout?, stderr?))
+    }
+
+    /// Read everything, so that the command never blocks, and keep the end.
+    async fn read_end(stream: Option<impl AsyncRead + Unpin>) -> std::io::Result<Vec<u8>> {
+        let mut kept = Vec::new();
+        let Some(mut stream) = stream else {
+            return Ok(kept);
+        };
+        let mut chunk = vec![0; constants::MAX_OUTPUT_BYTES];
+        loop {
+            let length = stream.read(&mut chunk).await?;
+            if length == 0 {
+                return Ok(kept);
+            }
+            kept.extend_from_slice(&chunk[..length]);
+            let excess = kept.len().saturating_sub(constants::MAX_OUTPUT_BYTES);
+            kept.drain(..excess);
+        }
+    }
+
     async fn run(
         executable: &Path,
-        project: Option<&str>,
+        project: Option<&Path>,
         change: &InstallChange,
         running: &Arc<Mutex<()>>,
         timeout: Duration,
@@ -404,7 +515,7 @@ pub(crate) mod presentation {
         command.stdin(Stdio::null()).kill_on_drop(false);
         // The task holds the guard until the command ends, even past the limit.
         let task = tokio::spawn(async move {
-            let output = command.output().await;
+            let output = capture(command).await;
             drop(guard);
             output
         });
@@ -418,16 +529,16 @@ pub(crate) mod presentation {
                 InstallOutcome::Failed,
                 vec![format!("could not start the command: {error}")],
             ),
-            Ok(output) => {
-                let outcome = if output.status.success() {
+            Ok((status, stdout, stderr)) => {
+                let outcome = if status.success() {
                     InstallOutcome::Applied
                 } else {
                     InstallOutcome::Failed
                 };
-                let mut lines = plain_lines(&output.stderr);
-                lines.extend(plain_lines(&output.stdout));
+                let mut lines = plain_lines(&stderr);
+                lines.extend(plain_lines(&stdout));
                 if outcome == InstallOutcome::Failed && lines.is_empty() {
-                    lines.push(format!("the command ended with {}", output.status));
+                    lines.push(format!("the command ended with {status}"));
                 }
                 (outcome, last_lines(lines))
             }
@@ -473,6 +584,56 @@ pub(crate) mod presentation {
     mod tests {
         use super::*;
 
+        #[tokio::test]
+        async fn output_is_drained_but_only_its_end_is_kept() {
+            let limit = constants::MAX_OUTPUT_BYTES;
+            let mut output = vec![b'a'; limit * 5 + 7];
+            output.extend_from_slice(b"the last words");
+            let kept = read_end(Some(output.as_slice())).await.unwrap();
+            assert_eq!(kept.len(), limit);
+            assert!(kept.ends_with(b"the last words"));
+        }
+
+        #[test]
+        fn a_review_is_refused_after_its_files_changed() {
+            let directory = tempfile::tempdir().unwrap();
+            let home = directory.path().join("home");
+            let project = directory.path().join("project");
+            let config = project.join(".cursor").join("mcp.json");
+            std::fs::create_dir(&home).unwrap();
+            std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+            let scope = InstallScope::Local {
+                project_path: project,
+            };
+            let reviewed = || {
+                collect(&home, &scope)
+                    .agents
+                    .into_iter()
+                    .filter(|agent| ["cursor", "claude"].contains(&agent.id))
+                    .map(|agent| InstallChange {
+                        id: agent.id.to_owned(),
+                        name: agent.name.to_owned(),
+                        action: InstallAction::Remove,
+                        fingerprint: agent.fingerprint,
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let changes = reviewed();
+            assert_eq!(changes.len(), 2);
+            assert!(changed_since_review(&home, &scope, &changes).is_empty());
+            let server = |other: &str| {
+                format!(
+                    r#"{{"mcpServers":{{"tokensave":{{"command":"tokensave","args":["serve"]}}{other}}}}}"#
+                )
+            };
+            std::fs::write(&config, server("")).unwrap();
+            assert_eq!(changed_since_review(&home, &scope, &changes), ["cursor"]);
+            // Other content of a file that a removal rewrites also counts.
+            let changes = reviewed();
+            std::fs::write(&config, server(r#","other":{"command":"x"}"#)).unwrap();
+            assert_eq!(changed_since_review(&home, &scope, &changes), ["cursor"]);
+        }
+
         #[test]
         fn captured_output_is_plain_and_bounded() {
             assert_eq!(
@@ -505,11 +666,12 @@ pub(crate) mod presentation {
                 id: id.to_owned(),
                 name: id.to_owned(),
                 action,
+                fingerprint: [0; 32],
             };
             let running = Arc::default();
             let results = apply_with_timeout(
                 &program,
-                project.to_str(),
+                Some(&project),
                 vec![
                     change("broken", InstallAction::Install),
                     change("fine", InstallAction::Remove),
@@ -540,11 +702,11 @@ pub(crate) mod presentation {
             let next = || vec![change("fine", InstallAction::Install)];
             let limit = Duration::from_secs(1);
             let overlapping =
-                apply_with_timeout(&program, project.to_str(), next(), &running, limit).await;
+                apply_with_timeout(&program, Some(&project), next(), &running, limit).await;
             assert_eq!(overlapping[0].outcome, InstallOutcome::NotStarted);
             drop(running.lock().await);
             let afterwards =
-                apply_with_timeout(&program, project.to_str(), next(), &running, limit).await;
+                apply_with_timeout(&program, Some(&project), next(), &running, limit).await;
             assert_eq!(afterwards[0].outcome, InstallOutcome::Applied);
         }
     }

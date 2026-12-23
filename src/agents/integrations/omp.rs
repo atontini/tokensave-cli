@@ -93,6 +93,14 @@ impl AgentIntegration for OmpIntegration {
         Ok(())
     }
 
+    fn install_note(&self, ctx: &InstallContext) -> Option<String> {
+        (!ctx.is_local()).then(|| {
+            "An install asks `omp config path` for the active profile, and also writes \
+             mcp.json and rules/tokensave.md there."
+                .to_owned()
+        })
+    }
+
     fn plan_uninstall(
         &self,
         ctx: &InstallContext,
