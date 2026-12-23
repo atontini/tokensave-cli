@@ -120,6 +120,18 @@ pub struct VulnReachabilityReport {
     pub findings: Vec<VulnFinding>,
 }
 
+impl VulnReachabilityReport {
+    /// Whether an online check fell back to what the cache held. A successful
+    /// refresh stamps the data with the time of the check, so its age is zero.
+    /// A note on older data, or on none, reports why the refresh failed.
+    fn refresh_failed(&self) -> bool {
+        self.online
+            && self.queried_dependencies > 0
+            && self.note.is_some()
+            && self.advisory_data_age_seconds != Some(0)
+    }
+}
+
 /// Poll token identifying a single load generation and network mode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct VulnRequest {
@@ -145,6 +157,8 @@ pub(crate) struct VulnReachabilityView {
     matches: Vec<usize>,
     selected: usize,
     detail_scroll: Option<u16>,
+    /// Whether the last frame showed the whole online disclosure.
+    disclosure_shown: bool,
 }
 
 impl VulnReachabilityView {
@@ -161,6 +175,7 @@ impl VulnReachabilityView {
             matches: Vec::new(),
             selected: 0,
             detail_scroll: None,
+            disclosure_shown: false,
         }
     }
 
@@ -280,7 +295,10 @@ impl VulnReachabilityView {
                     .modifiers
                     .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
             {
-                self.start_load(true);
+                // Consent counts only when the user could read what is sent.
+                if self.disclosure_shown {
+                    self.start_load(true);
+                }
             } else {
                 self.step = if self.report.is_some() {
                     Step::Browse
@@ -335,6 +353,7 @@ impl VulnReachabilityView {
             }
             KeyCode::Char('o' | 'O') if key.kind == KeyEventKind::Press => {
                 self.step = Step::ConfirmOnline;
+                self.disclosure_shown = false;
                 return true;
             }
             _ => {}
@@ -408,17 +427,25 @@ impl VulnReachabilityView {
                 Paragraph::new(Line::styled("Confirm online OSV lookup", theme.warning())),
                 title,
             );
-            frame.render_widget(
-                Paragraph::new(
+            let disclosure = Paragraph::new(
                     "Declared dependency package names and versions (with their ecosystems) will be sent to OSV (api.osv.dev) if the local cache needs a refresh.\n\nNo source code or project file paths are sent.\n\nPress Y to proceed. Any other key cancels and stays offline.",
                 )
-                .wrap(Wrap { trim: true }),
-                body,
-            );
-            frame.render_widget(
-                Paragraph::new("Y Send to OSV  Any other key Cancel"),
-                footer,
-            );
+                .wrap(Wrap { trim: true });
+            let controls = "Y Send to OSV  Any other key Cancel";
+            self.disclosure_shown = disclosure.line_count(body.width) <= usize::from(body.height)
+                && footer.height > 0
+                && usize::from(footer.width) >= controls.len();
+            if self.disclosure_shown {
+                frame.render_widget(disclosure, body);
+                frame.render_widget(Paragraph::new(controls), footer);
+            } else {
+                frame.render_widget(
+                    Paragraph::new("Enlarge the terminal to read what is sent to OSV.")
+                        .wrap(Wrap { trim: true }),
+                    body,
+                );
+                frame.render_widget(Paragraph::new("Any other key Cancel"), footer);
+            }
             return;
         }
 
@@ -485,13 +512,22 @@ impl VulnReachabilityView {
             Some(Ok(report)) => report,
         };
 
-        let mode = if report.online { "Online" } else { "Offline" };
+        let refresh_failed = report.refresh_failed();
+        let mode = match (report.online, refresh_failed) {
+            (_, true) => "OSV refresh FAILED",
+            (true, false) => "Online",
+            (false, false) => "Offline",
+        };
         frame.render_widget(
             Paragraph::new(format!(
-                "Vulnerability reachability | {mode} | {}",
+                "Vulnerabilities | {mode} | {}",
                 report.project_root
             ))
-            .style(theme.accent()),
+            .style(if refresh_failed {
+                theme.warning()
+            } else {
+                theme.accent()
+            }),
             title,
         );
 
@@ -577,7 +613,16 @@ impl VulnReachabilityView {
         } else {
             Span::styled("Advisory data: UNAVAILABLE", theme.warning())
         };
-        let mut lines = vec![
+        let mut lines = Vec::new();
+        if report.refresh_failed() {
+            let fallback = if report.advisory_data_available {
+                "OSV refresh failed. Showing older cached advisories."
+            } else {
+                "OSV refresh failed. No cached advisories to show."
+            };
+            lines.push(Line::styled(fallback, theme.warning()));
+        }
+        lines.extend([
             Line::from(vec![
                 status_span,
                 Span::raw(format!(
@@ -598,7 +643,7 @@ impl VulnReachabilityView {
                 "Unknown is not safe; not reachable reflects static evidence only.",
                 theme.warning(),
             ),
-        ];
+        ]);
         if let Some(note) = &report.note {
             lines.push(Line::raw(format!("Note: {note}")));
         }
@@ -733,7 +778,11 @@ fn render_no_advisories(
         )
     };
     let lines = vec![
-        Line::styled("No advisories found", theme.accent()),
+        if report.refresh_failed() {
+            Line::styled("No advisories in the older cached data", theme.warning())
+        } else {
+            Line::styled("No advisories found", theme.accent())
+        },
         Line::raw(detail),
     ];
     frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), area);
@@ -893,6 +942,21 @@ mod tests {
         }
     }
 
+    fn clean_report() -> VulnReachabilityReport {
+        VulnReachabilityReport {
+            project_root: "/workspace/app".to_owned(),
+            online: false,
+            advisory_data_available: true,
+            advisory_data_age_seconds: Some(10),
+            note: None,
+            queried_dependencies: 4,
+            unresolved_dependencies: 1,
+            counts: VulnCounts::default(),
+            omitted_findings: 0,
+            findings: Vec::new(),
+        }
+    }
+
     fn key(code: KeyCode) -> KeyEvent {
         KeyEvent::new(code, KeyModifiers::NONE)
     }
@@ -964,6 +1028,15 @@ mod tests {
 
         // Only explicit Y after O requests online mode, and R afterwards returns to offline.
         assert!(view.handle(key(KeyCode::Char('O'))));
+        // `Y` needs the whole disclosure on screen, also after a resize.
+        for (width, height) in [(80, 16), (36, 2), (36, 6), (30, 16)] {
+            draw(&mut view, width, height);
+        }
+        assert!(view.handle(key(KeyCode::Char('Y'))));
+        assert!(view.captures_keys());
+        assert!(!view.poll(|_| panic!("consent without the disclosure polled the host")));
+        assert!(draw(&mut view, 36, 6).contains("Enlarge the terminal"));
+        assert!(draw(&mut view, 80, 16).contains("Y Send to OSV"));
         assert!(view.handle(key(KeyCode::Char('Y'))));
         assert!(view.poll(|request| {
             requests.push(request);
@@ -1016,6 +1089,7 @@ mod tests {
         // Start a confirmed online refresh, then cancel with Esc and ensure the previous
         // report stays intact and any late completion is discarded.
         assert!(view.handle(key(KeyCode::Char('o'))));
+        draw(&mut view, 80, 16);
         assert!(view.handle(key(KeyCode::Char('y'))));
         let mut in_flight = None;
         assert!(!view.poll(|request| {
@@ -1147,19 +1221,7 @@ mod tests {
         assert!(!unavailable_screen.contains("No advisories found"));
 
         assert!(view.handle(key(KeyCode::Char('r'))));
-        let clean = VulnReachabilityReport {
-            project_root: "/workspace/app".to_owned(),
-            online: false,
-            advisory_data_available: true,
-            advisory_data_age_seconds: Some(10),
-            note: None,
-            queried_dependencies: 4,
-            unresolved_dependencies: 1,
-            counts: VulnCounts::default(),
-            omitted_findings: 0,
-            findings: Vec::new(),
-        };
-        assert!(view.poll(|request| Some((request, Ok(clean)))));
+        assert!(view.poll(|request| Some((request, Ok(clean_report())))));
         let clean_screen = draw(&mut view, 100, 20);
         assert!(
             clean_screen.contains("No advisories found"),
@@ -1170,6 +1232,24 @@ mod tests {
             "{clean_screen}"
         );
         assert!(!clean_screen.contains("[UNAVAILABLE]"));
+
+        // A failed refresh keeps the old snapshot and must say so at any size.
+        assert!(view.handle(key(KeyCode::Char('r'))));
+        let stale = VulnReachabilityReport {
+            online: true,
+            advisory_data_age_seconds: Some(200_000),
+            note: Some("OSV batch lookup failed; check connectivity and retry.".to_owned()),
+            ..clean_report()
+        };
+        assert!(view.poll(|request| Some((request, Ok(stale)))));
+        for (width, height) in [(160, 50), (120, 40), (100, 30), (80, 24), (80, 12), (36, 6)] {
+            let screen = draw(&mut view, width, height);
+            assert!(
+                screen.contains("OSV refresh FAILED"),
+                "{width}x{height}: {screen}"
+            );
+            assert!(!screen.contains("No advisories found"), "{screen}");
+        }
 
         assert!(view.handle(key(KeyCode::Char('r'))));
         assert!(view.poll(|request| Some((request, Err("Project is not initialized".to_owned())))));
