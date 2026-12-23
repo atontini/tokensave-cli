@@ -16,6 +16,14 @@ and this project uses [maintenance-based versioning](TOKENSAVE-VERSIONING.md), n
 - Compare code quality between two tracked branches in Ratatui with `tokensave tui quality-diff [--base BRANCH] [--target BRANCH]` under Intelligence → Quality Diff. Filter findings by status, compare their values, and read the limitations. `--json` matches `tokensave quality-diff --json`. (Refs #1444)
 - Run the retrieval benchmark in Ratatui with `tokensave tui bench` under Intelligence → Bench. Start it explicitly, follow or cancel its progress, inspect each query, and compare runs within the session. `--json` prints the `tokensave bench --json` report from a read-only index. (Refs #1444)
 
+### Changed
+
+- Monitor uses the shared terminal theme for its cards, coverage states, focus, and selection, with ANSI-256, ANSI-16, and monochrome fallbacks. Numeric table columns are right-aligned. (Refs #1445)
+
+### Fixed
+
+- Separate the language counts from the node kinds in the Ratatui Status view, which were printed without a gap. (Refs #1444)
+
 ## [8.0.0-rc.8] - 2026-12-23
 
 Eighth release candidate for 8.0.0, built on `tokensave-core` 0.1.11 and
