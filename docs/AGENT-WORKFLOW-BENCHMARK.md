@@ -1,8 +1,10 @@
 # Agent workflow benchmark
 
 Status: harness implemented; a 63-trial pilot and a 165-trial Sonnet run (Refs #948). This page holds the
-methodology and the decision report. The harness and its usage are in
-[`scripts/agent-bench/`](../scripts/agent-bench/README.md).
+methodology and the decision report. The harness of these runs was
+[`scripts/agent-bench/`](https://github.com/tokensave-dev/tokensave-cli/tree/1d190c85196a89fbab1cbdea0dd489e6371ab725/scripts/agent-bench).
+`tokensave-bench agent` in [tokensave-benchmarks](https://github.com/tokensave-dev/tokensave-benchmarks)
+has replaced it, and newer results are there.
 
 ## Question
 
@@ -46,7 +48,7 @@ flowchart LR
   Caveman arms (#797) need `--caveman-skill`: `caveman` (the pinned skill in
   the system prompt, no TokenSave), `tokensave-caveman-nocoop` (plus the
   server, cooperation off) and `tokensave-caveman` (cooperation on). See
-  [Caveman arms](../scripts/agent-bench/README.md#caveman-arms-797).
+  [Caveman arms](https://github.com/tokensave-dev/tokensave-cli/blob/1d190c85196a89fbab1cbdea0dd489e6371ab725/scripts/agent-bench/README.md#caveman-arms-797).
 - **Isolation.** `--strict-mcp-config` and `--setting-sources project` keep
   the user's MCP servers, hooks, plugins and user instructions out. Agent
   instruction files are removed from the checkouts, so every arm starts
@@ -78,7 +80,7 @@ flowchart LR
 The task suite covers symbol definition, references, impact analysis,
 multi-hop retrieval, missing information, a file added after indexing, and a
 patch verified by tests. The task table is in the
-[harness README](../scripts/agent-bench/README.md#tasks).
+[harness README](https://github.com/tokensave-dev/tokensave-cli/blob/1d190c85196a89fbab1cbdea0dd489e6371ab725/scripts/agent-bench/README.md#tasks).
 
 ## Decision rules
 
@@ -107,7 +109,7 @@ better split.
 The first run on a mid-size model, with four harder tasks added to the suite:
 `implementers`, `diagnostics-drivers`, `request-flow` and `staleness` each need
 facts spread across several files of the pinned repository (see
-[`tasks.json`](../scripts/agent-bench/tasks.json)).
+[`tasks.json`](https://github.com/tokensave-dev/tokensave-cli/blob/1d190c85196a89fbab1cbdea0dd489e6371ab725/scripts/agent-bench/tasks.json)).
 
 | Condition | Value |
 |---|---|
@@ -242,7 +244,7 @@ call pays a cold-start cost that the profiler's phases do not explain.
    effect is possible on this workload: an instant database would save
    0.4% of wall time in the TokenSave arms (0.6% counting only trials that
    called TokenSave). Grafeo (#904) was not run (see
-   [harness README](../scripts/agent-bench/README.md#what-is-compared)).
+   [harness README](https://github.com/tokensave-dev/tokensave-cli/blob/1d190c85196a89fbab1cbdea0dd489e6371ab725/scripts/agent-bench/README.md#what-is-compared)).
 
 ### Guidance A/B (`tokensave` against `tokensave-guided`)
 

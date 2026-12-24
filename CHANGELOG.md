@@ -22,6 +22,10 @@ and this project uses [maintenance-based versioning](TOKENSAVE-VERSIONING.md), n
 - Monitor charts estimated cost and recorded tokens over time beside provider coverage in wide terminals, using the range last chosen in History. Project share bars also appear in narrower tables, and missing values say whether they are loading, unavailable, or have no estimate. (Refs #1445)
 - `tokensave discover` fails with an error when recorded turns cannot be read, instead of reporting lower totals. (Refs #1502)
 
+### Removed
+
+- Remove `scripts/agent-bench`, the Python agent benchmark. `tokensave-bench agent` in [tokensave-benchmarks](https://github.com/tokensave-dev/tokensave-benchmarks) replaces it. (Refs #948, tokensave-dev/tokensave-benchmarks#19)
+
 ### Fixed
 
 - Separate the language counts from the node kinds in the Ratatui Status view, which were printed without a gap. (Refs #1444)
