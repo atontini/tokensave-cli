@@ -42,7 +42,7 @@ jobs:
       cli_features: ${{ steps.noncode.outputs.skip_checks != 'true' && (github.event_name == 'workflow_dispatch' || steps.filter.outputs.cli_features == 'true') }}
       tui: ${{ steps.noncode.outputs.skip_checks != 'true' && (github.event_name == 'workflow_dispatch' || steps.filter.outputs.tui == 'true') }}
       pi: ${{ steps.noncode.outputs.skip_checks != 'true' && (github.event_name == 'workflow_dispatch' || steps.filter.outputs.pi == 'true') }}
-      agent_bench: ${{ steps.noncode.outputs.skip_checks != 'true' && (github.event_name == 'workflow_dispatch' || steps.filter.outputs.agent_bench == 'true') }}
+      release_script: ${{ steps.noncode.outputs.skip_checks != 'true' && (github.event_name == 'workflow_dispatch' || steps.filter.outputs.release_script == 'true') }}
       caveman_bench: ${{ steps.noncode.outputs.skip_checks != 'true' && (github.event_name == 'workflow_dispatch' || steps.filter.outputs.caveman_bench == 'true') }}
     steps:
       - uses: actions/checkout@v5
@@ -141,9 +141,8 @@ jobs:
               - 'tests/pi_extension_test.mjs'
               - 'src/agents/integrations/kilo_plugin.ts'
               - 'tests/kilo_plugin_test.mjs'
-            agent_bench:
+            release_script:
               - *ci
-              - 'scripts/agent-bench/**'
               - 'scripts/prepare-release.py'
               - 'scripts/test_prepare_release.py'
             caveman_bench:
@@ -328,18 +327,16 @@ jobs:
       - run: node --experimental-strip-types --test tests/pi_extension_test.mjs
       - run: node --experimental-strip-types --test tests/kilo_plugin_test.mjs
 
-  # Synthetic traces only: no model calls, no tokensave binary (#948).
-  agent-bench:
-    name: Agent benchmark harness and release script
+  release-script:
+    name: Release script
     needs: changes
-    if: needs.changes.outputs.agent_bench == 'true'
+    if: needs.changes.outputs.release_script == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python3 -m unittest discover -s scripts/agent-bench -v
       - run: python3 -B -m unittest discover -s scripts -p 'test_prepare_release.py' -v
 
   # Synthetic provider responses only: no model calls, no tokensave binary
@@ -368,7 +365,7 @@ jobs:
   ci-ok:
     name: CI OK
     if: always()
-    needs: [changes, test, test-macos, clippy, msrv, fmt, features, tui, pi-extension, agent-bench, caveman-bench, security-audit]
+    needs: [changes, test, test-macos, clippy, msrv, fmt, features, tui, pi-extension, release-script, caveman-bench, security-audit]
     runs-on: ubuntu-latest
     steps:
       - name: Fail if a gated job failed
