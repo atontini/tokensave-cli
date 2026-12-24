@@ -22,7 +22,7 @@ Each `PLANNER_RESPONSE` record provides measured `input_tokens`, `output_tokens`
 
 ## Reproducible benchmark methodology
 
-The benchmark harness in [`scripts/antigravity-bench/bench.py`](../scripts/antigravity-bench/bench.py) compares three matched arms on identical code-navigation tasks from [`scripts/antigravity-bench/tasks.json`](../scripts/antigravity-bench/tasks.json) against the pinned [`scripts/agent-bench/fixtures/inventory`](../scripts/agent-bench/fixtures/inventory) fixture:
+The benchmark harness in [`scripts/antigravity-bench/bench.py`](../scripts/antigravity-bench/bench.py) compares three matched arms on identical code-navigation tasks from [`scripts/antigravity-bench/tasks.json`](../scripts/antigravity-bench/tasks.json) against the pinned [`scripts/antigravity-bench/fixtures/inventory`](../scripts/antigravity-bench/fixtures/inventory) fixture:
 
 1. **`baseline`**: Unindexed checkout with no `.agents/mcp_config.json`, rules, or hooks.
 2. **`tokensave-steering`**: Indexed checkout with `.agents/mcp_config.json` and managed `always_on` rules (`.agents/rules/tokensave.md`), without `hooks.json`.
