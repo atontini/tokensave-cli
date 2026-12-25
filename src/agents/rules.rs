@@ -814,7 +814,10 @@ pub(crate) fn strip_uninstall_rules(
     stripped.push_str(remaining);
     // Older unfenced files carry no agent identifier, and can be shared by
     // multiple agents. Avoid treating headings inside a fenced block as legacy.
-    if !stripped.contains(BLOCK_START_PREFIX) {
+    if !stripped
+        .lines()
+        .any(|line| marker_text(line).starts_with(BLOCK_START_PREFIX))
+    {
         stripped = remove_legacy_rules_block_from_contents(&stripped, marker, headings);
     }
     (stripped != contents).then_some(stripped)
@@ -989,7 +992,11 @@ pub fn remove_legacy_rules_block(
     }
 
     backup_config_file(path)?;
-    if new_contents.trim_start_matches('\u{feff}').is_empty() {
+    if new_contents
+        .trim_start_matches('\u{feff}')
+        .trim()
+        .is_empty()
+    {
         // Resolve through a symlink so a symlinked CLAUDE.md/AGENTS.md (e.g.
         // a dotfiles-managed setup) has its real target removed while the
         // symlink itself survives — mirrors write_managed_rules_file's and
@@ -2209,6 +2216,47 @@ mod tests {
             assert!(std::fs::read_to_string(&path)
                 .unwrap()
                 .starts_with(&mention));
+        }
+    }
+
+    #[test]
+    fn removing_only_legacy_rules_after_a_byte_order_mark_deletes_the_file() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("AGENTS.md");
+        for contents in [
+            format!("\u{feff}{}", old_rules()),
+            format!("\u{feff}\n{}", old_rules()),
+        ] {
+            std::fs::write(&path, &contents).unwrap();
+            remove_legacy_rules_block(&path, LEGACY_RULES_MARKER, &[]).unwrap();
+            assert!(!path.exists(), "file should be deleted for {contents:?}");
+        }
+    }
+
+    #[test]
+    fn strip_uninstall_rules_removes_legacy_rules_when_prose_mentions_start_marker() {
+        let prose = format!("See `{BLOCK_START_PREFIX}` in docs.\n");
+        let contents = format!("{prose}\n{}", old_rules());
+        assert_eq!(
+            strip_uninstall_rules(&contents, Some("droid"), LEGACY_RULES_MARKER, &[]),
+            Some(prose)
+        );
+
+        let body = expected_rules_markdown("pi").unwrap();
+        let pi_block = format!(
+            "{}\n\n{body}\n\n{BLOCK_END_MARKER}\n",
+            block_start_marker("pi", &body)
+        );
+        for protected in [
+            format!("{pi_block}\n{}", old_rules()),
+            format!("\u{feff}{pi_block}\n{}", old_rules()),
+            format!("  {}\n\n{}", block_start_marker("pi", &body), old_rules()),
+        ] {
+            assert_eq!(
+                strip_uninstall_rules(&protected, Some("droid"), LEGACY_RULES_MARKER, &[]),
+                None,
+                "legacy rules should stay when a line-start marker remains: {protected}"
+            );
         }
     }
 }
