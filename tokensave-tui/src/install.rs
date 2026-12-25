@@ -10,7 +10,7 @@ use ratatui::widgets::{Paragraph, Wrap};
 
 use crate::theme::Theme;
 
-use constants::{BACKUP_NOTICE, NOTE_PREFIX};
+use constants::{BACKUP_NOTICE, NOTE_PREFIX, RULES_LABEL};
 
 mod constants {
     pub(super) const DETAIL_PANEL_WIDTH: u16 = 92;
@@ -19,6 +19,8 @@ mod constants {
     /// The shortest controls that name both answers.
     pub(super) const REVIEW_WIDTH: u16 = 17;
     pub(super) const NOTE_PREFIX: &str = "  Note: ";
+    /// The label that the CLI gives to a file with agent rules.
+    pub(super) const RULES_LABEL: &str = "Agent rules";
     pub(super) const BACKUP_NOTICE: &str = "  The previous content of a file can be saved next to it as FILE.bak, replacing an older backup.";
 }
 
@@ -679,8 +681,9 @@ fn conflict_lines(marked: &[(&InstallAgent, InstallAction)]) -> Vec<String> {
     lines
 }
 
-/// Other agents whose TokenSave content a change can remove or replace.
-/// Agents can share a registration or a rules block, which has one owner.
+/// Other agents that use a file which a change touches.
+/// Agents can share a registration, so a change can remove or replace it for
+/// all of them. In a shared rules file each agent has its own block.
 fn sharing_notes(
     inventory: &InstallInventory,
     marked: &[(&InstallAgent, InstallAction)],
@@ -699,7 +702,16 @@ fn sharing_notes(
             let Some(shared) = shared else { continue };
             let path = &file.path;
             let owned = shared.has_tokensave_content == Some(true);
-            if removing {
+            let rules = file.label == RULES_LABEL && shared.label == RULES_LABEL;
+            if rules {
+                let changes = !removing || file.has_tokensave_content == Some(true);
+                if changes && (owned || also_marked) {
+                    notes.push(format!(
+                        "{} keeps its own rules block in the same file: {path}",
+                        other.name
+                    ));
+                }
+            } else if removing {
                 if owned && file.has_tokensave_content == Some(true) {
                     notes.push(format!(
                         "{} uses the same file. This can also remove TokenSave from {}: {path}",
@@ -1239,6 +1251,29 @@ mod tests {
         let review = screen(&mut view, 140, 24);
         assert!(review.contains("Apply these 2 changes?"), "{review}");
         assert!(review.contains("The later install can replace"), "{review}");
+    }
+
+    #[test]
+    fn agents_keep_their_own_rules_in_a_shared_rules_file() {
+        for action in [InstallAction::Reinstall, InstallAction::Remove] {
+            let mut view = sharing();
+            if let Some(inventory) = &mut view.inventory {
+                for agent in &mut inventory.agents[..2] {
+                    agent.files[0].label = "Agent rules".to_owned();
+                    agent.files[0].path = "/demo/AGENTS.md".to_owned();
+                }
+            }
+            while view.marks[0] != Some(action) {
+                press(&mut view, KeyCode::Char(' '));
+            }
+            press(&mut view, KeyCode::Enter);
+            let review = screen(&mut view, 140, 24);
+            let note = "Beta keeps its own rules block in the same file: /demo/AGENTS.md";
+            assert!(review.contains(note), "{review}");
+            for wrong in ["can replace", "can also remove"] {
+                assert!(!review.contains(wrong), "{review}");
+            }
+        }
     }
 
     #[test]

@@ -567,7 +567,7 @@ fn uninstall_mcp_server(path: &Path) {
 }
 
 fn remove_steering_rules(path: &Path) {
-    remove_rules_block(path).ok();
+    remove_rules_block(path, "kiro").ok();
     remove_legacy_rules_block(path, LEGACY_RULES_MARKER, &[]).ok();
 }
 

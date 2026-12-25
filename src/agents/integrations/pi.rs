@@ -472,7 +472,7 @@ fn install_prompt_rules(ctx: &InstallContext) -> Result<()> {
 /// targets.
 fn uninstall_prompt_rules(ctx: &InstallContext) {
     let rules_path = pi_instructions_path(ctx);
-    remove_rules_block(&rules_path).ok();
+    remove_rules_block(&rules_path, "pi").ok();
     remove_legacy_rules_block(&rules_path, LEGACY_RULES_MARKER, &[]).ok();
 }
 
@@ -522,7 +522,7 @@ fn doctor_check_local_config(dc: &mut DoctorCounters, project_path: &Path) {
         ));
     }
 
-    check_shared_rules_block(dc, &pi_local_rules_path(project_path), "pi");
+    check_project_rules_block(dc, &pi_local_rules_path(project_path), "pi");
     doctor_check_extension(
         dc,
         &mcp_path,
@@ -565,5 +565,62 @@ fn doctor_check_project_index(dc: &mut DoctorCounters, project_path: &Path) {
             "No project index found — run `tokensave init` in the intended project; \
              native tools remain necessary until indexed retrieval is available",
         ),
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    /// The command that doctor names has to repair the file it complains
+    /// about, so for a project it needs `--local`.
+    #[test]
+    fn doctor_names_the_local_install_for_project_rules() {
+        let project = tempfile::TempDir::new().unwrap();
+        std::fs::create_dir(project.path().join(".pi")).unwrap();
+        let rules = pi_local_rules_path(project.path());
+        let body = rules_for_agent("pi").unwrap();
+        write_rules_block(&rules, "pi", &body).unwrap();
+        let current = std::fs::read_to_string(&rules).unwrap();
+        std::fs::remove_file(&rules).unwrap();
+        let old = "## Prefer tokensave MCP tools\n\n\
+                   Before reading source files or scanning the codebase, use the tokensave MCP \
+                   tools (`tokensave_context`, `tokensave_search`, `tokensave_callers`, \
+                   `tokensave_callees`, `tokensave_impact`, `tokensave_node`, `tokensave_files`, \
+                   `tokensave_affected`). They provide instant semantic results from a pre-built \
+                   knowledge graph and are faster than file reads.\n";
+        for (state, contents) in [
+            ("not found", None),
+            ("missing", Some("# Mine\n".to_string())),
+            ("drifted", Some(current.replace("## Prefer", "## Choose"))),
+            ("found 2", Some(format!("{current}\n{current}"))),
+            ("marker", Some(current.replace("rules end", "rules stop"))),
+            ("legacy", Some(old.to_string())),
+        ] {
+            if let Some(contents) = contents {
+                std::fs::write(&rules, contents).unwrap();
+            }
+            let mut dc = DoctorCounters {
+                sections: Some(std::sync::Mutex::default()),
+                ..DoctorCounters::new()
+            };
+            dc.heading("Pi");
+            doctor_check_local_config(&mut dc, project.path());
+            let sections = dc.sections.unwrap().into_inner().unwrap();
+            let messages: Vec<_> = sections[0]
+                .checks
+                .iter()
+                .map(|check| check.message.as_str())
+                .filter(|message| message.contains("AGENTS.md") && message.contains("install"))
+                .collect();
+            assert!(messages.iter().any(|m| m.contains(state)), "{messages:?}");
+            for message in messages {
+                assert!(
+                    message.contains("`tokensave install --agent pi --local`"),
+                    "{message}"
+                );
+            }
+        }
     }
 }

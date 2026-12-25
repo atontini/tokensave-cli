@@ -888,3 +888,40 @@ fn test_healthcheck_passes_after_install() {
         "clean droid install (including the hook) should have no issues"
     );
 }
+
+/// Doctor looks at a project's rules only after a local install (#1521).
+#[test]
+fn test_healthcheck_reports_erased_project_rules() {
+    let (home, project) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let (home, project) = (home.path(), project.path());
+    DroidIntegration.install(&make_ctx(home)).unwrap();
+    let issues = |project: &Path| {
+        let mut dc = DoctorCounters::new();
+        let hctx = HealthcheckContext {
+            home: home.to_path_buf(),
+            project_path: project.to_path_buf(),
+        };
+        DroidIntegration.healthcheck(&mut dc, &hctx);
+        (dc.issues, dc.warnings)
+    };
+    let rules = project.join("AGENTS.md");
+    std::fs::write(&rules, "# Mine\n").unwrap();
+    let clean = issues(project);
+    assert_eq!(clean.0, 0, "no local install");
+
+    // A server that the user registered by hand is not a local install.
+    let local = make_local_ctx(home, project);
+    DroidIntegration.install(&local).unwrap();
+    std::fs::write(&rules, "# Mine\n").unwrap();
+    std::fs::remove_file(settings_path(project)).unwrap();
+    assert_eq!(issues(project), clean, "only a server");
+
+    DroidIntegration.install(&local).unwrap();
+    assert_eq!(issues(project), clean, "rules in place");
+    std::fs::write(&rules, "# Mine\n").unwrap();
+    assert_eq!(issues(project), (clean.0 + 1, clean.1), "rules erased");
+
+    // The home folder holds the global files, not a local install.
+    std::fs::write(home.join("AGENTS.md"), "# Mine\n").unwrap();
+    assert_eq!(issues(home), clean, "home folder");
+}

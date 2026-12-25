@@ -238,7 +238,7 @@ fn uninstall_mcp_server(settings_path: &Path) {
 /// Remove tokensave rules from QWEN.md (both managed-block and
 /// legacy heading-guarded forms).
 fn uninstall_prompt_rules(qwen_md: &Path) {
-    remove_rules_block(qwen_md).ok();
+    remove_rules_block(qwen_md, "qwen").ok();
     remove_legacy_rules_block(qwen_md, LEGACY_RULES_MARKER, &[]).ok();
 }
 

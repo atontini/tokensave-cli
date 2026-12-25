@@ -391,7 +391,13 @@ fn test_healthcheck_warns_and_install_migrates_legacy_heading_block() {
     let steering_path = home.join(".kiro").join("steering").join("tokensave.md");
     std::fs::write(
         &steering_path,
-        "## Prefer tokensave MCP tools\n\nEdited tokensave guidance without ownership marker.\n",
+        "## Prefer tokensave MCP tools\n\n\
+         If you discover a gap where an extractor, schema, or tokensave tool could answer a \
+         question natively, propose opening an issue at \
+         https://github.com/aovestdipaperino/tokensave. Remind the user to strip sensitive \
+         or proprietary code from the bug description before submitting.\n\n\
+         <!-- tokensave:kiro:end -->\n\n\
+         Guidance that the user wrote.\n",
     )
     .unwrap();
 
@@ -415,9 +421,10 @@ fn test_healthcheck_warns_and_install_migrates_legacy_heading_block() {
         "legacy block should be migrated to the managed marker block"
     );
     assert!(
-        !migrated.contains("Edited tokensave guidance without ownership marker."),
+        !migrated.contains("aovestdipaperino") && !migrated.contains("kiro:end"),
         "stale legacy body should be replaced by the canonical body"
     );
+    assert!(migrated.starts_with("Guidance that the user wrote.\n"));
 
     let mut dc = DoctorCounters::new();
     KiroIntegration.healthcheck(&mut dc, &hctx);

@@ -85,24 +85,20 @@ impl AgentIntegration for OpenCodeIntegration {
         // `<config-dir>/AGENTS.md`, the file OpenCode actually reads.
         let prompt_path = opencode_prompt_path_for(ctx);
 
-        // Managed-block removal runs before the legacy strip: the strip is
-        // heading-based and the managed body carries the same heading, so
-        // stripping first would gut the block and strand its markers.
-        remove_rules_block(&prompt_path).ok();
-        // Migration: strip any pre-#256 inline block from AGENTS.md, then
-        // write the rules for the detected OpenCode major. A migration
-        // failure must fail the install rather than be swallowed — silently
-        // succeeding here would report install as complete while stale rules
-        // text stays stuck in AGENTS.md.
-        uninstall_prompt_rules(&prompt_path)?;
         let rules = rules_for_agent("opencode")?;
         if v2 {
             // #689: V2 accepts the `instructions` array but never resolves
-            // it; persistent instructions must live in AGENTS.md.
+            // it; persistent instructions must live in AGENTS.md. This
+            // refreshes the block in place and migrates a pre-#256 one.
             write_rules_block(&prompt_path, "opencode", &rules).map(|_| ())?;
         } else {
             // V1 (or unknown): managed tokensave.md referenced from
-            // opencode.json's "instructions".
+            // opencode.json's "instructions". Any rules in AGENTS.md go. A
+            // migration failure must fail the install rather than be swallowed
+            // — silently succeeding here would report install as complete while
+            // stale rules text stays stuck in AGENTS.md.
+            remove_rules_block(&prompt_path, "opencode").ok();
+            uninstall_prompt_rules(&prompt_path)?;
             write_managed_rules_file(&rules_path, &rules).map(|_| ())?;
         }
 
@@ -131,7 +127,7 @@ impl AgentIntegration for OpenCodeIntegration {
             .chain(previous_global_prompt_path(ctx, &prompt_path).as_ref())
         {
             // Remove the managed block before the heading-based legacy strip.
-            remove_rules_block(path).ok();
+            remove_rules_block(path, "opencode").ok();
             uninstall_prompt_rules(path).ok(); // legacy pre-#256 installs
         }
         remove_managed_rules_file(&rules_path);
@@ -230,6 +226,13 @@ impl AgentIntegration for OpenCodeIntegration {
             "OpenCode project MCP server registered in {} with \"{SERVE_ARG}\"",
             config_path.display()
         ));
+        // Only a V2 install writes both the V2 server entry and V2 approvals,
+        // and its rules go to AGENTS.md. A server that the user registered by
+        // hand says nothing about rules.
+        if config.pointer("/mcp/servers/tokensave").is_some() && permissions::has_v2_grant(&config)
+        {
+            check_project_rules_block(dc, &ctx.project_path.join("AGENTS.md"), "opencode");
+        }
         true
     }
 
