@@ -213,10 +213,11 @@ Each change runs `tokensave install` or `tokensave uninstall` for that agent
 with its default tool permissions, and reports its own result and messages. A
 failure does not stop the remaining agents. Git hooks are not changed. If a
 command takes longer than two minutes, the view leaves it running and does not
-start the remaining changes. Some agents share a file, such as `.mcp.json` or
-`AGENTS.md` in a project. The review names the other agents whose TokenSave
-content a change can remove or replace. An install and a removal that share a
-file cannot be applied together.
+start the remaining changes. Some agents share a file in a project. In a shared
+registration such as `.mcp.json`, a change can remove or replace the TokenSave
+content of the other agents, and the review names them. In a shared `AGENTS.md`,
+each agent keeps its own rules block. An install and a removal that share a file
+cannot be applied together.
 
 `tokensave tui install [--local] --json` prints a read-only inventory that
 also works without Ratatui. Each entry in `agents` has `id`, `name`,

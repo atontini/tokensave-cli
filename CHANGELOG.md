@@ -28,7 +28,7 @@ and this project uses [maintenance-based versioning](TOKENSAVE-VERSIONING.md), n
 
 ### Fixed
 
-- Installing OpenCode, Droid, or Pi in a project keeps the rules that the others wrote to the shared `AGENTS.md`. Each agent has its own block there, and `tokensave doctor` checks the block of the agent it reports on. (Refs #1521)
+- Installing OpenCode, Droid, or Pi in a project keeps the rules that the others wrote to the shared `AGENTS.md`. Each agent has its own block there, and `tokensave doctor` checks the block of the agent it reports on, also in a project with a local install of that agent. The cleanup of rules that releases before 7.11 wrote without markers removes only the text of those releases, so a section of your own with the same heading, an edited copy and the text after the rules stay. An OpenCode V2 install refreshes its block in place and keeps the indentation of the text around it. (Refs #1521)
 - Separate the language counts from the node kinds in the Ratatui Status view, which were printed without a gap. (Refs #1444)
 
 ## [8.0.0-rc.8] - 2026-12-23

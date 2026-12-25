@@ -320,7 +320,11 @@ fn test_install_migrates_legacy_agents_md_block() {
         config_dir.join("AGENTS.md"),
         "## My Custom Rules\n\nAlways use TypeScript.\n\n\
         ## Prefer tokensave MCP tools\n\n\
-        Before reading source files ... some legacy text.\n",
+        Before reading source files or scanning the codebase, use the tokensave MCP tools \
+        (`tokensave_context`, `tokensave_search`, `tokensave_callers`, `tokensave_callees`, \
+        `tokensave_impact`, `tokensave_node`, `tokensave_files`, `tokensave_affected`). \
+        They provide instant semantic results from a pre-built knowledge graph and are \
+        faster than file reads.\n",
     )
     .unwrap();
 
@@ -1206,4 +1210,62 @@ fn installing_in_a_project_keeps_the_rules_of_other_agents() {
         PiIntegration.uninstall(&ctx).unwrap();
         assert_eq!(owners(), [0, 0, 0]);
     }
+}
+
+/// A V2 refresh changes only TokenSave's own block (#1521).
+#[test]
+fn v2_install_refreshes_its_block_in_place() {
+    let _env = env_v2();
+    let home = TempDir::new().unwrap();
+    let ctx = make_ctx(home.path());
+    OpenCodeIntegration.install(&ctx).unwrap();
+    let rules = opencode_prompt_path(home.path());
+    let block = std::fs::read_to_string(&rules).unwrap();
+    let around = |block: &str| format!("# Mine\n\n{block}\n    code 1\n    code 2\n\nAfter.\n");
+    let drifted = around(&block.replace("## Prefer", "## Choose"));
+    std::fs::write(&rules, &drifted).unwrap();
+
+    OpenCodeIntegration.install(&ctx).unwrap();
+    assert_eq!(std::fs::read_to_string(&rules).unwrap(), around(&block));
+    let backup = std::fs::read_to_string(rules.with_file_name("AGENTS.md.bak")).unwrap();
+    assert_eq!(backup, drifted, "the backup holds the original text");
+}
+
+/// Doctor looks at a project's rules only after a local install (#1521).
+#[test]
+fn healthcheck_reports_erased_project_rules() {
+    let _env = env_v2();
+    let (home, project) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let mut ctx = make_ctx(home.path());
+    OpenCodeIntegration.install(&ctx).unwrap();
+    let issues = || {
+        let mut dc = DoctorCounters::new();
+        let hctx = HealthcheckContext {
+            home: home.path().to_path_buf(),
+            project_path: project.path().to_path_buf(),
+        };
+        OpenCodeIntegration.healthcheck(&mut dc, &hctx);
+        (dc.issues, dc.warnings)
+    };
+    let rules = project.path().join("AGENTS.md");
+    std::fs::write(&rules, "# Mine\n").unwrap();
+    let clean = issues();
+    assert_eq!(clean.0, 0, "no local install");
+
+    // A server that the user registered by hand is not a local install.
+    let config = project.path().join("opencode.json");
+    std::fs::write(
+        &config,
+        r#"{"mcp": {"servers": {"tokensave": {"type": "local", "command": ["tokensave", "serve"]}}}}"#,
+    )
+    .unwrap();
+    assert_eq!(issues(), clean, "only a server");
+
+    ctx.scope = InstallScope::Local {
+        project_path: project.path().to_path_buf(),
+    };
+    OpenCodeIntegration.install(&ctx).unwrap();
+    assert_eq!(issues(), clean, "rules in place");
+    std::fs::write(&rules, "# Mine\n").unwrap();
+    assert_eq!(issues(), (clean.0 + 1, clean.1), "rules erased");
 }

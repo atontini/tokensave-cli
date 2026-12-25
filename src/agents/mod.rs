@@ -167,6 +167,7 @@ pub mod fs;
 pub mod hook_binary;
 pub mod hooks;
 pub mod integrations;
+mod legacy_rules;
 pub mod mcp_probe;
 pub mod registry;
 pub mod rules;

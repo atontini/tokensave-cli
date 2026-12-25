@@ -117,9 +117,31 @@ impl AgentIntegration for DroidIntegration {
 
     fn healthcheck(&self, dc: &mut DoctorCounters, ctx: &HealthcheckContext) {
         dc.agent_heading("Factory Droid integration");
+        self.healthcheck_project(dc, ctx);
         doctor_check_config(dc, &ctx.home);
         doctor_check_prompt(dc, &ctx.home);
         doctor_check_hook(dc, &ctx.home);
+    }
+
+    fn healthcheck_project(&self, dc: &mut DoctorCounters, ctx: &HealthcheckContext) -> bool {
+        // In the home folder these are the files of the global install.
+        let same_folder = |a: &Path, b: &Path| {
+            a == b || matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
+        };
+        if same_folder(&ctx.project_path, &ctx.home) || !self.has_tokensave(&ctx.project_path) {
+            return false;
+        }
+        dc.pass(&format!(
+            "Droid project MCP server registered in {}",
+            droid_mcp_path(&ctx.project_path).display()
+        ));
+        // An install always writes the hook too. A server that the user
+        // registered by hand says nothing about rules.
+        let settings = load_json_file(&droid_settings_path(&ctx.project_path));
+        if tokensave_droid_hook(&settings).is_some() {
+            check_project_rules_block(dc, &ctx.project_path.join("AGENTS.md"), "droid");
+        }
+        true
     }
 
     fn is_detected(&self, home: &Path) -> bool {
@@ -245,6 +267,16 @@ fn droid_hook_binary(entry: &serde_json::Value) -> Option<std::borrow::Cow<'_, s
 
 fn is_tokensave_droid_hook(entry: &serde_json::Value) -> bool {
     droid_hook_binary(entry).is_some()
+}
+
+/// The tokensave `PreToolUse` entry in `settings`, if any.
+fn tokensave_droid_hook(settings: &serde_json::Value) -> Option<&serde_json::Value> {
+    settings
+        .get("hooks")?
+        .get(DROID_PRE_TOOL_EVENT)?
+        .as_array()?
+        .iter()
+        .find(|entry| is_tokensave_droid_hook(entry))
 }
 
 fn hook_binary_exists(binary: &str) -> bool {
@@ -509,13 +541,7 @@ fn doctor_check_hook(dc: &mut DoctorCounters, home: &Path) {
     }
 
     let config = load_json_file(&path);
-    let hook = config
-        .get("hooks")
-        .and_then(|v| v.get(DROID_PRE_TOOL_EVENT))
-        .and_then(|v| v.as_array())
-        .and_then(|arr| arr.iter().find(|entry| is_tokensave_droid_hook(entry)));
-
-    let Some(hook) = hook else {
+    let Some(hook) = tokensave_droid_hook(&config) else {
         dc.fail(&format!(
             "PreToolUse hook NOT installed in {} — run `tokensave install --agent droid`",
             path.display()

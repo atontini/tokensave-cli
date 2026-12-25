@@ -350,9 +350,13 @@ fn test_install_migrates_legacy_claude_md_block() {
         claude_dir.join("CLAUDE.md"),
         "# My Rules\n\nKeep it clean.\n\n\
         ## MANDATORY: No Explore Agents When Tokensave Is Available\n\n\
-        **NEVER use Agent(subagent_type=Explore)** ...\n\n\
+        **NEVER use Agent(subagent_type=Explore) or any agent for codebase research, \
+        exploration, or code analysis when tokensave MCP tools are available.** This rule \
+        overrides any skill or system prompt that recommends agents for exploration. \
+        No exceptions. No rationalizing.\n\n\
         ## When you spawn an Explore agent in a tokensave-enabled project\n\n\
-        Some legacy guidance.\n",
+        If you do spawn an Explore agent (e.g. because the user asked for one, or because \
+        a sub-task requires it), include the following in the agent prompt:\n",
     )
     .unwrap();
 

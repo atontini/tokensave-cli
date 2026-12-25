@@ -102,6 +102,14 @@ fn is_tokensave_v2_grant(rule: &Value) -> bool {
         && rule.get(V2_EFFECT_FIELD).and_then(Value::as_str) == Some(PERMISSION_ALLOW)
 }
 
+/// Whether the config has a tokensave grant in the V2 shape.
+pub(super) fn has_v2_grant(config: &Value) -> bool {
+    config
+        .get(V2_PERMISSIONS_KEY)
+        .and_then(Value::as_array)
+        .is_some_and(|rules| rules.iter().any(is_tokensave_v2_grant))
+}
+
 /// Appends a rule per approved tool unless the user already has a rule for
 /// that action. A `permissions` value that is not an array is left alone.
 fn add_v2(config: &mut Value, approved: &[String]) -> bool {

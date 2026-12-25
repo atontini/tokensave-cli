@@ -1521,6 +1521,13 @@ mod safe_config_tests {
     const CLAUDE_MARKER: &str = "## MANDATORY: No Explore Agents When Tokensave Is Available";
     const CLAUDE_SUBHEADING: &str =
         "## When you spawn an Explore agent in a tokensave-enabled project";
+    /// A line that earlier releases wrote below [`CLAUDE_MARKER`].
+    const CLAUDE_BODY: &str =
+        "- Launching an Explore agent wastes tokens even when the hook blocks \
+        it. Do not generate the call in the first place.";
+    /// The line that earlier releases wrote below [`CLAUDE_SUBHEADING`].
+    const CLAUDE_SUB_BODY: &str = "If you do spawn an Explore agent (e.g. because the user asked \
+        for one, or because a sub-task requires it), include the following in the agent prompt:";
 
     #[test]
     fn remove_legacy_rules_block_noop_when_file_missing() {
@@ -1559,9 +1566,9 @@ mod safe_config_tests {
                 "# My notes\n\n\
                  Some custom content.\n\n\
                  {CLAUDE_MARKER}\n\n\
-                 legacy body text\n\n\
+                 {CLAUDE_BODY}\n\n\
                  {CLAUDE_SUBHEADING}\n\n\
-                 legacy sub-body text\n\n\
+                 {CLAUDE_SUB_BODY}\n\n\
                  ## My tokensave workflow notes\n\n\
                  This is MY content about tokensave, not the installed block.\n"
             ),
@@ -1588,7 +1595,7 @@ mod safe_config_tests {
         fs::write(
             &path,
             format!(
-                "# My notes\n\nSome custom content.\n\n{CLAUDE_MARKER}\n\nlegacy body\n\n{CLAUDE_SUBHEADING}\n\nlegacy sub-body\n"
+                "# My notes\n\nSome custom content.\n\n{CLAUDE_MARKER}\n\n{CLAUDE_BODY}\n\n{CLAUDE_SUBHEADING}\n\n{CLAUDE_SUB_BODY}\n"
             ),
         )
             .unwrap();
@@ -1607,7 +1614,9 @@ mod safe_config_tests {
         let path = dir.path().join("CLAUDE.md");
         fs::write(
             &path,
-            format!("{CLAUDE_MARKER}\n\nlegacy body\n\n{CLAUDE_SUBHEADING}\n\nlegacy sub-body\n"),
+            format!(
+                "{CLAUDE_MARKER}\n\n{CLAUDE_BODY}\n\n{CLAUDE_SUBHEADING}\n\n{CLAUDE_SUB_BODY}\n"
+            ),
         )
         .unwrap();
 
@@ -1624,7 +1633,7 @@ mod safe_config_tests {
         let link_dir = tmpdir();
         let target_dir = tmpdir();
         let target = target_dir.path().join("dotfiles_claude_md");
-        fs::write(&target, format!("{CLAUDE_MARKER}\n\nlegacy body\n")).unwrap();
+        fs::write(&target, format!("{CLAUDE_MARKER}\n\n{CLAUDE_BODY}\n")).unwrap();
 
         let link = link_dir.path().join("CLAUDE.md");
         symlink(&target, &link).unwrap();
@@ -1644,7 +1653,7 @@ mod safe_config_tests {
     fn remove_legacy_rules_block_creates_backup() {
         let dir = tmpdir();
         let path = dir.path().join("CLAUDE.md");
-        let original = format!("Custom.\n\n{CLAUDE_MARKER}\n\nlegacy body\n");
+        let original = format!("Custom.\n\n{CLAUDE_MARKER}\n\n{CLAUDE_BODY}\n");
         fs::write(&path, &original).unwrap();
 
         remove_legacy_rules_block(&path, CLAUDE_MARKER, &[CLAUDE_SUBHEADING]).unwrap();
@@ -1666,7 +1675,7 @@ mod safe_config_tests {
 
         let dir = tmpdir();
         let path = dir.path().join("CLAUDE.md");
-        let original = format!("Custom.\n\n{CLAUDE_MARKER}\n\nlegacy body\n");
+        let original = format!("Custom.\n\n{CLAUDE_MARKER}\n\n{CLAUDE_BODY}\n");
         fs::write(&path, &original).unwrap();
 
         fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o500)).unwrap();
