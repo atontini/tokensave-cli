@@ -111,10 +111,10 @@ No SQL changed.
 - `user_config` tests cover the default, round trip and a concurrent stale
   save.
 
-The [agent workflow benchmark](../scripts/agent-bench/README.md#caveman-arms-797)
-has Caveman arms for the measured comparison. Its CI tests and a local
-`initialize` handshake check that the paragraph appears only in the
-cooperation arm. No paid trial has run yet.
+The [agent workflow benchmark](https://github.com/tokensave-dev/tokensave-cli/blob/1d190c85196a89fbab1cbdea0dd489e6371ab725/scripts/agent-bench/README.md#caveman-arms-797)
+had Caveman arms for the measured comparison. Its CI tests and a local
+`initialize` handshake checked that the paragraph appears only in the
+cooperation arm. The harness has since been replaced without these arms. No paid trial has run yet.
 
 ## Remaining work for #797
 

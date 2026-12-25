@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "fixture": "../agent-bench/fixtures/inventory",
+  "fixture": "fixtures/inventory",
   "description": "Code-navigation tasks on the pinned inventory fixture for comparing Antigravity baseline, TokenSave steering, and TokenSave guardrails (#1286).",
   "tasks": [
     {
