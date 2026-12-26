@@ -578,26 +578,31 @@ impl VulnReachabilityView {
             (true, false) => "OSV or fresh cache",
             (false, false) => "Offline",
         };
+        let status = match (report.borrowed_index.is_some(), self.reload_error.is_some()) {
+            (true, true) => "NOT THIS BRANCH, CHECK FAILED",
+            (true, false) => "NOT THIS BRANCH",
+            (false, true) => "CHECK FAILED, OLD REPORT",
+            (false, false) => "Vulnerabilities",
+        };
+        // Keep both warnings above the summary, which short terminals can hide.
+        let heading = format!("{status} | {mode}");
+        let (heading, body) = if refresh_failed && heading.len() > usize::from(title.width) {
+            let [warning, rest] =
+                Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(body);
+            frame.render_widget(Paragraph::new(mode).style(theme.warning()), warning);
+            (status.to_owned(), rest)
+        } else {
+            (heading, body)
+        };
+        let warning =
+            refresh_failed || self.reload_error.is_some() || report.borrowed_index.is_some();
+        let style = if warning {
+            theme.warning()
+        } else {
+            theme.accent()
+        };
         frame.render_widget(
-            Paragraph::new(format!(
-                "{} | {mode} | {}",
-                // Named here too, because a short terminal hides the summary.
-                match (report.borrowed_index.is_some(), self.reload_error.is_some()) {
-                    (true, true) => "NOT THIS BRANCH, CHECK FAILED",
-                    (true, false) => "NOT THIS BRANCH",
-                    (false, true) => "CHECK FAILED, OLD REPORT",
-                    (false, false) => "Vulnerabilities",
-                },
-                report.project_root
-            ))
-            .style(
-                if refresh_failed || self.reload_error.is_some() || report.borrowed_index.is_some()
-                {
-                    theme.warning()
-                } else {
-                    theme.accent()
-                },
-            ),
+            Paragraph::new(format!("{heading} | {}", report.project_root)).style(style),
             title,
         );
 
@@ -1520,6 +1525,21 @@ pub(crate) mod tests {
                 "{width}x{height}: {screen}"
             );
             assert!(!screen.contains("No advisories found"), "{screen}");
+        }
+
+        reload(&mut view, Err("index locked".to_owned()));
+        for height in [3, 6] {
+            let screen = draw(&mut view, 36, height);
+            assert!(screen.contains("OSV refresh FAILED"), "{screen}");
+            assert!(screen.contains("CHECK FAILED"), "{screen}");
+        }
+        if let Some(Ok(report)) = &mut view.report {
+            report.borrowed_index = Some("main".to_owned());
+        }
+        for height in [3, 6] {
+            let screen = draw(&mut view, 36, height);
+            assert!(screen.contains("NOT THIS BRANCH, CHECK FAILED"), "{screen}");
+            assert!(screen.contains("OSV refresh FAILED"), "{screen}");
         }
 
         let mut view = VulnReachabilityView::new(false);
