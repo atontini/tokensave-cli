@@ -199,6 +199,7 @@ pub(crate) struct QualityDiffView {
     /// Root of the project that the branches belong to.
     project: String,
     report: Option<Result<QualityReport, String>>,
+    rerun_notice: Option<String>,
     filter: Filter,
     search: String,
     cursor: usize,
@@ -220,6 +221,7 @@ impl QualityDiffView {
             branches: None,
             project: String::new(),
             report: None,
+            rerun_notice: None,
             filter: Filter::Changes,
             search: String::new(),
             cursor: 0,
@@ -236,6 +238,7 @@ impl QualityDiffView {
         self.base = None;
         self.branches = None;
         self.report = None;
+        self.rerun_notice = None;
         self.cursor = 0;
         self.search.clear();
         self.step = Step::ChooseBase;
@@ -271,7 +274,11 @@ impl QualityDiffView {
                 self.step = Step::Browsing;
             }
             Some(Err(error)) if comparing => {
-                self.report = Some(Err(error));
+                if matches!(self.report, Some(Ok(_))) {
+                    self.rerun_notice = Some(format!("Rerun failed, old report: {error}"));
+                } else {
+                    self.report = Some(Err(error));
+                }
                 self.step = Step::Browsing;
             }
             Some(Err(error)) => self.branches = Some(Err(error)),
@@ -283,7 +290,12 @@ impl QualityDiffView {
     pub(crate) fn cancel(&mut self, key: KeyEvent) -> bool {
         let cancelled = matches!(self.step, Step::Comparing) && key.code == KeyCode::Esc;
         if cancelled {
-            self.step = Step::Cancelled;
+            if matches!(self.report, Some(Ok(_))) {
+                self.rerun_notice = Some("Rerun cancelled, old report".to_owned());
+                self.step = Step::Browsing;
+            } else {
+                self.step = Step::Cancelled;
+            }
         }
         cancelled
     }
@@ -421,7 +433,7 @@ impl QualityDiffView {
     fn browse(&mut self, code: KeyCode) -> bool {
         match code {
             KeyCode::Char('r' | 'R') => {
-                self.report = None;
+                self.rerun_notice = None;
                 self.step = Step::Comparing;
                 return true;
             }
@@ -556,6 +568,17 @@ impl QualityDiffView {
                 return;
             }
             None => return,
+        };
+        let area = if let Some(notice) = &self.rerun_notice {
+            let [warning, rest] =
+                Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(area);
+            frame.render_widget(
+                Paragraph::new(notice.as_str()).style(theme.warning()),
+                warning,
+            );
+            rest
+        } else {
+            area
         };
         if let Step::Notes(offset) = &mut self.step {
             let mut lines = vec![Line::styled("Limitations", theme.accent())];
@@ -934,6 +957,39 @@ mod tests {
         assert!(error.contains("Comparison failed"), "{error}");
         assert!(error.contains("target index is stale"), "{error}");
         assert!(!error.contains("egressions"), "{error}");
+    }
+
+    #[test]
+    fn reruns_keep_the_last_success_until_a_new_report_arrives() {
+        let mut view = view(Some("main"));
+        assert!(view.poll(|_| Some(Ok(report(true, all_statuses())))));
+        assert!(press(&mut view, KeyCode::Down));
+
+        assert!(press(&mut view, KeyCode::Char('r')));
+        assert!(view.poll(|_| Some(Err("index locked".to_owned()))));
+        let failed = screen(&mut view, 120, 16);
+        assert!(failed.contains("Rerun failed, old report: index locked"));
+        assert!(failed.contains("Regressions: 2"));
+        let narrow = screen(&mut view, 36, 6);
+        assert!(narrow.contains("Rerun failed, old report"), "{narrow}");
+        assert_eq!(view.cursor, 1);
+
+        assert!(press(&mut view, KeyCode::Char('r')));
+        assert!(view.cancel(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)));
+        // A late result from the cancelled comparison must not replace the report.
+        assert!(!view.poll(|_| Some(Ok(report(true, Vec::new())))));
+        let cancelled = screen(&mut view, 120, 16);
+        assert!(cancelled.contains("Rerun cancelled, old report"));
+        assert!(cancelled.contains("Regressions: 2"));
+        let narrow = screen(&mut view, 36, 6);
+        assert!(narrow.contains("Rerun cancelled, old report"), "{narrow}");
+        assert_eq!(view.cursor, 1);
+
+        assert!(press(&mut view, KeyCode::Char('r')));
+        assert!(view.poll(|_| Some(Ok(report(true, Vec::new())))));
+        let updated = screen(&mut view, 120, 16);
+        assert!(updated.contains("No regressions detected"));
+        assert!(!updated.contains("old report"));
     }
 
     #[test]
