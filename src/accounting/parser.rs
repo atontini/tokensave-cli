@@ -2259,7 +2259,7 @@ mod tests {
         let db = TempDir::new().unwrap();
         let db_path = db.path().join("global.db");
         let gdb = GlobalDb::open_at(&db_path).await.unwrap();
-        let dir = home.path().join(".claude/projects/repo");
+        let dir = home.path().join(".claude").join("projects").join("repo");
         fs::create_dir_all(&dir).unwrap();
         let file = dir.join("session.jsonl");
         let padding = "{}\n".repeat(CLAUDE_BUDGET_CHECK_LINES - 1);
@@ -2325,7 +2325,7 @@ mod tests {
         let db = TempDir::new().unwrap();
         let db_path = db.path().join("global.db");
         let gdb = GlobalDb::open_at(&db_path).await.unwrap();
-        let dir = home.path().join(".claude/projects/repo");
+        let dir = home.path().join(".claude").join("projects").join("repo");
         fs::create_dir_all(&dir).unwrap();
         let file = dir.join("session.jsonl");
         fs::write(
@@ -2339,13 +2339,14 @@ mod tests {
 
         let raw = libsql::Builder::new_local(&db_path).build().await.unwrap();
         let connection = raw.connect().unwrap();
-        connection
+        let changed = connection
             .execute(
                 "UPDATE parse_offsets SET byte_offset = 'invalid' WHERE file_path = ?1",
                 libsql::params![file.to_str().unwrap()],
             )
             .await
             .unwrap();
+        assert_eq!(changed, 1, "corrupt the persisted cursor for the fixture");
         let retry = ingest_claude_from_home_at(&db_path, home.path(), None).await;
         assert_eq!(retry.coverage[0].state, CoverageState::Partial);
         assert_eq!(retry.turns_inserted, 0);
@@ -2358,20 +2359,20 @@ mod tests {
         let db = TempDir::new().unwrap();
         let db_path = db.path().join("global.db");
         let gdb = GlobalDb::open_at(&db_path).await.unwrap();
-        let dir = home.path().join(".claude/projects/repo");
+        let dir = home.path().join(".claude").join("projects").join("repo");
         fs::create_dir_all(&dir).unwrap();
         let file = dir.join("session.jsonl");
         let path = file.to_str().unwrap();
         let prefix = format!("{CHECKPOINT_ASSISTANT}\n{CHECKPOINT_RESULT}\n");
         fs::write(&file, format!("{prefix}{{}}\n")).unwrap();
         ingest_claude_from_home_at(&db_path, home.path(), None).await;
-        let original_cursor = gdb.get_parse_offset(path).await;
+        let original_cursor = gdb.get_parse_offset(path).await.expect("initial cursor");
         assert_eq!(gdb.nav_turns_since(0).await, [("Read".to_string(), 5)]);
 
         fs::write(&file, prefix).unwrap();
         let stats = ingest_claude_from_home_at(&db_path, home.path(), None).await;
         assert_eq!(stats.coverage[0].state, CoverageState::Partial);
-        assert_eq!(gdb.get_parse_offset(path).await, original_cursor);
+        assert_eq!(gdb.get_parse_offset(path).await, Some(original_cursor));
         assert_eq!(gdb.nav_turns_since(0).await, [("Read".to_string(), 5)]);
     }
 
@@ -2381,7 +2382,7 @@ mod tests {
         let db = TempDir::new().unwrap();
         let db_path = db.path().join("global.db");
         let gdb = GlobalDb::open_at(&db_path).await.unwrap();
-        let dir = home.path().join(".claude/projects/repo");
+        let dir = home.path().join(".claude").join("projects").join("repo");
         fs::create_dir_all(&dir).unwrap();
         let file = dir.join("session.jsonl");
         let path = file.to_str().unwrap();
