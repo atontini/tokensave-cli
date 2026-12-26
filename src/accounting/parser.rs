@@ -4,18 +4,40 @@
 //! model/usage/tool data, and inserts them into the `turns` table via
 //! `GlobalDb`. Uses offset tracking for incremental re-parsing.
 
+use std::cmp::Reverse;
+use std::collections::HashMap;
+use std::collections::HashSet;
+use std::fmt;
 use std::fs;
-use std::io::{BufRead, BufReader, Seek, SeekFrom};
-use std::path::{Path, PathBuf};
+use std::io::BufRead;
+use std::io::BufReader;
+use std::io::Seek;
+use std::io::SeekFrom;
+use std::path::Path;
+use std::path::PathBuf;
+use std::time::Duration;
+use std::time::Instant;
+use std::time::UNIX_EPOCH;
 
-use serde_json::Value;
+use serde::de;
+use serde::Deserialize;
 
 use crate::accounting::classifier;
-use crate::accounting::constants::{BASH_SEARCH_EXCLUDED_PREFIX, BASH_SEARCH_TOOL, BASH_TOOL};
+use crate::accounting::claude_store::ClaudeBatchStore;
+use crate::accounting::claude_store::PendingFile;
+use crate::accounting::constants::BASH_SEARCH_EXCLUDED_PREFIX;
+use crate::accounting::constants::BASH_SEARCH_TOOL;
+use crate::accounting::constants::BASH_TOOL;
+use crate::accounting::constants::CLAUDE_BUDGET_CHECK_LINES;
+use crate::accounting::constants::CLAUDE_HOOK_STOP_BUDGET;
+use crate::accounting::constants::CLAUDE_READ_BUFFER_BYTES;
+use crate::accounting::constants::CLAUDE_TX_BATCH_TURNS;
 use crate::accounting::pricing;
+use crate::accounting::pricing::ModelPricing;
 use crate::context::read_modes::estimate_tokens;
 use crate::global_db::GlobalDb;
-use crate::hooks::{classify_bash_search, BashSearchVerdict};
+use crate::hooks::classify_bash_search;
+use crate::hooks::BashSearchVerdict;
 use crate::types::CostTurn;
 
 /// The token stored in `turns.tool_names` for one tool use.
@@ -94,7 +116,15 @@ fn collect_jsonl_files(dir: &Path, out: &mut Vec<PathBuf>, depth: u8) -> bool {
             continue;
         };
         let path = entry.path();
-        if path.is_dir() {
+        let is_dir = match entry.file_type() {
+            Ok(file_type) if file_type.is_symlink() => path.is_dir(),
+            Ok(file_type) => file_type.is_dir(),
+            Err(_) => {
+                had_errors = true;
+                continue;
+            }
+        };
+        if is_dir {
             had_errors |= collect_jsonl_files(&path, out, depth + 1);
         } else if path.extension().and_then(|e| e.to_str()) == Some("jsonl") {
             out.push(path);
@@ -128,102 +158,924 @@ fn extract_path_parts(path: &Path) -> (String, String) {
     (project_hash, session_id)
 }
 
-/// Parse a single JSONL line into a `CostTurn`, if it's an assistant message
-/// with usage data.
-fn parse_line(line: &str, project_hash: &str, session_id: &str) -> Option<(CostTurn, Vec<String>)> {
-    let v: Value = serde_json::from_str(line).ok()?;
+/// Result of parsing one Claude Code JSONL transcript line.
+enum ParsedLine {
+    Assistant {
+        turn: Box<CostTurn>,
+        tool_use_ids: Vec<String>,
+    },
+    ToolResults(Vec<(String, u64)>),
+    Ignored,
+}
 
-    // Only process assistant messages
-    if v.get("type")?.as_str()? != "assistant" {
-        return None;
+/// Optional string field that ignores non-string JSON values without failing.
+#[derive(Default)]
+struct MaybeStr(Option<String>);
+
+impl<'de> Deserialize<'de> for MaybeStr {
+    fn deserialize<D: de::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Visitor;
+
+        impl<'de> de::Visitor<'de> for Visitor {
+            type Value = MaybeStr;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("any JSON value")
+            }
+
+            fn visit_str<E: de::Error>(self, value: &str) -> Result<Self::Value, E> {
+                Ok(MaybeStr(Some(value.to_string())))
+            }
+
+            fn visit_string<E: de::Error>(self, value: String) -> Result<Self::Value, E> {
+                Ok(MaybeStr(Some(value)))
+            }
+
+            fn visit_bool<E: de::Error>(self, _value: bool) -> Result<Self::Value, E> {
+                Ok(MaybeStr(None))
+            }
+
+            fn visit_i64<E: de::Error>(self, _value: i64) -> Result<Self::Value, E> {
+                Ok(MaybeStr(None))
+            }
+
+            fn visit_u64<E: de::Error>(self, _value: u64) -> Result<Self::Value, E> {
+                Ok(MaybeStr(None))
+            }
+
+            fn visit_f64<E: de::Error>(self, _value: f64) -> Result<Self::Value, E> {
+                Ok(MaybeStr(None))
+            }
+
+            fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(MaybeStr(None))
+            }
+
+            fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(MaybeStr(None))
+            }
+
+            fn visit_seq<A: de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<de::IgnoredAny>()?.is_some() {}
+                Ok(MaybeStr(None))
+            }
+
+            fn visit_map<A: de::MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                while map
+                    .next_entry::<de::IgnoredAny, de::IgnoredAny>()?
+                    .is_some()
+                {}
+                Ok(MaybeStr(None))
+            }
+        }
+
+        deserializer.deserialize_any(Visitor)
     }
+}
 
-    let msg = v.get("message")?;
-    let message_id = msg.get("id")?.as_str()?;
-    let model = msg.get("model")?.as_str()?;
+/// Optional `u64` field distinguishing an absent key from a present non-integer value.
+///
+/// Matches `usage.get(key)?.as_u64().unwrap_or(0)`: missing returns `Missing`,
+/// while `null` or any non-`u64` JSON value returns `Present(0)`.
+#[derive(Default)]
+enum PresentU64 {
+    #[default]
+    Missing,
+    Present(u64),
+}
 
-    let usage = msg.get("usage")?;
-    let input_tokens = usage.get("input_tokens")?.as_u64().unwrap_or(0);
-    let output_tokens = usage.get("output_tokens")?.as_u64().unwrap_or(0);
-    let cache_write_tokens = usage
-        .get("cache_creation_input_tokens")
-        .and_then(serde_json::Value::as_u64)
-        .unwrap_or(0);
-    let cache_read_tokens = usage
-        .get("cache_read_input_tokens")
-        .and_then(serde_json::Value::as_u64)
-        .unwrap_or(0);
+impl<'de> Deserialize<'de> for PresentU64 {
+    fn deserialize<D: de::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Visitor;
 
-    // Parse timestamp from the outer object (ISO 8601)
-    let timestamp = parse_timestamp(v.get("timestamp")?.as_str()?)?;
+        impl<'de> de::Visitor<'de> for Visitor {
+            type Value = PresentU64;
 
-    // Extract tool names and bash commands for classification
-    let content = msg.get("content").and_then(|c| c.as_array());
-    let mut tool_names_vec: Vec<String> = Vec::new();
-    let mut bash_commands: Vec<String> = Vec::new();
-    let mut tool_use_ids: Vec<String> = Vec::new();
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("any JSON value")
+            }
 
-    if let Some(blocks) = content {
-        for block in blocks {
-            if block.get("type").and_then(|t| t.as_str()) == Some("tool_use") {
-                if let Some(id) = block.get("id").and_then(|i| i.as_str()) {
-                    tool_use_ids.push(id.to_string());
+            fn visit_u64<E: de::Error>(self, value: u64) -> Result<Self::Value, E> {
+                Ok(PresentU64::Present(value))
+            }
+
+            fn visit_i64<E: de::Error>(self, _value: i64) -> Result<Self::Value, E> {
+                Ok(PresentU64::Present(0))
+            }
+
+            fn visit_f64<E: de::Error>(self, _value: f64) -> Result<Self::Value, E> {
+                Ok(PresentU64::Present(0))
+            }
+
+            fn visit_bool<E: de::Error>(self, _value: bool) -> Result<Self::Value, E> {
+                Ok(PresentU64::Present(0))
+            }
+
+            fn visit_str<E: de::Error>(self, _value: &str) -> Result<Self::Value, E> {
+                Ok(PresentU64::Present(0))
+            }
+
+            fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(PresentU64::Present(0))
+            }
+
+            fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(PresentU64::Present(0))
+            }
+
+            fn visit_seq<A: de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<de::IgnoredAny>()?.is_some() {}
+                Ok(PresentU64::Present(0))
+            }
+
+            fn visit_map<A: de::MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                while map
+                    .next_entry::<de::IgnoredAny, de::IgnoredAny>()?
+                    .is_some()
+                {}
+                Ok(PresentU64::Present(0))
+            }
+        }
+
+        deserializer.deserialize_any(Visitor)
+    }
+}
+
+/// Optional `u64` field defaulting to `0` when absent or non-`u64`.
+#[derive(Default)]
+struct MaybeU64(u64);
+
+impl<'de> Deserialize<'de> for MaybeU64 {
+    fn deserialize<D: de::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = PresentU64::deserialize(deserializer)?;
+        Ok(MaybeU64(match value {
+            PresentU64::Present(n) => n,
+            PresentU64::Missing => 0,
+        }))
+    }
+}
+
+/// Extracts only `input.command` from a `tool_use` input object.
+#[derive(Default)]
+struct MaybeInputCommand(Option<String>);
+
+impl<'de> Deserialize<'de> for MaybeInputCommand {
+    fn deserialize<D: de::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Visitor;
+
+        impl<'de> de::Visitor<'de> for Visitor {
+            type Value = MaybeInputCommand;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("any JSON value")
+            }
+
+            fn visit_bool<E: de::Error>(self, _value: bool) -> Result<Self::Value, E> {
+                Ok(MaybeInputCommand(None))
+            }
+
+            fn visit_i64<E: de::Error>(self, _value: i64) -> Result<Self::Value, E> {
+                Ok(MaybeInputCommand(None))
+            }
+
+            fn visit_u64<E: de::Error>(self, _value: u64) -> Result<Self::Value, E> {
+                Ok(MaybeInputCommand(None))
+            }
+
+            fn visit_f64<E: de::Error>(self, _value: f64) -> Result<Self::Value, E> {
+                Ok(MaybeInputCommand(None))
+            }
+
+            fn visit_str<E: de::Error>(self, _value: &str) -> Result<Self::Value, E> {
+                Ok(MaybeInputCommand(None))
+            }
+
+            fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(MaybeInputCommand(None))
+            }
+
+            fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(MaybeInputCommand(None))
+            }
+
+            fn visit_seq<A: de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<de::IgnoredAny>()?.is_some() {}
+                Ok(MaybeInputCommand(None))
+            }
+
+            fn visit_map<A: de::MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut command = None;
+                while let Some(key) = map.next_key::<std::borrow::Cow<'de, str>>()? {
+                    if key == "command" {
+                        command = map.next_value::<MaybeStr>()?.0;
+                    } else {
+                        let _ = map.next_value::<de::IgnoredAny>()?;
+                    }
                 }
-                if let Some(name) = block.get("name").and_then(|n| n.as_str()) {
-                    let command = (name == BASH_TOOL)
-                        .then(|| {
-                            block
-                                .get("input")
-                                .and_then(|i| i.get("command"))
-                                .and_then(|c| c.as_str())
-                        })
-                        .flatten();
-                    tool_names_vec.push(stored_tool_name(name, command));
+                Ok(MaybeInputCommand(command))
+            }
+        }
+
+        deserializer.deserialize_any(Visitor)
+    }
+}
+
+/// Measures a `tool_result` block's `content` inline without allocating the text.
+#[derive(Default)]
+struct MaybeResultTokens(u64);
+
+/// Helper for summing `text` fields inside an array of tool-result content blocks.
+struct TextBlockTokens(u64);
+
+impl<'de> Deserialize<'de> for TextBlockTokens {
+    fn deserialize<D: de::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Visitor;
+
+        impl<'de> de::Visitor<'de> for Visitor {
+            type Value = TextBlockTokens;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("any JSON value")
+            }
+
+            fn visit_bool<E: de::Error>(self, _value: bool) -> Result<Self::Value, E> {
+                Ok(TextBlockTokens(0))
+            }
+
+            fn visit_i64<E: de::Error>(self, _value: i64) -> Result<Self::Value, E> {
+                Ok(TextBlockTokens(0))
+            }
+
+            fn visit_u64<E: de::Error>(self, _value: u64) -> Result<Self::Value, E> {
+                Ok(TextBlockTokens(0))
+            }
+
+            fn visit_f64<E: de::Error>(self, _value: f64) -> Result<Self::Value, E> {
+                Ok(TextBlockTokens(0))
+            }
+
+            fn visit_str<E: de::Error>(self, _value: &str) -> Result<Self::Value, E> {
+                Ok(TextBlockTokens(0))
+            }
+
+            fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(TextBlockTokens(0))
+            }
+
+            fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(TextBlockTokens(0))
+            }
+
+            fn visit_seq<A: de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<de::IgnoredAny>()?.is_some() {}
+                Ok(TextBlockTokens(0))
+            }
+
+            fn visit_map<A: de::MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                struct InlineTokenCount(u64);
+
+                impl<'de> Deserialize<'de> for InlineTokenCount {
+                    fn deserialize<D: de::Deserializer<'de>>(
+                        deserializer: D,
+                    ) -> Result<Self, D::Error> {
+                        struct TextVisitor;
+
+                        impl<'de> de::Visitor<'de> for TextVisitor {
+                            type Value = InlineTokenCount;
+
+                            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                                formatter.write_str("any JSON value")
+                            }
+
+                            fn visit_str<E: de::Error>(self, text: &str) -> Result<Self::Value, E> {
+                                Ok(InlineTokenCount(u64::from(estimate_tokens(text))))
+                            }
+
+                            fn visit_bool<E: de::Error>(
+                                self,
+                                _value: bool,
+                            ) -> Result<Self::Value, E> {
+                                Ok(InlineTokenCount(0))
+                            }
+
+                            fn visit_i64<E: de::Error>(
+                                self,
+                                _value: i64,
+                            ) -> Result<Self::Value, E> {
+                                Ok(InlineTokenCount(0))
+                            }
+
+                            fn visit_u64<E: de::Error>(
+                                self,
+                                _value: u64,
+                            ) -> Result<Self::Value, E> {
+                                Ok(InlineTokenCount(0))
+                            }
+
+                            fn visit_f64<E: de::Error>(
+                                self,
+                                _value: f64,
+                            ) -> Result<Self::Value, E> {
+                                Ok(InlineTokenCount(0))
+                            }
+
+                            fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+                                Ok(InlineTokenCount(0))
+                            }
+
+                            fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+                                Ok(InlineTokenCount(0))
+                            }
+
+                            fn visit_seq<A: de::SeqAccess<'de>>(
+                                self,
+                                mut seq: A,
+                            ) -> Result<Self::Value, A::Error> {
+                                while seq.next_element::<de::IgnoredAny>()?.is_some() {}
+                                Ok(InlineTokenCount(0))
+                            }
+
+                            fn visit_map<A: de::MapAccess<'de>>(
+                                self,
+                                mut map: A,
+                            ) -> Result<Self::Value, A::Error> {
+                                while map
+                                    .next_entry::<de::IgnoredAny, de::IgnoredAny>()?
+                                    .is_some()
+                                {}
+                                Ok(InlineTokenCount(0))
+                            }
+                        }
+
+                        deserializer.deserialize_any(TextVisitor)
+                    }
+                }
+
+                let mut tokens = 0u64;
+                while let Some(key) = map.next_key::<std::borrow::Cow<'de, str>>()? {
+                    if key == "text" {
+                        tokens = map.next_value::<InlineTokenCount>()?.0;
+                    } else {
+                        let _ = map.next_value::<de::IgnoredAny>()?;
+                    }
+                }
+                Ok(TextBlockTokens(tokens))
+            }
+        }
+
+        deserializer.deserialize_any(Visitor)
+    }
+}
+
+impl<'de> Deserialize<'de> for MaybeResultTokens {
+    fn deserialize<D: de::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Visitor;
+
+        impl<'de> de::Visitor<'de> for Visitor {
+            type Value = MaybeResultTokens;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("any JSON value")
+            }
+
+            fn visit_str<E: de::Error>(self, text: &str) -> Result<Self::Value, E> {
+                Ok(MaybeResultTokens(u64::from(estimate_tokens(text))))
+            }
+
+            fn visit_bool<E: de::Error>(self, _value: bool) -> Result<Self::Value, E> {
+                Ok(MaybeResultTokens(0))
+            }
+
+            fn visit_i64<E: de::Error>(self, _value: i64) -> Result<Self::Value, E> {
+                Ok(MaybeResultTokens(0))
+            }
+
+            fn visit_u64<E: de::Error>(self, _value: u64) -> Result<Self::Value, E> {
+                Ok(MaybeResultTokens(0))
+            }
+
+            fn visit_f64<E: de::Error>(self, _value: f64) -> Result<Self::Value, E> {
+                Ok(MaybeResultTokens(0))
+            }
+
+            fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(MaybeResultTokens(0))
+            }
+
+            fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(MaybeResultTokens(0))
+            }
+
+            fn visit_seq<A: de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                let mut total = 0u64;
+                while let Some(block) = seq.next_element::<TextBlockTokens>()? {
+                    total += block.0;
+                }
+                Ok(MaybeResultTokens(total))
+            }
+
+            fn visit_map<A: de::MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                while map
+                    .next_entry::<de::IgnoredAny, de::IgnoredAny>()?
+                    .is_some()
+                {}
+                Ok(MaybeResultTokens(0))
+            }
+        }
+
+        deserializer.deserialize_any(Visitor)
+    }
+}
+
+#[derive(Default)]
+struct RawBlock {
+    kind: MaybeStr,
+    id: MaybeStr,
+    name: MaybeStr,
+    input: MaybeInputCommand,
+    tool_use_id: MaybeStr,
+    content: MaybeResultTokens,
+}
+
+#[derive(Default)]
+struct MaybeBlock(Option<RawBlock>);
+
+impl<'de> Deserialize<'de> for MaybeBlock {
+    fn deserialize<D: de::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Visitor;
+
+        impl<'de> de::Visitor<'de> for Visitor {
+            type Value = MaybeBlock;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("any JSON value")
+            }
+
+            fn visit_bool<E: de::Error>(self, _value: bool) -> Result<Self::Value, E> {
+                Ok(MaybeBlock(None))
+            }
+
+            fn visit_i64<E: de::Error>(self, _value: i64) -> Result<Self::Value, E> {
+                Ok(MaybeBlock(None))
+            }
+
+            fn visit_u64<E: de::Error>(self, _value: u64) -> Result<Self::Value, E> {
+                Ok(MaybeBlock(None))
+            }
+
+            fn visit_f64<E: de::Error>(self, _value: f64) -> Result<Self::Value, E> {
+                Ok(MaybeBlock(None))
+            }
+
+            fn visit_str<E: de::Error>(self, _value: &str) -> Result<Self::Value, E> {
+                Ok(MaybeBlock(None))
+            }
+
+            fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(MaybeBlock(None))
+            }
+
+            fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(MaybeBlock(None))
+            }
+
+            fn visit_seq<A: de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<de::IgnoredAny>()?.is_some() {}
+                Ok(MaybeBlock(None))
+            }
+
+            fn visit_map<A: de::MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut block = RawBlock::default();
+                while let Some(key) = map.next_key::<std::borrow::Cow<'de, str>>()? {
+                    match key.as_ref() {
+                        "type" => block.kind = map.next_value()?,
+                        "id" => block.id = map.next_value()?,
+                        "name" => block.name = map.next_value()?,
+                        "input" => block.input = map.next_value()?,
+                        "tool_use_id" => block.tool_use_id = map.next_value()?,
+                        "content" => block.content = map.next_value()?,
+                        _ => {
+                            let _ = map.next_value::<de::IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(MaybeBlock(Some(block)))
+            }
+        }
+
+        deserializer.deserialize_any(Visitor)
+    }
+}
+
+#[derive(Default)]
+struct MaybeBlocks(Vec<RawBlock>);
+
+impl<'de> Deserialize<'de> for MaybeBlocks {
+    fn deserialize<D: de::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Visitor;
+
+        impl<'de> de::Visitor<'de> for Visitor {
+            type Value = MaybeBlocks;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("any JSON value")
+            }
+
+            fn visit_bool<E: de::Error>(self, _value: bool) -> Result<Self::Value, E> {
+                Ok(MaybeBlocks(Vec::new()))
+            }
+
+            fn visit_i64<E: de::Error>(self, _value: i64) -> Result<Self::Value, E> {
+                Ok(MaybeBlocks(Vec::new()))
+            }
+
+            fn visit_u64<E: de::Error>(self, _value: u64) -> Result<Self::Value, E> {
+                Ok(MaybeBlocks(Vec::new()))
+            }
+
+            fn visit_f64<E: de::Error>(self, _value: f64) -> Result<Self::Value, E> {
+                Ok(MaybeBlocks(Vec::new()))
+            }
+
+            fn visit_str<E: de::Error>(self, _value: &str) -> Result<Self::Value, E> {
+                Ok(MaybeBlocks(Vec::new()))
+            }
+
+            fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(MaybeBlocks(Vec::new()))
+            }
+
+            fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(MaybeBlocks(Vec::new()))
+            }
+
+            fn visit_seq<A: de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                let mut blocks = Vec::new();
+                while let Some(item) = seq.next_element::<MaybeBlock>()? {
+                    if let Some(block) = item.0 {
+                        blocks.push(block);
+                    }
+                }
+                Ok(MaybeBlocks(blocks))
+            }
+
+            fn visit_map<A: de::MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                while map
+                    .next_entry::<de::IgnoredAny, de::IgnoredAny>()?
+                    .is_some()
+                {}
+                Ok(MaybeBlocks(Vec::new()))
+            }
+        }
+
+        deserializer.deserialize_any(Visitor)
+    }
+}
+
+#[derive(Default)]
+struct RawUsage {
+    input: PresentU64,
+    output: PresentU64,
+    cache_creation: MaybeU64,
+    cache_read: MaybeU64,
+}
+
+#[derive(Default)]
+struct MaybeUsage(Option<RawUsage>);
+
+impl<'de> Deserialize<'de> for MaybeUsage {
+    fn deserialize<D: de::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Visitor;
+
+        impl<'de> de::Visitor<'de> for Visitor {
+            type Value = MaybeUsage;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("any JSON value")
+            }
+
+            fn visit_bool<E: de::Error>(self, _value: bool) -> Result<Self::Value, E> {
+                Ok(MaybeUsage(None))
+            }
+
+            fn visit_i64<E: de::Error>(self, _value: i64) -> Result<Self::Value, E> {
+                Ok(MaybeUsage(None))
+            }
+
+            fn visit_u64<E: de::Error>(self, _value: u64) -> Result<Self::Value, E> {
+                Ok(MaybeUsage(None))
+            }
+
+            fn visit_f64<E: de::Error>(self, _value: f64) -> Result<Self::Value, E> {
+                Ok(MaybeUsage(None))
+            }
+
+            fn visit_str<E: de::Error>(self, _value: &str) -> Result<Self::Value, E> {
+                Ok(MaybeUsage(None))
+            }
+
+            fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(MaybeUsage(None))
+            }
+
+            fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(MaybeUsage(None))
+            }
+
+            fn visit_seq<A: de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<de::IgnoredAny>()?.is_some() {}
+                Ok(MaybeUsage(None))
+            }
+
+            fn visit_map<A: de::MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut usage = RawUsage::default();
+                while let Some(key) = map.next_key::<std::borrow::Cow<'de, str>>()? {
+                    match key.as_ref() {
+                        "input_tokens" => usage.input = map.next_value()?,
+                        "output_tokens" => usage.output = map.next_value()?,
+                        "cache_creation_input_tokens" => {
+                            usage.cache_creation = map.next_value()?;
+                        }
+                        "cache_read_input_tokens" => {
+                            usage.cache_read = map.next_value()?;
+                        }
+                        _ => {
+                            let _ = map.next_value::<de::IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(MaybeUsage(Some(usage)))
+            }
+        }
+
+        deserializer.deserialize_any(Visitor)
+    }
+}
+
+#[derive(Default)]
+struct RawMessage {
+    id: MaybeStr,
+    model: MaybeStr,
+    usage: MaybeUsage,
+    content: MaybeBlocks,
+}
+
+#[derive(Default)]
+struct MaybeMessage(Option<RawMessage>);
+
+impl<'de> Deserialize<'de> for MaybeMessage {
+    fn deserialize<D: de::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Visitor;
+
+        impl<'de> de::Visitor<'de> for Visitor {
+            type Value = MaybeMessage;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("any JSON value")
+            }
+
+            fn visit_bool<E: de::Error>(self, _value: bool) -> Result<Self::Value, E> {
+                Ok(MaybeMessage(None))
+            }
+
+            fn visit_i64<E: de::Error>(self, _value: i64) -> Result<Self::Value, E> {
+                Ok(MaybeMessage(None))
+            }
+
+            fn visit_u64<E: de::Error>(self, _value: u64) -> Result<Self::Value, E> {
+                Ok(MaybeMessage(None))
+            }
+
+            fn visit_f64<E: de::Error>(self, _value: f64) -> Result<Self::Value, E> {
+                Ok(MaybeMessage(None))
+            }
+
+            fn visit_str<E: de::Error>(self, _value: &str) -> Result<Self::Value, E> {
+                Ok(MaybeMessage(None))
+            }
+
+            fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(MaybeMessage(None))
+            }
+
+            fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(MaybeMessage(None))
+            }
+
+            fn visit_seq<A: de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<de::IgnoredAny>()?.is_some() {}
+                Ok(MaybeMessage(None))
+            }
+
+            fn visit_map<A: de::MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut msg = RawMessage::default();
+                while let Some(key) = map.next_key::<std::borrow::Cow<'de, str>>()? {
+                    match key.as_ref() {
+                        "id" => msg.id = map.next_value()?,
+                        "model" => msg.model = map.next_value()?,
+                        "usage" => msg.usage = map.next_value()?,
+                        "content" => msg.content = map.next_value()?,
+                        _ => {
+                            let _ = map.next_value::<de::IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(MaybeMessage(Some(msg)))
+            }
+        }
+
+        deserializer.deserialize_any(Visitor)
+    }
+}
+
+#[derive(Deserialize)]
+struct RawLine {
+    #[serde(rename = "type", default)]
+    kind: MaybeStr,
+    #[serde(default)]
+    timestamp: MaybeStr,
+    #[serde(default)]
+    message: MaybeMessage,
+}
+
+/// Fast pre-filter that skips lines which cannot possibly match an assistant
+/// message (or a `tool_result` block when `want_tool_results` is true).
+///
+/// Any line containing `\u` falls through to the JSON parser so escaped type
+/// strings like `\u0061ssistant` are still decoded accurately.
+fn line_may_match(line: &str, want_tool_results: bool) -> bool {
+    if line.contains("\\u") || line.contains("assistant") {
+        return true;
+    }
+    want_tool_results && line.contains("tool_result")
+}
+
+/// Computes turn cost using a per-ingest cache of model pricing lookups.
+fn cached_cost_of_turn(
+    pricing_cache: &mut HashMap<String, Option<&'static ModelPricing>>,
+    model: &str,
+    input_tokens: u64,
+    output_tokens: u64,
+    cache_write_tokens: u64,
+    cache_read_tokens: u64,
+) -> f64 {
+    let entry = if let Some(cached) = pricing_cache.get(model) {
+        *cached
+    } else {
+        let resolved = pricing::lookup(model);
+        pricing_cache.insert(model.to_string(), resolved);
+        resolved
+    };
+    entry.map_or(0.0, |p| {
+        pricing::cost_with_pricing(
+            p,
+            input_tokens,
+            output_tokens,
+            cache_write_tokens,
+            cache_read_tokens,
+        )
+    })
+}
+
+/// Parses a JSONL line in one pass without building a `serde_json::Value` tree.
+fn parse_transcript_line(
+    line: &str,
+    project_hash: &str,
+    session_id: &str,
+    want_tool_results: bool,
+    pricing_cache: &mut HashMap<String, Option<&'static ModelPricing>>,
+) -> ParsedLine {
+    if !line_may_match(line, want_tool_results) {
+        return ParsedLine::Ignored;
+    }
+    let Ok(raw) = serde_json::from_str::<RawLine>(line) else {
+        return ParsedLine::Ignored;
+    };
+    match raw.kind.0.as_deref() {
+        Some("assistant") => {
+            let Some(msg) = raw.message.0 else {
+                return ParsedLine::Ignored;
+            };
+            let Some(message_id) = msg.id.0 else {
+                return ParsedLine::Ignored;
+            };
+            let Some(model) = msg.model.0 else {
+                return ParsedLine::Ignored;
+            };
+            let Some(usage) = msg.usage.0 else {
+                return ParsedLine::Ignored;
+            };
+            let PresentU64::Present(input_tokens) = usage.input else {
+                return ParsedLine::Ignored;
+            };
+            let PresentU64::Present(output_tokens) = usage.output else {
+                return ParsedLine::Ignored;
+            };
+            let cache_write_tokens = usage.cache_creation.0;
+            let cache_read_tokens = usage.cache_read.0;
+            let Some(timestamp_str) = raw.timestamp.0 else {
+                return ParsedLine::Ignored;
+            };
+            let Some(timestamp) = parse_timestamp(&timestamp_str) else {
+                return ParsedLine::Ignored;
+            };
+
+            let mut tool_names_vec: Vec<String> = Vec::new();
+            let mut bash_commands: Vec<String> = Vec::new();
+            let mut tool_use_ids: Vec<String> = Vec::new();
+
+            for block in msg.content.0 {
+                if block.kind.0.as_deref() != Some("tool_use") {
+                    continue;
+                }
+                if let Some(id) = block.id.0 {
+                    tool_use_ids.push(id);
+                }
+                if let Some(name) = block.name.0 {
+                    let command = (name == BASH_TOOL).then_some(block.input.0).flatten();
+                    tool_names_vec.push(stored_tool_name(&name, command.as_deref()));
                     if let Some(cmd) = command {
-                        bash_commands.push(cmd.to_string());
+                        bash_commands.push(cmd);
                     }
                 }
             }
+
+            let tool_refs: Vec<&str> = tool_names_vec
+                .iter()
+                .map(|name| base_tool_name(name))
+                .collect();
+            let bash_refs: Vec<&str> = bash_commands
+                .iter()
+                .map(std::string::String::as_str)
+                .collect();
+            let category = classifier::classify(&tool_refs, &bash_refs);
+
+            let cost_usd = cached_cost_of_turn(
+                pricing_cache,
+                &model,
+                input_tokens,
+                output_tokens,
+                cache_write_tokens,
+                cache_read_tokens,
+            );
+
+            let turn = CostTurn {
+                message_id,
+                project_hash: project_hash.to_string(),
+                session_id: session_id.to_string(),
+                model,
+                timestamp,
+                input_tokens,
+                output_tokens,
+                cache_write_tokens,
+                cache_read_tokens,
+                cost_usd,
+                category: category.as_str().to_string(),
+                tool_names: tool_names_vec.join(","),
+                agent: "claude".to_string(),
+                credits: None,
+            };
+            ParsedLine::Assistant {
+                turn: Box::new(turn),
+                tool_use_ids,
+            }
         }
+        Some("user") if want_tool_results => {
+            let Some(msg) = raw.message.0 else {
+                return ParsedLine::Ignored;
+            };
+            let mut out = Vec::new();
+            for block in msg.content.0 {
+                if block.kind.0.as_deref() != Some("tool_result") {
+                    continue;
+                }
+                let Some(id) = block.tool_use_id.0 else {
+                    continue;
+                };
+                let tokens = block.content.0;
+                if tokens > 0 {
+                    out.push((id, tokens));
+                }
+            }
+            if out.is_empty() {
+                ParsedLine::Ignored
+            } else {
+                ParsedLine::ToolResults(out)
+            }
+        }
+        _ => ParsedLine::Ignored,
     }
+}
 
-    // Classify on the tool names as the agent spelled them.
-    let tool_refs: Vec<&str> = tool_names_vec
-        .iter()
-        .map(|name| base_tool_name(name))
-        .collect();
-    let bash_refs: Vec<&str> = bash_commands
-        .iter()
-        .map(std::string::String::as_str)
-        .collect();
-    let category = classifier::classify(&tool_refs, &bash_refs);
-
-    // Compute cost
-    let cost_usd = pricing::cost_of_turn(
-        model,
-        input_tokens,
-        output_tokens,
-        cache_write_tokens,
-        cache_read_tokens,
-    );
-
-    let turn = CostTurn {
-        message_id: message_id.to_string(),
-        project_hash: project_hash.to_string(),
-        session_id: session_id.to_string(),
-        model: model.to_string(),
-        timestamp,
-        input_tokens,
-        output_tokens,
-        cache_write_tokens,
-        cache_read_tokens,
-        cost_usd,
-        category: category.as_str().to_string(),
-        tool_names: tool_names_vec.join(","),
-        agent: "claude".to_string(),
-        credits: None,
-    };
-    Some((turn, tool_use_ids))
+/// Parse a single JSONL line into a `CostTurn`, if it's an assistant message
+/// with usage data.
+#[cfg(test)]
+fn parse_line(line: &str, project_hash: &str, session_id: &str) -> Option<(CostTurn, Vec<String>)> {
+    let mut pricing_cache = HashMap::new();
+    match parse_transcript_line(line, project_hash, session_id, false, &mut pricing_cache) {
+        ParsedLine::Assistant { turn, tool_use_ids } => Some((*turn, tool_use_ids)),
+        ParsedLine::ToolResults(_) | ParsedLine::Ignored => None,
+    }
 }
 
 /// The tool results carried by one transcript line, as
@@ -238,51 +1090,12 @@ fn parse_line(line: &str, project_hash: &str, session_id: &str) -> Option<(CostT
 /// actually put into the conversation, which is the quantity a graph query
 /// could have served more cheaply. Content arrives either as a plain string or
 /// as a list of blocks, and both forms are measured.
+#[cfg(test)]
 fn parse_tool_results(line: &str) -> Vec<(String, u64)> {
-    let Ok(v) = serde_json::from_str::<Value>(line) else {
-        return Vec::new();
-    };
-    if v.get("type").and_then(|t| t.as_str()) != Some("user") {
-        return Vec::new();
-    }
-    let Some(blocks) = v
-        .get("message")
-        .and_then(|m| m.get("content"))
-        .and_then(|c| c.as_array())
-    else {
-        return Vec::new();
-    };
-
-    let mut out = Vec::new();
-    for block in blocks {
-        if block.get("type").and_then(|t| t.as_str()) != Some("tool_result") {
-            continue;
-        }
-        let Some(id) = block.get("tool_use_id").and_then(|i| i.as_str()) else {
-            continue;
-        };
-        let tokens = block.get("content").map_or(0, measure_result_content);
-        if tokens > 0 {
-            out.push((id.to_string(), tokens));
-        }
-    }
-    out
-}
-
-/// Estimated tokens of one `tool_result` block's content.
-fn measure_result_content(content: &Value) -> u64 {
-    match content {
-        Value::String(text) => u64::from(estimate_tokens(text)),
-        Value::Array(blocks) => blocks
-            .iter()
-            .map(|block| {
-                block
-                    .get("text")
-                    .and_then(|t| t.as_str())
-                    .map_or(0, |text| u64::from(estimate_tokens(text)))
-            })
-            .sum(),
-        _ => 0,
+    let mut pricing_cache = HashMap::new();
+    match parse_transcript_line(line, "", "", true, &mut pricing_cache) {
+        ParsedLine::ToolResults(results) => results,
+        ParsedLine::Assistant { .. } | ParsedLine::Ignored => Vec::new(),
     }
 }
 
@@ -389,56 +1202,189 @@ impl IngestStats {
     }
 }
 
-/// Ingest only Claude Code session files from `home`, skipping any Droid scan.
-///
-/// Shared by the Claude Stop hook (via [`ingest_claude_only`]) and the full
-/// coordinated ingest (via [`ingest_from_home`]).  Keeping this as a private
-/// helper avoids duplicating the offset-tracking loop.
-async fn ingest_claude_from_home(gdb: &GlobalDb, home: &Path) -> IngestStats {
+/// Discovered Claude JSONL file paired with its metadata snapshot.
+struct SessionFile {
+    path: PathBuf,
+    path_str: String,
+    mtime: u64,
+    len: u64,
+}
+
+/// Write backend used during Claude session ingestion.
+enum ClaudeBackend<'a> {
+    Batch(&'a ClaudeBatchStore),
+    GlobalDb(&'a GlobalDb),
+}
+
+/// Flush pending parsed files through `store`, updating totals only after commit.
+async fn flush_claude_batch(
+    store: &ClaudeBatchStore,
+    pending_batch: &mut Vec<PendingFile>,
+    pending_turns: &mut usize,
+    total_inserted: &mut u64,
+    total_cost: &mut f64,
+    total_tokens: &mut u64,
+    had_errors: &mut bool,
+) {
+    if pending_batch.is_empty() {
+        return;
+    }
+    match store.commit_batch(pending_batch).await {
+        Ok(stats) => {
+            *total_inserted += stats.inserted;
+            *total_cost += stats.cost_usd;
+            *total_tokens += stats.tokens_consumed;
+        }
+        Err(error) => {
+            eprintln!("[tokensave] failed to commit Claude accounting batch: {error}");
+            *had_errors = true;
+        }
+    }
+    pending_batch.clear();
+    *pending_turns = 0;
+}
+
+/// Persists a single completed file through the per-row `GlobalDb` API fallback.
+async fn write_file_via_global_db(
+    gdb: &GlobalDb,
+    file: PendingFile,
+    total_inserted: &mut u64,
+    total_cost: &mut f64,
+    total_tokens: &mut u64,
+) {
+    for turn in &file.turns {
+        let turn_cost = turn.cost_usd;
+        let turn_tokens = turn.input_tokens + turn.output_tokens;
+        if gdb.insert_turn(turn).await {
+            *total_inserted += 1;
+            *total_cost += turn_cost;
+            *total_tokens += turn_tokens;
+        }
+    }
+    for (message_id, tokens) in &file.tool_result_deltas {
+        if *tokens > 0 {
+            gdb.add_tool_result_tokens(message_id, *tokens).await;
+        }
+    }
+    gdb.set_parse_offset(&file.path_str, file.complete_offset, file.mtime)
+        .await;
+}
+
+/// Collect metadata once per discovered JSONL file, optionally newest-first.
+fn collect_session_files_with_meta(
+    home: &Path,
+    newest_first: bool,
+) -> (Vec<SessionFile>, u64, bool) {
     let (files, mut had_errors) = find_session_files(home);
-    let claude_sessions = files.len() as u64;
-
-    let mut total_inserted = 0u64;
-    let mut total_cost = 0.0f64;
-    let mut total_tokens = 0u64;
-
-    for file_path in &files {
-        let path_str = file_path.to_string_lossy().to_string();
-
-        let Ok(meta) = fs::metadata(file_path) else {
+    let total_sessions = files.len() as u64;
+    let mut session_files = Vec::with_capacity(files.len());
+    for file_path in files {
+        let Ok(meta) = fs::metadata(&file_path) else {
             had_errors = true;
             continue;
         };
         let mtime = meta
             .modified()
             .ok()
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
             .map_or(0, |d| d.as_secs());
+        let path_str = file_path.to_string_lossy().into_owned();
+        session_files.push(SessionFile {
+            path: file_path,
+            path_str,
+            mtime,
+            len: meta.len(),
+        });
+    }
+    if newest_first {
+        session_files.sort_by(|a, b| {
+            Reverse(a.mtime)
+                .cmp(&Reverse(b.mtime))
+                .then_with(|| a.path.cmp(&b.path))
+        });
+    }
+    (session_files, total_sessions, had_errors)
+}
 
-        let (prev_offset, prev_mtime) = gdb.get_parse_offset(&path_str).await.unwrap_or((0, 0));
+/// Ingest only Claude Code session files from `home`, skipping any Droid scan.
+///
+/// When `budget` is `Some`, files are ordered newest-first so the active session
+/// is ingested immediately, and scanning pauses cleanly at a newline boundary
+/// once the wall-clock deadline elapses after making forward progress.
+async fn ingest_claude_with_backend(
+    backend: ClaudeBackend<'_>,
+    home: &Path,
+    budget: Option<Duration>,
+) -> IngestStats {
+    let newest_first = budget.is_some();
+    let deadline = budget.map(|limit| Instant::now() + limit);
+    let (session_files, claude_sessions, mut had_errors) =
+        collect_session_files_with_meta(home, newest_first);
+
+    let preloaded_offsets = match backend {
+        ClaudeBackend::Batch(store) => {
+            let discovered: HashSet<&str> = session_files
+                .iter()
+                .map(|file| file.path_str.as_str())
+                .collect();
+            match store.load_offsets(&discovered).await {
+                Ok(offsets) => Some(offsets),
+                Err(error) => {
+                    eprintln!("[tokensave] failed to read Claude parse offsets: {error}");
+                    had_errors = true;
+                    Some(HashMap::new())
+                }
+            }
+        }
+        ClaudeBackend::GlobalDb(_) => None,
+    };
+
+    let mut total_inserted = 0u64;
+    let mut total_cost = 0.0f64;
+    let mut total_tokens = 0u64;
+    let mut pricing_cache: HashMap<String, Option<&'static ModelPricing>> = HashMap::new();
+    let mut pending_batch: Vec<PendingFile> = Vec::new();
+    let mut pending_turns = 0usize;
+    let mut line = Vec::new();
+    let mut made_progress = false;
+    let mut deferred = false;
+
+    for file in &session_files {
+        if deadline.is_some_and(|limit| Instant::now() >= limit) && made_progress {
+            deferred = true;
+            break;
+        }
+
+        let prev_entry = match (&backend, &preloaded_offsets) {
+            (_, Some(offsets)) => offsets.get(file.path_str.as_str()).copied(),
+            (ClaudeBackend::GlobalDb(gdb), None) => gdb.get_parse_offset(&file.path_str).await,
+            (ClaudeBackend::Batch(_), None) => None,
+        };
+        let has_prev_offset = prev_entry.is_some();
+        let (prev_offset, prev_mtime) = prev_entry.unwrap_or((0, 0));
 
         // mtimes have one-second granularity: an append landing in the same
         // second as the previous ingest does not change the stored mtime, so
         // also require that the file has not grown past the stored offset.
         // Without the length check that final second's records would be
         // skipped forever.
-        if mtime == prev_mtime && prev_offset > 0 && meta.len() <= prev_offset {
+        if file.mtime == prev_mtime && prev_offset > 0 && file.len <= prev_offset {
             continue;
         }
 
-        let seek_to = if mtime == prev_mtime || (prev_mtime > 0 && mtime > prev_mtime) {
+        let seek_to = if file.mtime == prev_mtime || (prev_mtime > 0 && file.mtime > prev_mtime) {
             prev_offset
         } else {
             0
         };
 
-        let (project_hash, session_id) = extract_path_parts(file_path);
+        let (project_hash, session_id) = extract_path_parts(&file.path);
 
-        let Ok(f) = fs::File::open(file_path) else {
+        let Ok(handle) = fs::File::open(&file.path) else {
             had_errors = true;
             continue;
         };
-        let mut reader = BufReader::new(f);
+        let mut reader = BufReader::with_capacity(CLAUDE_READ_BUFFER_BYTES, handle);
 
         if seek_to > 0 && reader.seek(SeekFrom::Start(seek_to)).is_err() {
             had_errors = true;
@@ -449,10 +1395,10 @@ async fn ingest_claude_from_home(gdb: &GlobalDb, home: &Path) -> IngestStats {
         // later line can be attributed back (#474). Per session file, and
         // entries are removed as they are consumed, so it holds only the calls
         // still awaiting a result.
-        let mut issuing_turn: std::collections::HashMap<String, String> =
-            std::collections::HashMap::new();
+        let mut issuing_turn: HashMap<String, String> = HashMap::new();
+        let mut turns: Vec<CostTurn> = Vec::new();
+        let mut tool_result_deltas: HashMap<String, u64> = HashMap::new();
 
-        let mut line = Vec::new();
         let mut current_offset = seek_to;
         // Offset of the last record that ended in a newline. An unterminated
         // tail is a record still being appended: the stored offset stops
@@ -460,6 +1406,7 @@ async fn ingest_claude_from_home(gdb: &GlobalDb, home: &Path) -> IngestStats {
         // consuming the fragment and losing the record forever.
         let mut complete_offset = seek_to;
         let mut read_failed = false;
+        let mut lines_since_check = 0usize;
 
         loop {
             line.clear();
@@ -476,52 +1423,129 @@ async fn ingest_claude_from_home(gdb: &GlobalDb, home: &Path) -> IngestStats {
                     if complete {
                         complete_offset = current_offset;
                     }
-                    let Ok(trimmed) = std::str::from_utf8(&line).map(str::trim) else {
-                        had_errors |= complete;
-                        continue;
-                    };
-                    if trimmed.is_empty() {
-                        continue;
-                    }
-                    if let Some((turn, tool_use_ids)) =
-                        parse_line(trimmed, &project_hash, &session_id)
-                    {
-                        let turn_cost = turn.cost_usd;
-                        let turn_tokens = turn.input_tokens + turn.output_tokens;
-                        // Remember which turn issued each tool call, so the
-                        // result blocks in a later user message can be sized
-                        // and added back to it (#474).
-                        for id in tool_use_ids {
-                            issuing_turn.insert(id, turn.message_id.clone());
-                        }
-                        if gdb.insert_turn(&turn).await {
-                            total_inserted += 1;
-                            total_cost += turn_cost;
-                            total_tokens += turn_tokens;
+                    if let Ok(trimmed) = std::str::from_utf8(&line).map(str::trim) {
+                        if !trimmed.is_empty() {
+                            match parse_transcript_line(
+                                trimmed,
+                                &project_hash,
+                                &session_id,
+                                !issuing_turn.is_empty(),
+                                &mut pricing_cache,
+                            ) {
+                                ParsedLine::Assistant { turn, tool_use_ids } => {
+                                    // Remember which turn issued each tool call, so the
+                                    // result blocks in a later user message can be sized
+                                    // and added back to it (#474).
+                                    for id in tool_use_ids {
+                                        issuing_turn.insert(id, turn.message_id.clone());
+                                    }
+                                    turns.push(*turn);
+                                }
+                                ParsedLine::ToolResults(results) => {
+                                    for (tool_use_id, tokens) in results {
+                                        // An id with no remembered turn is what a resumed
+                                        // parse sees when the assistant line fell before
+                                        // the stored offset; there is nothing to add it to.
+                                        if let Some(message_id) = issuing_turn.remove(&tool_use_id)
+                                        {
+                                            *tool_result_deltas.entry(message_id).or_insert(0) +=
+                                                tokens;
+                                        }
+                                    }
+                                }
+                                ParsedLine::Ignored => {}
+                            }
                         }
                     } else {
-                        for (tool_use_id, tokens) in parse_tool_results(trimmed) {
-                            // An id with no remembered turn is what a resumed
-                            // parse sees when the assistant line fell before
-                            // the stored offset; there is nothing to add it to.
-                            if let Some(message_id) = issuing_turn.remove(&tool_use_id) {
-                                gdb.add_tool_result_tokens(&message_id, tokens).await;
-                            }
+                        had_errors |= complete;
+                    }
+
+                    lines_since_check += 1;
+                    if lines_since_check >= CLAUDE_BUDGET_CHECK_LINES {
+                        lines_since_check = 0;
+                        if deadline.is_some_and(|limit| Instant::now() >= limit)
+                            && complete_offset > seek_to
+                        {
+                            deferred = true;
+                            break;
                         }
                     }
                 }
             }
         }
 
-        if !read_failed {
-            gdb.set_parse_offset(&path_str, complete_offset, mtime)
-                .await;
+        if read_failed {
+            continue;
+        }
+
+        if complete_offset > seek_to || !turns.is_empty() || file.mtime != prev_mtime {
+            made_progress = true;
+        }
+
+        let file_changed = !has_prev_offset
+            || file.mtime != prev_mtime
+            || complete_offset != prev_offset
+            || !turns.is_empty()
+            || !tool_result_deltas.is_empty();
+        if file_changed {
+            let pending = PendingFile {
+                path_str: file.path_str.clone(),
+                complete_offset,
+                mtime: file.mtime,
+                turns,
+                tool_result_deltas,
+            };
+            match backend {
+                ClaudeBackend::Batch(store) => {
+                    pending_turns += pending.turns.len();
+                    pending_batch.push(pending);
+                    if pending_turns >= CLAUDE_TX_BATCH_TURNS {
+                        flush_claude_batch(
+                            store,
+                            &mut pending_batch,
+                            &mut pending_turns,
+                            &mut total_inserted,
+                            &mut total_cost,
+                            &mut total_tokens,
+                            &mut had_errors,
+                        )
+                        .await;
+                    }
+                }
+                ClaudeBackend::GlobalDb(gdb) => {
+                    write_file_via_global_db(
+                        gdb,
+                        pending,
+                        &mut total_inserted,
+                        &mut total_cost,
+                        &mut total_tokens,
+                    )
+                    .await;
+                }
+            }
+        }
+
+        if deferred {
+            break;
         }
     }
 
-    let claude_state = if had_errors {
+    if let ClaudeBackend::Batch(store) = backend {
+        flush_claude_batch(
+            store,
+            &mut pending_batch,
+            &mut pending_turns,
+            &mut total_inserted,
+            &mut total_cost,
+            &mut total_tokens,
+            &mut had_errors,
+        )
+        .await;
+    }
+
+    let claude_state = if had_errors || deferred {
         CoverageState::Partial
-    } else if files.is_empty() {
+    } else if claude_sessions == 0 {
         CoverageState::Absent
     } else {
         CoverageState::Complete
@@ -540,10 +1564,63 @@ async fn ingest_claude_from_home(gdb: &GlobalDb, home: &Path) -> IngestStats {
     }
 }
 
+/// Ingest only Claude Code session files from `home`, skipping any Droid scan.
+///
+/// Shared by the Claude Stop hook and the full coordinated ingest. Keeping this
+/// as a helper avoids duplicating the offset-tracking loop.
+async fn ingest_claude_from_home(gdb: &GlobalDb, home: &Path) -> IngestStats {
+    ingest_claude_with_backend(ClaudeBackend::GlobalDb(gdb), home, None).await
+}
+
+/// Ingest Claude Code session files from `home` into `db_path` using batched
+/// transactions, bounded to `budget` when called from the Stop hook.
+async fn ingest_claude_from_home_at(
+    db_path: &Path,
+    home: &Path,
+    budget: Option<Duration>,
+) -> IngestStats {
+    let store = match ClaudeBatchStore::open(db_path).await {
+        Ok(store) => store,
+        Err(error) => {
+            eprintln!("[tokensave] {error}");
+            return IngestStats {
+                turns_inserted: 0,
+                turns_updated: 0,
+                cost_usd: 0.0,
+                tokens_consumed: 0,
+                coverage: vec![SourceCoverage {
+                    agent: "claude",
+                    state: CoverageState::Partial,
+                    sessions: 0,
+                }],
+            };
+        }
+    };
+    ingest_claude_with_backend(ClaudeBackend::Batch(&store), home, budget).await
+}
+
 /// Ingest Claude, Droid, Copilot and Pi sessions from `home`.
 pub(crate) async fn ingest_from_home(gdb: &GlobalDb, home: &Path) -> IngestStats {
-    let mut stats = ingest_claude_from_home(gdb, home).await;
+    let claude = ingest_claude_from_home(gdb, home).await;
+    ingest_non_claude_from_home(gdb, home, claude).await
+}
 
+/// Ingest all session sources from `home`, using batched transactions at `db_path`
+/// for the Claude scan without truncating historical sessions.
+pub(crate) async fn ingest_from_home_at(
+    gdb: &GlobalDb,
+    db_path: &Path,
+    home: &Path,
+) -> IngestStats {
+    let claude = ingest_claude_from_home_at(db_path, home, None).await;
+    ingest_non_claude_from_home(gdb, home, claude).await
+}
+
+async fn ingest_non_claude_from_home(
+    gdb: &GlobalDb,
+    home: &Path,
+    mut stats: IngestStats,
+) -> IngestStats {
     // Droid ingestion from ~/.factory/sessions
     let droid_root = home.join(".factory").join("sessions");
     let droid = crate::accounting::droid::ingest_dir(gdb, &droid_root).await;
@@ -614,7 +1691,21 @@ pub async fn ingest_claude_only(gdb: &GlobalDb) -> IngestStats {
     let Some(home) = crate::agents::home_dir() else {
         return IngestStats::empty();
     };
-    ingest_claude_from_home(gdb, &home).await
+    ingest_claude_with_backend(
+        ClaudeBackend::GlobalDb(gdb),
+        &home,
+        Some(CLAUDE_HOOK_STOP_BUDGET),
+    )
+    .await
+}
+
+/// Ingest Claude Code session files for `tokensave hook-stop` using batched
+/// transactions and a bounded wall-clock budget, newest sessions first.
+pub(crate) async fn ingest_claude_hook_stop(db_path: &Path) -> IngestStats {
+    let Some(home) = crate::agents::home_dir() else {
+        return IngestStats::empty();
+    };
+    ingest_claude_from_home_at(db_path, &home, Some(CLAUDE_HOOK_STOP_BUDGET)).await
 }
 
 /// Ingest only Pi session files, skipping the Claude and Droid scans.
@@ -653,6 +1744,15 @@ pub async fn ingest(gdb: &GlobalDb) -> IngestStats {
         return IngestStats::empty();
     };
     ingest_from_home(gdb, &home).await
+}
+
+/// Like [`ingest`], but writes Claude Code turns through batched transactions
+/// at `db_path` (which must already have been opened/migrated via `GlobalDb`).
+pub async fn ingest_at(gdb: &GlobalDb, db_path: &Path) -> IngestStats {
+    let Some(home) = crate::agents::home_dir() else {
+        return IngestStats::empty();
+    };
+    ingest_from_home_at(gdb, db_path, &home).await
 }
 
 #[cfg(test)]
@@ -954,5 +2054,208 @@ mod tests {
 
         assert!(parse_tool_results("not json").is_empty());
         assert!(parse_tool_results("{}").is_empty());
+    }
+
+    #[test]
+    fn parser_handles_escapes_null_usage_and_non_object_blocks() {
+        let escaped = r#"{"type":"\u0061ssistant","timestamp":"2026-04-14T10:00:00Z","message":{"id":"msg_esc","model":"claude-sonnet-4","usage":{"input_tokens":null,"output_tokens":5},"content":[42,{"type":"tool_use","id":"toolu_b","name":"Bash","input":{"\u0063ommand":"cargo test"}}]}}"#;
+        let (turn, ids) = parse_line(escaped, "proj", "sess").unwrap();
+        assert_eq!(turn.message_id, "msg_esc");
+        assert_eq!(turn.input_tokens, 0);
+        assert_eq!(turn.output_tokens, 5);
+        assert_eq!(turn.tool_names, "Bash");
+        assert_eq!(ids, ["toolu_b"]);
+
+        let missing_input = r#"{"type":"assistant","timestamp":"2026-04-14T10:00:00Z","message":{"id":"msg_miss","model":"claude-sonnet-4","usage":{"output_tokens":5}}}"#;
+        assert!(parse_line(missing_input, "proj", "sess").is_none());
+
+        let weird_user = r#"{"type":"user","timestamp":123,"message":{"content":[99,{"type":"tool_result","tool_use_id":"toolu_ok","content":[{"text":42},{"text":"01234567"}]}]}}"#;
+        assert_eq!(
+            parse_tool_results(weird_user),
+            [("toolu_ok".to_string(), 2)]
+        );
+    }
+
+    #[tokio::test]
+    async fn batched_ingest_handles_partial_tail_append_and_streaming_duplicates() {
+        let home = TempDir::new().unwrap();
+        let db = TempDir::new().unwrap();
+        let db_path = db.path().join(".tokensave").join("global.db");
+        std::fs::create_dir_all(db_path.parent().unwrap()).unwrap();
+        let gdb = GlobalDb::open_at(&db_path).await.unwrap();
+        let dir = home.path().join(".claude").join("projects").join("repo");
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("session.jsonl");
+
+        // Two streaming assistant lines sharing `msg_dup` plus a user message
+        // carrying results for both tool calls, followed by an incomplete tail.
+        let part1 = r#"{"type":"assistant","timestamp":"2026-04-14T10:00:00Z","message":{"id":"msg_dup","model":"claude-sonnet-4","usage":{"input_tokens":10,"output_tokens":20},"content":[{"type":"tool_use","id":"t1","name":"Read","input":{}}]}}"#;
+        let part2 = r#"{"type":"assistant","timestamp":"2026-04-14T10:00:01Z","message":{"id":"msg_dup","model":"claude-sonnet-4","usage":{"input_tokens":10,"output_tokens":20},"content":[{"type":"tool_use","id":"t2","name":"Grep","input":{}}]}}"#;
+        let result = r#"{"type":"user","timestamp":"2026-04-14T10:00:02Z","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"01234567890123456789"},{"type":"tool_result","tool_use_id":"t2","content":"012345678901"}]}}"#;
+        let tail = r#"{"type":"assistant","timestamp":"2026-04-14T10:00:03Z","message":{"id":"msg_tail","model":"claude-sonnet-4","usage":{"input_tokens":7,"output_tokens":3},"content":[]}}"#;
+        let split = tail.len() / 2;
+        fs::write(
+            &file,
+            format!("{part1}\n{part2}\n{result}\n{}", &tail[..split]),
+        )
+        .unwrap();
+        let mtime = file.metadata().unwrap().modified().unwrap();
+
+        let first = ingest_claude_from_home_at(&db_path, home.path(), None).await;
+        assert_eq!(first.turns_inserted, 1);
+        assert_eq!(first.coverage[0].state, CoverageState::Complete);
+        assert_eq!(gdb.nav_turns_since(0).await, [("Read".to_string(), 8)]);
+
+        // Completing the tail with the same mtime ingests only the new turn.
+        fs::write(&file, format!("{part1}\n{part2}\n{result}\n{tail}\n")).unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&file)
+            .unwrap()
+            .set_modified(mtime)
+            .unwrap();
+        let second = ingest_claude_from_home_at(&db_path, home.path(), None).await;
+        assert_eq!(second.turns_inserted, 1);
+        assert_eq!(gdb.total_tokens_since(0).await, Some(40));
+
+        // Re-running with nothing new inserts zero duplicates.
+        let third = ingest_claude_from_home_at(&db_path, home.path(), None).await;
+        assert_eq!(third.turns_inserted, 0);
+        assert_eq!(gdb.total_tokens_since(0).await, Some(40));
+    }
+
+    #[tokio::test]
+    async fn budgeted_ingest_prioritizes_newest_and_catches_up_without_duplicates() {
+        let home = TempDir::new().unwrap();
+        let db = TempDir::new().unwrap();
+        let db_path = db.path().join(".tokensave").join("global.db");
+        std::fs::create_dir_all(db_path.parent().unwrap()).unwrap();
+        let gdb = GlobalDb::open_at(&db_path).await.unwrap();
+        let dir = home.path().join(".claude").join("projects").join("repo");
+        fs::create_dir_all(&dir).unwrap();
+
+        // Name the newest file alphabetically last to verify mtime ordering.
+        let files = [
+            ("a_oldest.jsonl", 1_700_000_010u64, "msg_old"),
+            ("m_middle.jsonl", 1_700_000_020u64, "msg_mid"),
+            ("z_newest.jsonl", 1_700_000_030u64, "msg_new"),
+        ];
+        for (name, mtime_secs, msg_id) in files {
+            let path = dir.join(name);
+            let line = format!(
+                r#"{{"type":"assistant","timestamp":"2026-04-14T10:00:00Z","message":{{"id":"{msg_id}","model":"claude-sonnet-4","usage":{{"input_tokens":11,"output_tokens":7}},"content":[]}}}}"#
+            );
+            fs::write(&path, format!("{line}\n")).unwrap();
+            let modified = UNIX_EPOCH + Duration::from_secs(mtime_secs);
+            fs::File::options()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_modified(modified)
+                .unwrap();
+        }
+
+        let first = ingest_claude_from_home_at(&db_path, home.path(), Some(Duration::ZERO)).await;
+        assert_eq!(first.turns_inserted, 1);
+        assert_eq!(first.coverage[0].state, CoverageState::Partial);
+        let newest_path = dir.join("z_newest.jsonl");
+        let oldest_path = dir.join("a_oldest.jsonl");
+        assert!(gdb
+            .get_parse_offset(newest_path.to_str().unwrap())
+            .await
+            .is_some());
+        assert!(gdb
+            .get_parse_offset(oldest_path.to_str().unwrap())
+            .await
+            .is_none());
+
+        let second = ingest_claude_from_home_at(&db_path, home.path(), Some(Duration::ZERO)).await;
+        assert_eq!(second.turns_inserted, 1);
+        assert_eq!(second.coverage[0].state, CoverageState::Partial);
+
+        let third = ingest_claude_from_home_at(&db_path, home.path(), Some(Duration::ZERO)).await;
+        assert_eq!(third.turns_inserted, 1);
+        assert_eq!(third.coverage[0].state, CoverageState::Complete);
+        assert_eq!(gdb.total_tokens_since(0).await, Some(54));
+
+        let fourth = ingest_claude_from_home_at(&db_path, home.path(), Some(Duration::ZERO)).await;
+        assert_eq!(fourth.turns_inserted, 0);
+        assert_eq!(fourth.coverage[0].state, CoverageState::Complete);
+        assert_eq!(gdb.total_tokens_since(0).await, Some(54));
+    }
+
+    #[tokio::test]
+    async fn budgeted_ingest_pauses_mid_file_on_newline_and_resumes_cleanly() {
+        use std::fmt::Write as _;
+
+        let home = TempDir::new().unwrap();
+        let db = TempDir::new().unwrap();
+        let db_path = db.path().join(".tokensave").join("global.db");
+        std::fs::create_dir_all(db_path.parent().unwrap()).unwrap();
+        let gdb = GlobalDb::open_at(&db_path).await.unwrap();
+        let dir = home.path().join(".claude").join("projects").join("repo");
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("large.jsonl");
+
+        let total_lines = CLAUDE_BUDGET_CHECK_LINES + 50;
+        let mut content = String::new();
+        for idx in 0..total_lines {
+            let _ = writeln!(
+                content,
+                r#"{{"type":"assistant","timestamp":"2026-04-14T10:00:00Z","message":{{"id":"msg_{idx}","model":"claude-sonnet-4","usage":{{"input_tokens":5,"output_tokens":3}},"content":[]}}}}"#
+            );
+        }
+        fs::write(&file, &content).unwrap();
+
+        let first = ingest_claude_from_home_at(&db_path, home.path(), Some(Duration::ZERO)).await;
+        assert_eq!(first.turns_inserted, CLAUDE_BUDGET_CHECK_LINES as u64);
+        assert_eq!(first.coverage[0].state, CoverageState::Partial);
+
+        let second = ingest_claude_from_home_at(&db_path, home.path(), Some(Duration::ZERO)).await;
+        assert_eq!(second.turns_inserted, 50);
+        assert_eq!(second.coverage[0].state, CoverageState::Complete);
+        assert_eq!(
+            gdb.total_tokens_since(0).await,
+            Some((total_lines * 8) as u64)
+        );
+    }
+
+    #[tokio::test]
+    async fn batched_ingest_matches_exact_counts_for_300_sessions_60000_answers() {
+        use std::fmt::Write as _;
+
+        let home = TempDir::new().unwrap();
+        let db = TempDir::new().unwrap();
+        let db_path = db.path().join(".tokensave").join("global.db");
+        std::fs::create_dir_all(db_path.parent().unwrap()).unwrap();
+        let gdb = GlobalDb::open_at(&db_path).await.unwrap();
+        let projects_dir = home.path().join(".claude").join("projects");
+
+        for proj in 0..10u64 {
+            let pdir = projects_dir.join(format!("proj-{proj:02}"));
+            fs::create_dir_all(&pdir).unwrap();
+            for sess in 0..30u64 {
+                let mut payload = String::with_capacity(200 * 140);
+                for answer in 0..200u64 {
+                    let id = (proj * 30 + sess) * 200 + answer;
+                    let _ = writeln!(
+                        payload,
+                        r#"{{"type":"assistant","timestamp":"2026-04-14T10:00:00Z","message":{{"id":"msg_{id}","model":"claude-sonnet-4","usage":{{"input_tokens":10,"output_tokens":5}},"content":[]}}}}"#
+                    );
+                }
+                fs::write(pdir.join(format!("sess-{sess:02}.jsonl")), payload).unwrap();
+            }
+        }
+
+        let first = ingest_claude_from_home_at(&db_path, home.path(), None).await;
+        assert_eq!(first.turns_inserted, 60_000);
+        assert_eq!(first.coverage[0].state, CoverageState::Complete);
+        assert_eq!(first.coverage[0].sessions, 300);
+        assert_eq!(gdb.total_tokens_since(0).await, Some(900_000));
+
+        let second = ingest_claude_from_home_at(&db_path, home.path(), None).await;
+        assert_eq!(second.turns_inserted, 0);
+        assert_eq!(second.coverage[0].state, CoverageState::Complete);
+        assert_eq!(gdb.total_tokens_since(0).await, Some(900_000));
     }
 }

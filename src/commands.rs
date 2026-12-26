@@ -1365,7 +1365,11 @@ fn print_discover_exclusions(report: &tokensave::accounting::DiscoverReport) {
 pub async fn handle_discover(since: &str, json_output: bool) -> tokensave::errors::Result<()> {
     use tokensave::accounting::discover;
 
-    let gdb = match tokensave::global_db::GlobalDb::open().await {
+    let Some(db_path) = tokensave::global_db::global_db_path() else {
+        eprintln!("Could not open the global database (~/.tokensave/global.db).");
+        return Ok(());
+    };
+    let gdb = match tokensave::global_db::GlobalDb::open_at(&db_path).await {
         Some(db) => db,
         None => {
             eprintln!("Could not open the global database (~/.tokensave/global.db).");
@@ -1374,7 +1378,7 @@ pub async fn handle_discover(since: &str, json_output: bool) -> tokensave::error
     };
 
     // Ingest new session data before querying, same as `tokensave cost`.
-    let ingest_stats = tokensave::accounting::parser::ingest(&gdb).await;
+    let ingest_stats = tokensave::accounting::parser::ingest_at(&gdb, &db_path).await;
     if ingest_stats.turns_inserted > 0 {
         eprintln!(
             "Ingested {} new turns from Claude Code sessions.",

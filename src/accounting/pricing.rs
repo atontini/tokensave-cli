@@ -322,6 +322,21 @@ fn lookup_in_table<'a>(
     best.map(|(_, p)| p)
 }
 
+/// Compute the dollar cost of a single turn using a resolved pricing entry.
+pub(super) fn cost_with_pricing(
+    pricing: &ModelPricing,
+    input_tokens: u64,
+    output_tokens: u64,
+    cache_write_tokens: u64,
+    cache_read_tokens: u64,
+) -> f64 {
+    let mtok = 1_000_000.0;
+    (input_tokens as f64 / mtok) * pricing.input_per_mtok
+        + (output_tokens as f64 / mtok) * pricing.output_per_mtok
+        + (cache_write_tokens as f64 / mtok) * pricing.cache_write_per_mtok
+        + (cache_read_tokens as f64 / mtok) * pricing.cache_read_per_mtok
+}
+
 /// Compute the dollar cost of a single turn.
 pub fn cost_of_turn(
     model: &str,
@@ -333,11 +348,13 @@ pub fn cost_of_turn(
     let Some(p) = lookup(model) else {
         return 0.0;
     };
-    let mtok = 1_000_000.0;
-    (input_tokens as f64 / mtok) * p.input_per_mtok
-        + (output_tokens as f64 / mtok) * p.output_per_mtok
-        + (cache_write_tokens as f64 / mtok) * p.cache_write_per_mtok
-        + (cache_read_tokens as f64 / mtok) * p.cache_read_per_mtok
+    cost_with_pricing(
+        p,
+        input_tokens,
+        output_tokens,
+        cache_write_tokens,
+        cache_read_tokens,
+    )
 }
 
 /// Fetch fresh pricing from `LiteLLM` and save to the cache file.

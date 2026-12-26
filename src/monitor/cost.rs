@@ -224,18 +224,21 @@ pub fn cost_panel_lines(cache: &CostCache) -> Vec<String> {
 pub(super) async fn collect_cost() -> CostCache {
     let mut cache = CostCache::new();
     if let Some(home) = crate::agents::home_dir() {
-        if let Some(db) = crate::global_db::GlobalDb::open().await {
-            let now_epoch = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_secs();
-            refresh_cost_cache_from_home(&mut cache, &db, &home, now_epoch).await;
+        if let Some(db_path) = crate::global_db::global_db_path() {
+            if let Some(db) = crate::global_db::GlobalDb::open_at(&db_path).await {
+                let now_epoch = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_secs();
+                refresh_cost_cache_from_home_at(&mut cache, &db, &db_path, &home, now_epoch).await;
+            }
         }
     }
     cache.last_refresh = Instant::now();
     cache
 }
 
+#[cfg(test)]
 pub(super) async fn refresh_cost_cache_from_home(
     cache: &mut CostCache,
     gdb: &crate::global_db::GlobalDb,
@@ -243,7 +246,26 @@ pub(super) async fn refresh_cost_cache_from_home(
     now_epoch: u64,
 ) {
     let stats = crate::accounting::parser::ingest_from_home(gdb, home).await;
+    update_cost_cache(cache, gdb, stats, now_epoch).await;
+}
 
+async fn refresh_cost_cache_from_home_at(
+    cache: &mut CostCache,
+    gdb: &crate::global_db::GlobalDb,
+    db_path: &Path,
+    home: &Path,
+    now_epoch: u64,
+) {
+    let stats = crate::accounting::parser::ingest_from_home_at(gdb, db_path, home).await;
+    update_cost_cache(cache, gdb, stats, now_epoch).await;
+}
+
+async fn update_cost_cache(
+    cache: &mut CostCache,
+    gdb: &crate::global_db::GlobalDb,
+    stats: crate::accounting::IngestStats,
+    now_epoch: u64,
+) {
     cache.droid_state = stats
         .coverage
         .iter()

@@ -9,6 +9,7 @@
 mod antigravity;
 mod augment;
 pub mod classifier;
+mod claude_store;
 mod codex;
 pub mod constants;
 mod copilot;

@@ -1495,7 +1495,12 @@ async fn run(cli: Cli) -> tokensave::errors::Result<()> {
                 });
                 // Ingest new session data so cost info is up-to-date.
                 let (droid_present, augment_present) = if let Some(ref db) = gdb {
-                    let stats = tokensave::accounting::parser::ingest(db).await;
+                    let stats = match tokensave::global_db::global_db_path() {
+                        Some(db_path) => {
+                            tokensave::accounting::parser::ingest_at(db, &db_path).await
+                        }
+                        None => tokensave::accounting::parser::ingest(db).await,
+                    };
                     let source_present = |agent| {
                         stats.coverage.iter().any(|coverage| {
                             coverage.agent == agent
@@ -2207,7 +2212,11 @@ async fn run(cli: Cli) -> tokensave::errors::Result<()> {
             // Refresh LiteLLM pricing if cache is older than 24h
             tokensave::accounting::pricing::refresh_if_stale();
 
-            let gdb = match tokensave::global_db::GlobalDb::open().await {
+            let Some(db_path) = tokensave::global_db::global_db_path() else {
+                eprintln!("Could not open global database.");
+                process::exit(1);
+            };
+            let gdb = match tokensave::global_db::GlobalDb::open_at(&db_path).await {
                 Some(db) => db,
                 None => {
                     eprintln!("Could not open global database.");
@@ -2216,7 +2225,7 @@ async fn run(cli: Cli) -> tokensave::errors::Result<()> {
             };
 
             // Ingest new session data before querying
-            let ingest_stats = tokensave::accounting::parser::ingest(&gdb).await;
+            let ingest_stats = tokensave::accounting::parser::ingest_at(&gdb, &db_path).await;
             let changed = ingest_stats.turns_inserted + ingest_stats.turns_updated;
             if changed > 0 {
                 eprintln!("Ingested or refreshed {} local accounting rows.", changed);

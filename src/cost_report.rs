@@ -311,7 +311,7 @@ pub(crate) async fn collect(range: &str) -> Result<CostReport> {
     let gdb = GlobalDb::open_at(&path)
         .await
         .ok_or_else(|| unavailable("could not open global.db"))?;
-    let ingest_stats = crate::accounting::parser::ingest_from_home(&gdb, &home).await;
+    let ingest_stats = crate::accounting::parser::ingest_from_home_at(&gdb, &path, &home).await;
     let droid_present = source_present(&ingest_stats.coverage, "droid");
     let copilot_present = source_present(&ingest_stats.coverage, "copilot");
     let augment_present = source_present(&ingest_stats.coverage, "augment");

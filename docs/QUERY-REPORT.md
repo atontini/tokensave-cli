@@ -14056,3 +14056,47 @@ BEGIN
 ```
 
 Runs in [`src/explore_report.rs`](../src/explore_report.rs) on the read-only connection of an open index, so that every query of one report sees the same committed graph. It binds no parameters, never writes, and ends when the connection closes.
+
+### Batched Claude accounting store (`src/accounting/claude_store.rs`)
+
+Opens an already-migrated `global.db` after `GlobalDb::open_at` and `compatibility::preflight_with_busy_timeout` (#1528), reusing prepared statements inside `IMMEDIATE` transactions so each file's turns, accumulated tool-result token deltas, and `parse_offsets` cursor commit atomically.
+
+#### Q0445 — `SET_SYNCHRONOUS_NORMAL_SQL`: Configure WAL synchronous mode
+
+```sql
+PRAGMA synchronous = NORMAL;
+```
+
+Runs once when opening [`ClaudeBatchStore`](../src/accounting/claude_store.rs).
+
+#### Q0446 — `SELECT_PARSE_OFFSETS_SQL`: Bulk-load parse offsets
+
+```sql
+SELECT file_path, byte_offset, mtime FROM parse_offsets
+```
+
+Runs once per Claude ingest in [`src/accounting/claude_store.rs`](../src/accounting/claude_store.rs) (`load_offsets`), keeping only discovered Claude session paths in memory.
+
+#### Q0447 — `INSERT_TURN_SQL`: Prepared turn insert
+
+```sql
+INSERT OR IGNORE INTO turns (message_id, project_hash, session_id, model, timestamp, input_tokens, output_tokens, cache_write_tokens, cache_read_tokens, cost_usd, category, tool_names, agent, credits) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+```
+
+Prepared once and reused inside batched transactions in [`src/accounting/claude_store.rs`](../src/accounting/claude_store.rs) (`apply_batch`), matching Q0280.
+
+#### Q0448 — `ADD_TOOL_RESULT_TOKENS_SQL`: Prepared tool-result delta update
+
+```sql
+UPDATE turns SET tool_result_tokens = tool_result_tokens + ?2 WHERE message_id = ?1
+```
+
+Prepared once and executed once per `(message_id, accumulated_tokens)` inside the same transaction as the file's turns and offset in [`src/accounting/claude_store.rs`](../src/accounting/claude_store.rs) (`apply_batch`), matching Q0281.
+
+#### Q0449 — `UPSERT_PARSE_OFFSET_SQL`: Prepared parse-offset upsert
+
+```sql
+INSERT INTO parse_offsets (file_path, byte_offset, mtime) VALUES (?1, ?2, ?3) ON CONFLICT(file_path) DO UPDATE SET byte_offset = ?2, mtime = ?3
+```
+
+Prepared once and executed inside the same transaction as each file's turns and tool-result deltas in [`src/accounting/claude_store.rs`](../src/accounting/claude_store.rs) (`apply_batch`), matching Q0291.

@@ -9,11 +9,17 @@
 /// the global DB, and prints a one-line summary to stderr showing the
 /// session cost, tokens saved, and efficiency ratio.
 pub async fn hook_stop() {
-    let Some(gdb) = crate::global_db::GlobalDb::open().await else {
+    let Some(db_path) = crate::global_db::global_db_path() else {
         return;
     };
+    // Let tokensave-mcp's GlobalDb own schema creation, migrations, and channel
+    // compatibility checks, then drop it before opening the batched writer.
+    let Some(gdb) = crate::global_db::GlobalDb::open_at(&db_path).await else {
+        return;
+    };
+    drop(gdb);
 
-    let stats = crate::accounting::parser::ingest_claude_only(&gdb).await;
+    let stats = crate::accounting::parser::ingest_claude_hook_stop(&db_path).await;
     print_session_receipt(&stats).await;
 }
 
