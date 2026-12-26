@@ -62,18 +62,22 @@ HTML_ID_RE = re.compile(r"\b(?:id|name)=\"([^\"]+)\"")
 SIDEBAR_RE = re.compile(r"<!-- wiki-sidebar:start -->(.*?)<!-- wiki-sidebar:end -->", re.S)
 OMIT_RE = re.compile(r"\n?<!-- wiki:omit-start -->.*?<!-- wiki:omit-end -->\n?", re.S)
 SCHEME_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*:")
-CODE_SPAN_RE = re.compile(r"(`+)(?:(?!\1).)+?\1")
+# Consume escapes and unmatched runs intact so neither starts a code span.
+# Only the middle alternative captures a matched pair's opening delimiter.
+CODE_SPAN_RE = re.compile(r"\\[\\`]|(`+)(?!`).+?(?<!`)\1(?!`)|`+")
 
 
-def outside_code_spans(line: str, transform) -> str:
-    """Apply transform to the parts of a line that are not inline code."""
-    out, last = [], 0
-    for span in CODE_SPAN_RE.finditer(line):
-        out.append(transform(line[last:span.start()]))
-        out.append(span.group(0))
-        last = span.end()
-    out.append(transform(line[last:]))
-    return "".join(out)
+def link_targets(line: str):
+    """Yield target offsets on the original line, leaving code examples alone.
+
+    Keep labels intact for the link matcher. Spaces hide brackets and HTML
+    inside code without moving the destination, even in a mixed label.
+    """
+    masked = CODE_SPAN_RE.sub(lambda m: " " * len(m.group()) if m[1] else m.group(), line)
+    for match in MD_LINK_RE.finditer(masked):
+        yield (*match.span(3), "image" if match.group(1) else "link")
+    for match in HTML_ATTR_RE.finditer(masked):
+        yield (*match.span(2), match.group(1))
 
 
 def github_slug(heading: str) -> str:
@@ -141,15 +145,12 @@ def split_target(target: str) -> tuple[str, str]:
 def links(text: str):
     """Yield (line_number, target, is_image) for every link outside fences."""
     for number, line in outside_fences(text):
-        line = CODE_SPAN_RE.sub("", line)
-        for match in MD_LINK_RE.finditer(line):
-            yield number, match.group(3), match.group(1) == "!"
-        for match in HTML_ATTR_RE.finditer(line):
-            kind, value = match.groups()
+        for start, end, kind in link_targets(line):
+            value = line[start:end]
             for target in value.split(",") if kind == "srcset" else [value]:
                 target = target.strip().split(" ")[0]
                 if target:
-                    yield number, target, kind != "href"
+                    yield number, target, kind not in ("link", "href")
 
 
 def guide_pages(root: pathlib.Path) -> list[pathlib.Path]:
@@ -264,25 +265,29 @@ class Converter:
                 out.append(line)
                 continue
             if fence is None:
-                line = outside_code_spans(line, self._rewrite)
+                line = self._rewrite(line)
             out.append(line)
         return "\n".join(out)
 
-    def _rewrite(self, text: str) -> str:
-        text = MD_LINK_RE.sub(
-            lambda m: f"{m.group(1)}[{m.group(2)}]({self.target(m.group(3), m.group(1) == '!')}{m.group(4)})",
-            text,
-        )
-        return HTML_ATTR_RE.sub(lambda m: self._attr(m.group(1), m.group(2)), text)
+    def _rewrite(self, line: str) -> str:
+        parts, last = [], 0
+        for start, end, kind in sorted(link_targets(line)):
+            if start < last:
+                continue  # An attribute inside an already handled URL.
+            parts.append(line[last:start])
+            parts.append(self._target_value(kind, line[start:end]))
+            last = end
+        parts.append(line[last:])
+        return "".join(parts)
 
-    def _attr(self, kind: str, value: str) -> str:
+    def _target_value(self, kind: str, value: str) -> str:
         if kind == "srcset":
             parts = []
             for item in value.split(","):
                 url, _, descriptor = item.strip().partition(" ")
                 parts.append(" ".join(filter(None, [self.target(url, True), descriptor])))
-            return f'{kind}="{", ".join(parts)}"'
-        return f'{kind}="{self.target(value, kind != "href")}"'
+            return ", ".join(parts)
+        return self.target(value, kind not in ("link", "href"))
 
 
 def build(root: pathlib.Path, out: pathlib.Path, repo: str, ref: str, commit: str | None) -> list[str]:

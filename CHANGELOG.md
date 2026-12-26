@@ -33,6 +33,7 @@ and this project uses [maintenance-based versioning](TOKENSAVE-VERSIONING.md), n
 - Show both the failed OSV refresh and a later check failure on narrow terminals. (Refs #1520)
 - Separate the language counts from the node kinds in the Ratatui Status view, which were printed without a gap. (Refs #1444)
 - Keep the previous Quality Diff report and selection when a rerun fails or is cancelled. (Refs #1520)
+- Fix published wiki links with code in their labels, including the CLI settings and local build instructions. (Refs #1500)
 
 ## [8.0.0-rc.8] - 2026-12-23
 
