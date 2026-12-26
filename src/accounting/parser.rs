@@ -1234,6 +1234,7 @@ async fn flush_claude_batch(
             *total_inserted += stats.inserted;
             *total_cost += stats.cost_usd;
             *total_tokens += stats.tokens_consumed;
+            *had_errors |= stats.stale;
         }
         Err(error) => {
             eprintln!("[tokensave] failed to commit Claude accounting batch: {error}");
@@ -1308,9 +1309,9 @@ fn collect_session_files_with_meta(
 
 /// Ingest only Claude Code session files from `home`, skipping any Droid scan.
 ///
-/// When `budget` is `Some`, files are ordered newest-first so the active session
-/// is ingested immediately, and scanning pauses cleanly at a newline boundary
-/// once the wall-clock deadline elapses after making forward progress.
+/// With `budget`, handle newest files first and check the deadline at file and
+/// record boundaries after making forward progress. Discovery and database I/O
+/// can take additional time.
 async fn ingest_claude_with_backend(
     backend: ClaudeBackend<'_>,
     home: &Path,
@@ -1321,7 +1322,7 @@ async fn ingest_claude_with_backend(
     let (session_files, claude_sessions, mut had_errors) =
         collect_session_files_with_meta(home, newest_first);
 
-    let preloaded_offsets = match backend {
+    let mut preloaded_offsets = match backend {
         ClaudeBackend::Batch(store) => {
             let discovered: HashSet<&str> = session_files
                 .iter()
@@ -1331,8 +1332,14 @@ async fn ingest_claude_with_backend(
                 Ok(offsets) => Some(offsets),
                 Err(error) => {
                     eprintln!("[tokensave] failed to read Claude parse offsets: {error}");
-                    had_errors = true;
-                    Some(HashMap::new())
+                    return IngestStats {
+                        coverage: vec![SourceCoverage {
+                            agent: "claude",
+                            state: CoverageState::Partial,
+                            sessions: claude_sessions,
+                        }],
+                        ..IngestStats::empty()
+                    };
                 }
             }
         }
@@ -1355,24 +1362,39 @@ async fn ingest_claude_with_backend(
             break;
         }
 
-        let prev_entry = match (&backend, &preloaded_offsets) {
-            (_, Some(offsets)) => offsets.get(file.path_str.as_str()).copied(),
-            (ClaudeBackend::GlobalDb(gdb), None) => gdb.get_parse_offset(&file.path_str).await,
-            (ClaudeBackend::Batch(_), None) => None,
+        let (prev_entry, saved_issuing_turns) = match (&backend, &mut preloaded_offsets) {
+            (_, Some(offsets)) => offsets.remove(&file.path_str).map_or_else(
+                || (None, HashMap::new()),
+                |saved| (Some(saved.cursor), saved.issuing_turns),
+            ),
+            (ClaudeBackend::GlobalDb(gdb), None) => {
+                (gdb.get_parse_offset(&file.path_str).await, HashMap::new())
+            }
+            (ClaudeBackend::Batch(_), None) => (None, HashMap::new()),
         };
         let has_prev_offset = prev_entry.is_some();
         let (prev_offset, prev_mtime) = prev_entry.unwrap_or((0, 0));
+
+        if matches!(backend, ClaudeBackend::Batch(_))
+            && prev_offset > 0
+            && (file.len < prev_offset || file.mtime < prev_mtime)
+        {
+            // Replaying the prefix can add already-counted result tokens again.
+            // Leave this cursor in place and report incomplete coverage.
+            had_errors = true;
+            continue;
+        }
 
         // mtimes have one-second granularity: an append landing in the same
         // second as the previous ingest does not change the stored mtime, so
         // also require that the file has not grown past the stored offset.
         // Without the length check that final second's records would be
         // skipped forever.
-        if file.mtime == prev_mtime && prev_offset > 0 && file.len <= prev_offset {
+        if file.mtime == prev_mtime && prev_offset > 0 && file.len == prev_offset {
             continue;
         }
 
-        let seek_to = if file.mtime == prev_mtime || (prev_mtime > 0 && file.mtime > prev_mtime) {
+        let seek_to = if file.len >= prev_offset && file.mtime >= prev_mtime {
             prev_offset
         } else {
             0
@@ -1395,7 +1417,11 @@ async fn ingest_claude_with_backend(
         // later line can be attributed back (#474). Per session file, and
         // entries are removed as they are consumed, so it holds only the calls
         // still awaiting a result.
-        let mut issuing_turn: HashMap<String, String> = HashMap::new();
+        let mut issuing_turn = if seek_to > 0 {
+            saved_issuing_turns
+        } else {
+            HashMap::new()
+        };
         let mut turns: Vec<CostTurn> = Vec::new();
         let mut tool_result_deltas: HashMap<String, u64> = HashMap::new();
 
@@ -1422,6 +1448,10 @@ async fn ingest_claude_with_backend(
                     let complete = line.ends_with(b"\n");
                     if complete {
                         complete_offset = current_offset;
+                    } else if matches!(backend, ClaudeBackend::Batch(_)) {
+                        // A trailing record, even valid JSON, waits for its newline
+                        // so its deltas can be committed with the cursor.
+                        break;
                     }
                     if let Ok(trimmed) = std::str::from_utf8(&line).map(str::trim) {
                         if !trimmed.is_empty() {
@@ -1443,9 +1473,6 @@ async fn ingest_claude_with_backend(
                                 }
                                 ParsedLine::ToolResults(results) => {
                                     for (tool_use_id, tokens) in results {
-                                        // An id with no remembered turn is what a resumed
-                                        // parse sees when the assistant line fell before
-                                        // the stored offset; there is nothing to add it to.
                                         if let Some(message_id) = issuing_turn.remove(&tool_use_id)
                                         {
                                             *tool_result_deltas.entry(message_id).or_insert(0) +=
@@ -1490,10 +1517,12 @@ async fn ingest_claude_with_backend(
         if file_changed {
             let pending = PendingFile {
                 path_str: file.path_str.clone(),
+                previous_cursor: prev_entry,
                 complete_offset,
                 mtime: file.mtime,
                 turns,
                 tool_result_deltas,
+                issuing_turns: issuing_turn,
             };
             match backend {
                 ClaudeBackend::Batch(store) => {
@@ -1573,7 +1602,7 @@ async fn ingest_claude_from_home(gdb: &GlobalDb, home: &Path) -> IngestStats {
 }
 
 /// Ingest Claude Code session files from `home` into `db_path` using batched
-/// transactions, bounded to `budget` when called from the Stop hook.
+/// transactions, checking `budget` during the Stop hook's scan.
 async fn ingest_claude_from_home_at(
     db_path: &Path,
     home: &Path,
@@ -1684,23 +1713,18 @@ async fn ingest_pi_from_home(gdb: &GlobalDb, home: &Path) -> IngestStats {
 
 /// Ingest only Claude Code session files, skipping any Droid scan.
 ///
-/// Use this from the Claude Stop hook to keep the hot path free of Droid
-/// filesystem and JSON I/O.  The general [`ingest`] function performs the full
-/// Claude + Droid scan and is reserved for cost/monitor/status callers.
+/// This legacy writer takes a caller-owned database handle without a path.
+/// Use a separate database from the CLI Stop hook. Advancing a shared cursor
+/// through this API can drop pending tool-result attribution.
 pub async fn ingest_claude_only(gdb: &GlobalDb) -> IngestStats {
     let Some(home) = crate::agents::home_dir() else {
         return IngestStats::empty();
     };
-    ingest_claude_with_backend(
-        ClaudeBackend::GlobalDb(gdb),
-        &home,
-        Some(CLAUDE_HOOK_STOP_BUDGET),
-    )
-    .await
+    ingest_claude_from_home(gdb, &home).await
 }
 
 /// Ingest Claude Code session files for `tokensave hook-stop` using batched
-/// transactions and a bounded wall-clock budget, newest sessions first.
+/// transactions and a cooperative scan deadline, newest sessions first.
 pub(crate) async fn ingest_claude_hook_stop(db_path: &Path) -> IngestStats {
     let Some(home) = crate::agents::home_dir() else {
         return IngestStats::empty();
@@ -1739,6 +1763,10 @@ pub(crate) fn has_local_sources(home: &Path) -> bool {
 
 /// Ingest all session files from every supported agent into the global DB.
 /// Uses offset tracking to only parse new lines since the last run.
+///
+/// This legacy writer takes a caller-owned database handle without a path.
+/// Use [`ingest_at`] with the matching database path when sharing a database
+/// with the CLI Stop hook, so both calls keep pending tool uses with the cursor.
 pub async fn ingest(gdb: &GlobalDb) -> IngestStats {
     let Some(home) = crate::agents::home_dir() else {
         return IngestStats::empty();
@@ -2218,6 +2246,161 @@ mod tests {
             gdb.total_tokens_since(0).await,
             Some((total_lines * 8) as u64)
         );
+    }
+
+    const CHECKPOINT_ASSISTANT: &str = r#"{"type":"assistant","timestamp":"2026-04-14T10:00:00Z","message":{"id":"msg_checkpoint","model":"claude-sonnet-4","usage":{"input_tokens":5,"output_tokens":3},"content":[{"type":"tool_use","id":"checkpoint_use","name":"Read","input":{}}]}}"#;
+    const CHECKPOINT_RESULT: &str = r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"checkpoint_use","content":"01234567890123456789"}]}}"#;
+
+    #[tokio::test]
+    async fn deadline_and_unterminated_result_preserve_tool_attribution() {
+        use std::io::Write as _;
+
+        let home = TempDir::new().unwrap();
+        let db = TempDir::new().unwrap();
+        let db_path = db.path().join("global.db");
+        let gdb = GlobalDb::open_at(&db_path).await.unwrap();
+        let dir = home.path().join(".claude/projects/repo");
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("session.jsonl");
+        let padding = "{}\n".repeat(CLAUDE_BUDGET_CHECK_LINES - 1);
+        fs::write(
+            &file,
+            format!("{CHECKPOINT_ASSISTANT}\n{padding}{CHECKPOINT_RESULT}"),
+        )
+        .unwrap();
+
+        let first = ingest_claude_from_home_at(&db_path, home.path(), Some(Duration::ZERO)).await;
+        assert_eq!(first.turns_inserted, 1);
+        assert_eq!(first.coverage[0].state, CoverageState::Partial);
+        for _ in 0..2 {
+            ingest_claude_from_home_at(&db_path, home.path(), None).await;
+            assert_eq!(gdb.nav_turns_since(0).await, [("Read".to_string(), 0)]);
+        }
+
+        fs::OpenOptions::new()
+            .append(true)
+            .open(&file)
+            .unwrap()
+            .write_all(b"\n")
+            .unwrap();
+        for _ in 0..2 {
+            ingest_claude_from_home_at(&db_path, home.path(), None).await;
+            assert_eq!(gdb.nav_turns_since(0).await, [("Read".to_string(), 5)]);
+        }
+    }
+
+    #[tokio::test]
+    async fn stale_batch_cannot_replay_deltas_or_regress_the_cursor() {
+        let db = TempDir::new().unwrap();
+        let db_path = db.path().join("global.db");
+        let gdb = GlobalDb::open_at(&db_path).await.unwrap();
+        let first = ClaudeBatchStore::open(&db_path).await.unwrap();
+        let second = ClaudeBatchStore::open(&db_path).await.unwrap();
+        let path = "fixture.jsonl";
+        let (turn, _) = parse_line(CHECKPOINT_ASSISTANT, "repo", "fixture").unwrap();
+        assert!(gdb.insert_turn(&turn).await);
+        let cursor = (10, 20);
+        gdb.set_parse_offset(path, cursor.0, cursor.1).await;
+
+        let file = |complete_offset| PendingFile {
+            path_str: path.to_string(),
+            previous_cursor: Some(cursor),
+            complete_offset,
+            mtime: cursor.1,
+            turns: Vec::new(),
+            tool_result_deltas: HashMap::from([(turn.message_id.clone(), 5)]),
+            issuing_turns: HashMap::new(),
+        };
+        let committed = first.commit_batch(&[file(40)]).await.unwrap();
+        assert!(!committed.stale);
+        let stale = second.commit_batch(&[file(30)]).await.unwrap();
+        assert!(stale.stale);
+        assert_eq!(gdb.get_parse_offset(path).await, Some((40, cursor.1)));
+        assert_eq!(gdb.nav_turns_since(0).await, [("Read".to_string(), 5)]);
+    }
+
+    #[tokio::test]
+    async fn invalid_cursor_load_marks_coverage_partial_without_replay() {
+        let home = TempDir::new().unwrap();
+        let db = TempDir::new().unwrap();
+        let db_path = db.path().join("global.db");
+        let gdb = GlobalDb::open_at(&db_path).await.unwrap();
+        let dir = home.path().join(".claude/projects/repo");
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("session.jsonl");
+        fs::write(
+            &file,
+            format!("{CHECKPOINT_ASSISTANT}\n{CHECKPOINT_RESULT}\n"),
+        )
+        .unwrap();
+        let first = ingest_claude_from_home_at(&db_path, home.path(), None).await;
+        assert_eq!(first.turns_inserted, 1);
+        assert_eq!(gdb.nav_turns_since(0).await, [("Read".to_string(), 5)]);
+
+        let raw = libsql::Builder::new_local(&db_path).build().await.unwrap();
+        let connection = raw.connect().unwrap();
+        connection
+            .execute(
+                "UPDATE parse_offsets SET byte_offset = 'invalid' WHERE file_path = ?1",
+                libsql::params![file.to_str().unwrap()],
+            )
+            .await
+            .unwrap();
+        let retry = ingest_claude_from_home_at(&db_path, home.path(), None).await;
+        assert_eq!(retry.coverage[0].state, CoverageState::Partial);
+        assert_eq!(retry.turns_inserted, 0);
+        assert_eq!(gdb.nav_turns_since(0).await, [("Read".to_string(), 5)]);
+    }
+
+    #[tokio::test]
+    async fn a_batched_scan_does_not_replay_a_rewound_transcript() {
+        let home = TempDir::new().unwrap();
+        let db = TempDir::new().unwrap();
+        let db_path = db.path().join("global.db");
+        let gdb = GlobalDb::open_at(&db_path).await.unwrap();
+        let dir = home.path().join(".claude/projects/repo");
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("session.jsonl");
+        let path = file.to_str().unwrap();
+        let prefix = format!("{CHECKPOINT_ASSISTANT}\n{CHECKPOINT_RESULT}\n");
+        fs::write(&file, format!("{prefix}{{}}\n")).unwrap();
+        ingest_claude_from_home_at(&db_path, home.path(), None).await;
+        let original_cursor = gdb.get_parse_offset(path).await;
+        assert_eq!(gdb.nav_turns_since(0).await, [("Read".to_string(), 5)]);
+
+        fs::write(&file, prefix).unwrap();
+        let stats = ingest_claude_from_home_at(&db_path, home.path(), None).await;
+        assert_eq!(stats.coverage[0].state, CoverageState::Partial);
+        assert_eq!(gdb.get_parse_offset(path).await, original_cursor);
+        assert_eq!(gdb.nav_turns_since(0).await, [("Read".to_string(), 5)]);
+    }
+
+    #[tokio::test]
+    async fn pending_tool_uses_do_not_follow_an_independently_moved_cursor() {
+        let home = TempDir::new().unwrap();
+        let db = TempDir::new().unwrap();
+        let db_path = db.path().join("global.db");
+        let gdb = GlobalDb::open_at(&db_path).await.unwrap();
+        let dir = home.path().join(".claude/projects/repo");
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("session.jsonl");
+        let path = file.to_str().unwrap();
+        let initial = format!("{CHECKPOINT_ASSISTANT}\n");
+        fs::write(&file, &initial).unwrap();
+        ingest_claude_from_home_at(&db_path, home.path(), None).await;
+        let (_, mtime) = gdb.get_parse_offset(path).await.unwrap();
+
+        let prefix = format!("{initial}{{}}\n");
+        gdb.set_parse_offset(path, prefix.len() as u64, mtime).await;
+        let replacement = format!("{prefix}{CHECKPOINT_RESULT}\n");
+        fs::write(&file, &replacement).unwrap();
+        let stats = ingest_claude_from_home_at(&db_path, home.path(), None).await;
+        assert_eq!(stats.coverage[0].state, CoverageState::Complete);
+        assert_eq!(
+            gdb.get_parse_offset(path).await.unwrap().0,
+            replacement.len() as u64
+        );
+        assert_eq!(gdb.nav_turns_since(0).await, [("Read".to_string(), 0)]);
     }
 
     #[tokio::test]

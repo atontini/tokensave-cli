@@ -17,11 +17,10 @@ pub const BASH_SEARCH_EXCLUDED_PREFIX: &str = "Bash:grep-skip:";
 /// Number of seconds in a UTC calendar day for Unix timestamp arithmetic.
 pub(super) const SECONDS_PER_DAY: u64 = 86_400;
 
-/// Wall-clock budget for a single `tokensave hook-stop` Claude session scan.
+/// Cooperative deadline for a single `tokensave hook-stop` Claude session scan.
 ///
-/// The Claude plugin terminates Stop hooks after 30 seconds, so a bounded
-/// budget keeps hook latency predictable on slow disks and large backlogs;
-/// the newest files run first and older files catch up on subsequent calls.
+/// Read, discovery and database operations can run past a deadline check.
+/// Newest files run first and older files catch up on subsequent calls.
 pub(crate) const CLAUDE_HOOK_STOP_BUDGET: std::time::Duration =
     std::time::Duration::from_millis(2_000);
 

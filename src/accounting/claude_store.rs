@@ -20,12 +20,33 @@ use libsql::Connection;
 use libsql::Database;
 use libsql::Statement;
 use libsql::TransactionBehavior;
+use libsql::Value;
 
 use crate::accounting::constants::GLOBAL_DB_BUSY_TIMEOUT;
 use crate::db::compatibility;
+use crate::errors::Result as StoreResult;
+use crate::errors::TokenSaveError;
 use crate::types::CostTurn;
 
-const SELECT_PARSE_OFFSETS_SQL: &str = "SELECT file_path, byte_offset, mtime FROM parse_offsets";
+const SELECT_PARSE_OFFSETS_SQL: &str =
+    "SELECT p.file_path, p.byte_offset, p.mtime, c.issuing_turns FROM parse_offsets p \
+     LEFT JOIN claude_pending_tool_uses c ON c.file_path = p.file_path \
+       AND c.byte_offset = p.byte_offset AND c.mtime = p.mtime";
+
+const SELECT_CURRENT_OFFSET_SQL: &str =
+    "SELECT byte_offset, mtime FROM parse_offsets WHERE file_path = ?1";
+
+const CREATE_PENDING_TOOL_USES_SQL: &str =
+    "CREATE TABLE IF NOT EXISTS claude_pending_tool_uses (file_path TEXT PRIMARY KEY NOT NULL, \
+     byte_offset INTEGER NOT NULL, mtime INTEGER NOT NULL, issuing_turns TEXT NOT NULL)";
+
+const UPSERT_PENDING_TOOL_USES_SQL: &str =
+    "INSERT INTO claude_pending_tool_uses (file_path, byte_offset, mtime, issuing_turns) \
+     VALUES (?1, ?2, ?3, ?4) ON CONFLICT(file_path) DO UPDATE SET \
+     byte_offset = excluded.byte_offset, mtime = excluded.mtime, issuing_turns = excluded.issuing_turns";
+
+const DELETE_PENDING_TOOL_USES_SQL: &str =
+    "DELETE FROM claude_pending_tool_uses WHERE file_path = ?1";
 
 const INSERT_TURN_SQL: &str = "INSERT OR IGNORE INTO turns \
      (message_id, project_hash, session_id, model, timestamp, \
@@ -45,15 +66,23 @@ const SET_SYNCHRONOUS_NORMAL_SQL: &str = "PRAGMA synchronous = NORMAL;";
 /// Parsed rows and cursor state for a single Claude JSONL file scan.
 pub(super) struct PendingFile {
     pub(super) path_str: String,
+    pub(super) previous_cursor: Option<(u64, u64)>,
     pub(super) complete_offset: u64,
     pub(super) mtime: u64,
     pub(super) turns: Vec<CostTurn>,
     pub(super) tool_result_deltas: HashMap<String, u64>,
+    pub(super) issuing_turns: HashMap<String, String>,
+}
+
+pub(super) struct FileCheckpoint {
+    pub(super) cursor: (u64, u64),
+    pub(super) issuing_turns: HashMap<String, String>,
 }
 
 /// Counts of rows and usage committed by a batch transaction.
 #[derive(Default)]
 pub(super) struct BatchStats {
+    pub(super) stale: bool,
     pub(super) inserted: u64,
     pub(super) cost_usd: f64,
     pub(super) tokens_consumed: u64,
@@ -66,6 +95,9 @@ pub(super) struct ClaudeBatchStore {
     insert_turn: Statement,
     add_tool_result_tokens: Statement,
     upsert_parse_offset: Statement,
+    select_current_offset: Statement,
+    upsert_pending_tool_uses: Statement,
+    delete_pending_tool_uses: Statement,
 }
 
 impl ClaudeBatchStore {
@@ -93,6 +125,9 @@ impl ClaudeBatchStore {
         conn.execute_batch(SET_SYNCHRONOUS_NORMAL_SQL)
             .await
             .map_err(|error| format!("could not configure synchronous mode: {error}"))?;
+        conn.execute(CREATE_PENDING_TOOL_USES_SQL, ())
+            .await
+            .map_err(|error| format!("could not initialize Claude checkpoints: {error}"))?;
 
         let insert_turn = conn
             .prepare(INSERT_TURN_SQL)
@@ -106,6 +141,18 @@ impl ClaudeBatchStore {
             .prepare(UPSERT_PARSE_OFFSET_SQL)
             .await
             .map_err(|error| format!("could not prepare parse-offset upsert: {error}"))?;
+        let select_current_offset = conn
+            .prepare(SELECT_CURRENT_OFFSET_SQL)
+            .await
+            .map_err(|error| format!("could not prepare cursor check: {error}"))?;
+        let upsert_pending_tool_uses = conn
+            .prepare(UPSERT_PENDING_TOOL_USES_SQL)
+            .await
+            .map_err(|error| format!("could not prepare pending tool-use upsert: {error}"))?;
+        let delete_pending_tool_uses = conn
+            .prepare(DELETE_PENDING_TOOL_USES_SQL)
+            .await
+            .map_err(|error| format!("could not prepare pending tool-use delete: {error}"))?;
 
         Ok(Self {
             conn,
@@ -113,25 +160,38 @@ impl ClaudeBatchStore {
             insert_turn,
             add_tool_result_tokens,
             upsert_parse_offset,
+            select_current_offset,
+            upsert_pending_tool_uses,
+            delete_pending_tool_uses,
         })
     }
 
-    /// Loads saved `(byte_offset, mtime)` cursors for the discovered file paths
-    /// in a single table scan, ignoring entries for other agents or deleted files.
+    /// Loads the cursors and matching pending tool uses for discovered files.
     pub(super) async fn load_offsets(
         &self,
         discovered: &HashSet<&str>,
-    ) -> Result<HashMap<String, (u64, u64)>, libsql::Error> {
+    ) -> StoreResult<HashMap<String, FileCheckpoint>> {
         let mut offsets = HashMap::with_capacity(discovered.len());
         let mut rows = self.conn.query(SELECT_PARSE_OFFSETS_SQL, ()).await?;
         while let Some(row) = rows.next().await? {
-            let path: String = row.get(0)?;
+            let Value::Text(path) = row.get_value(0)? else {
+                return Err(invalid_checkpoint("the file path must be text"));
+            };
             if !discovered.contains(path.as_str()) {
                 continue;
             }
-            let offset: i64 = row.get(1)?;
-            let mtime: i64 = row.get(2)?;
-            offsets.insert(path, (offset.max(0) as u64, mtime.max(0) as u64));
+            let issuing_turns = match row.get_value(3)? {
+                Value::Null => HashMap::new(),
+                Value::Text(json) => serde_json::from_str(&json)?,
+                _ => return Err(invalid_checkpoint("pending tool uses must be JSON text")),
+            };
+            offsets.insert(
+                path,
+                FileCheckpoint {
+                    cursor: read_cursor(&row, 1)?,
+                    issuing_turns,
+                },
+            );
         }
         Ok(offsets)
     }
@@ -142,10 +202,7 @@ impl ClaudeBatchStore {
     /// token deltas, and updated `parse_offsets` cursor either commit together
     /// or roll back together, preventing double-counted tool-result tokens on
     /// interruption or retry.
-    pub(super) async fn commit_batch(
-        &self,
-        batch: &[PendingFile],
-    ) -> Result<BatchStats, libsql::Error> {
+    pub(super) async fn commit_batch(&self, batch: &[PendingFile]) -> StoreResult<BatchStats> {
         if batch.is_empty() {
             return Ok(BatchStats::default());
         }
@@ -167,9 +224,26 @@ impl ClaudeBatchStore {
         }
     }
 
-    async fn apply_batch(&self, batch: &[PendingFile]) -> Result<BatchStats, libsql::Error> {
+    async fn apply_batch(&self, batch: &[PendingFile]) -> StoreResult<BatchStats> {
         let mut stats = BatchStats::default();
         for file in batch {
+            self.select_current_offset.reset();
+            let mut rows = self
+                .select_current_offset
+                .query(params![file.path_str.as_str()])
+                .await?;
+            let current = rows
+                .next()
+                .await?
+                .map(|row| read_cursor(&row, 0))
+                .transpose()?;
+            drop(rows);
+            if current != file.previous_cursor {
+                // Another writer advanced the cursor after this scan started.
+                // The next ingest can retry from the committed checkpoint.
+                stats.stale = true;
+                continue;
+            }
             for turn in &file.turns {
                 self.insert_turn.reset();
                 let changed = self
@@ -216,7 +290,46 @@ impl ClaudeBatchStore {
                     file.mtime as i64,
                 ])
                 .await?;
+
+            if file.issuing_turns.is_empty() {
+                self.delete_pending_tool_uses.reset();
+                self.delete_pending_tool_uses
+                    .execute(params![file.path_str.as_str()])
+                    .await?;
+            } else {
+                let issuing_turns = serde_json::to_string(&file.issuing_turns)?;
+                self.upsert_pending_tool_uses.reset();
+                self.upsert_pending_tool_uses
+                    .execute(params![
+                        file.path_str.as_str(),
+                        file.complete_offset as i64,
+                        file.mtime as i64,
+                        issuing_turns,
+                    ])
+                    .await?;
+            }
         }
         Ok(stats)
+    }
+}
+
+fn read_cursor(row: &libsql::Row, offset_column: i32) -> StoreResult<(u64, u64)> {
+    match (
+        row.get_value(offset_column)?,
+        row.get_value(offset_column + 1)?,
+    ) {
+        (Value::Integer(offset), Value::Integer(mtime)) if offset >= 0 && mtime >= 0 => {
+            Ok((offset as u64, mtime as u64))
+        }
+        _ => Err(invalid_checkpoint(
+            "offset and mtime must be nonnegative integers",
+        )),
+    }
+}
+
+fn invalid_checkpoint(message: &str) -> TokenSaveError {
+    TokenSaveError::Database {
+        message: message.to_string(),
+        operation: "read Claude checkpoint".to_string(),
     }
 }

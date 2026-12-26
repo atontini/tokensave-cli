@@ -14059,7 +14059,9 @@ Runs in [`src/explore_report.rs`](../src/explore_report.rs) on the read-only con
 
 ### Batched Claude accounting store (`src/accounting/claude_store.rs`)
 
-Opens an already-migrated `global.db` after `GlobalDb::open_at` and `compatibility::preflight_with_busy_timeout` (#1528), reusing prepared statements inside `IMMEDIATE` transactions so each file's turns, accumulated tool-result token deltas, and `parse_offsets` cursor commit atomically.
+Opens an already-migrated `global.db` after `GlobalDb::open_at` and `compatibility::preflight_with_busy_timeout` (#1528). The store commits each file's turns, tool-result token deltas, pending tool-use IDs, and `parse_offsets` cursor inside the same `IMMEDIATE` transaction. This section inventories ten SQL occurrences, including the cursor failure test.
+
+A record waits for its terminating newline before the batched parser commits it. A file shorter than its stored offset or with an older modification time is reported as partial and its existing cursor stays in place. A legacy writer can advance `parse_offsets` independently, in which case pending tool-use IDs from the earlier cursor are no longer available for attribution.
 
 #### Q0445 — `SET_SYNCHRONOUS_NORMAL_SQL`: Configure WAL synchronous mode
 
@@ -14072,10 +14074,12 @@ Runs once when opening [`ClaudeBatchStore`](../src/accounting/claude_store.rs).
 #### Q0446 — `SELECT_PARSE_OFFSETS_SQL`: Bulk-load parse offsets
 
 ```sql
-SELECT file_path, byte_offset, mtime FROM parse_offsets
+SELECT p.file_path, p.byte_offset, p.mtime, c.issuing_turns FROM parse_offsets p
+LEFT JOIN claude_pending_tool_uses c ON c.file_path = p.file_path
+AND c.byte_offset = p.byte_offset AND c.mtime = p.mtime
 ```
 
-Runs once per Claude ingest in [`src/accounting/claude_store.rs`](../src/accounting/claude_store.rs) (`load_offsets`), keeping only discovered Claude session paths in memory.
+Runs once per Claude ingest in [`src/accounting/claude_store.rs`](../src/accounting/claude_store.rs) (`load_offsets`), keeping only discovered Claude session paths in memory. An independently changed cursor does not join to old pending IDs. A read or decode error leaves the ingest incomplete and publishes no writes.
 
 #### Q0447 — `INSERT_TURN_SQL`: Prepared turn insert
 
@@ -14100,3 +14104,46 @@ INSERT INTO parse_offsets (file_path, byte_offset, mtime) VALUES (?1, ?2, ?3) ON
 ```
 
 Prepared once and executed inside the same transaction as each file's turns and tool-result deltas in [`src/accounting/claude_store.rs`](../src/accounting/claude_store.rs) (`apply_batch`), matching Q0291.
+
+#### Q0450 — `SELECT_CURRENT_OFFSET_SQL`: Reject stale scans
+
+```sql
+SELECT byte_offset, mtime FROM parse_offsets WHERE file_path = ?1
+```
+
+Binds the file path and compares the cursor with the one loaded before scanning, inside the write transaction. A mismatch skips that file's writes and leaves its next scan to resume from the current cursor.
+
+#### Q0451 — `CREATE_PENDING_TOOL_USES_SQL`: Initialize Claude checkpoints
+
+```sql
+CREATE TABLE IF NOT EXISTS claude_pending_tool_uses (file_path TEXT PRIMARY KEY NOT NULL,
+byte_offset INTEGER NOT NULL, mtime INTEGER NOT NULL, issuing_turns TEXT NOT NULL)
+```
+
+Runs after database validation when opening the batched store. This table records the pending Claude tool uses for a specific file cursor.
+
+#### Q0452 — `UPSERT_PENDING_TOOL_USES_SQL`: Save pending tool uses
+
+```sql
+INSERT INTO claude_pending_tool_uses (file_path, byte_offset, mtime, issuing_turns)
+VALUES (?1, ?2, ?3, ?4) ON CONFLICT(file_path) DO UPDATE SET
+byte_offset = excluded.byte_offset, mtime = excluded.mtime, issuing_turns = excluded.issuing_turns
+```
+
+Binds the path, committed byte offset, mtime and JSON mapping from pending tool-use IDs to their issuing message IDs.
+
+#### Q0453 — `DELETE_PENDING_TOOL_USES_SQL`: Clear a completed checkpoint
+
+```sql
+DELETE FROM claude_pending_tool_uses WHERE file_path = ?1
+```
+
+Binds the file path when a committed scan leaves no pending tool uses.
+
+#### Q0454 — `invalid_cursor_load_marks_coverage_partial_without_replay`: Fixture a bad cursor
+
+```sql
+UPDATE parse_offsets SET byte_offset = 'invalid' WHERE file_path = ?1
+```
+
+Binds one generated session file in an isolated test database to simulate a cursor read error after an earlier commit.
