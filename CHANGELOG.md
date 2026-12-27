@@ -7,6 +7,24 @@ and this project uses [maintenance-based versioning](TOKENSAVE-VERSIONING.md), n
 
 ## [Unreleased]
 
+## [8.0.0-rc.9] - 2026-12-27
+
+Ninth release candidate for 8.0.0, built on `tokensave-core` 0.1.12 and
+`tokensave-mcp` 0.2.12. Enable release candidates with `upgrade_prerelease = true`
+or `TOKENSAVE_UPGRADE_PRERELEASE=1` before running `tokensave upgrade`, or install
+with `cargo install tokensave --version 8.0.0-rc.9 --locked`.
+
+**After the upgrade:** the index format is the same as in rc.8, so the index is
+not rebuilt. The next full `tokensave sync` reads all C, C++, CUDA, Metal,
+JavaScript, Vue, Python, Rust and Rattle files of a project again once. In projects
+with Rust packages, it also resolves all references again. That sync can take much
+longer than usual. Until then, those files keep the symbols and calls that rc.8
+recorded.
+
+Release candidates keep their index in `.tokensave/beta/`, separate from the
+7.x index, which stays unchanged. If you come from 7.x, run `tokensave init` in
+each project. The final 8.0.0 will rebuild 7.x indexes in place.
+
 ### Added
 
 - Browse missed navigation opportunities in Ratatui with `tokensave tui discover`: recorded Claude Code turns that TokenSave queries could have served, with estimated recoverable input tokens and excluded Bash searches. Add `--json` for a finite report. (Refs #1444, #1502)
@@ -21,6 +39,8 @@ and this project uses [maintenance-based versioning](TOKENSAVE-VERSIONING.md), n
 - Monitor uses the shared terminal theme for its cards, coverage states, focus, and selection, with ANSI-256, ANSI-16, and monochrome fallbacks. Numeric table columns are right-aligned, and narrow tables shorten counts instead of clipping them. (Refs #1445)
 - Monitor charts estimated cost and recorded tokens over time beside provider coverage in wide terminals, using the range last chosen in History. Project share bars also appear in narrower tables, and missing values say whether they are loading, unavailable, or have no estimate. (Refs #1445)
 - `tokensave discover` fails with an error when recorded turns cannot be read, instead of reporting lower totals. (Refs #1502)
+- `tokensave_read` accepts `file_path`, `offset` and `limit`, the parameters of Claude Code's `Read` tool. Agents that guessed them got an error before (tokensave-dev/tokensave-mcp#84).
+- When `tokensave_search` or `tokensave_files` answers for several projects, every result names its project in `graph_root` (tokensave-dev/tokensave-mcp#91).
 
 ### Removed
 
@@ -34,6 +54,15 @@ and this project uses [maintenance-based versioning](TOKENSAVE-VERSIONING.md), n
 - Separate the language counts from the node kinds in the Ratatui Status view, which were printed without a gap. (Refs #1444)
 - Keep the previous Quality Diff report and selection when a rerun fails or is cancelled. (Refs #1520)
 - Fix published wiki links with code in their labels, including the CLI settings and local build instructions. (Refs #1500)
+- C: a parse error no longer hides the rest of a file, and a macro before the return type no longer hides the function's name (tokensave-dev/tokensave-core#134).
+- C++: functions defined outside their class keep the class in their name, and calls to overloaded functions use the number of arguments (tokensave-dev/tokensave-core#133).
+- JavaScript: `extends` is recorded, also for a base class that comes from an import or `require`, and class expressions are indexed (tokensave-dev/tokensave-core#135).
+- Python: calls and base classes that use an import alias link to the declaration (tokensave-dev/tokensave-core#131).
+- Rust: functions and types declared inside a macro call are indexed (tokensave-dev/tokensave-core#130). A call to a standard library method no longer links to an unrelated crate of the same repository (tokensave-dev/tokensave-core#136), and names of associated types no longer count as return types.
+- Files that a submodule tracks under `build`, `target`, `vendor`, `out` or a top-level `bin` are indexed with the parent project (tokensave-dev/tokensave-core#137).
+- `tokensave sync` waits while another process writes to the index, instead of failing at once with "database is locked" (tokensave-dev/tokensave-core#140).
+- `tokensave_search` and `tokensave_search_batch` with a path, language or `queryignore` filter no longer lose matches that rank low in the whole project (tokensave-dev/tokensave-core#86).
+- An MCP answer over the size limit keeps part of a large match and says how much is left out. Before, `tokensave_callers` could answer with no matches for a symbol that has many callers (tokensave-dev/tokensave-mcp#92).
 
 ## [8.0.0-rc.8] - 2026-12-23
 
