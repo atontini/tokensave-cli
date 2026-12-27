@@ -6,6 +6,8 @@
 //! with `unrecognized subcommand`. `doctor` uses [`hook_subcommand_support`]
 //! to find such hooks and move them to the running executable.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Instant;
@@ -31,14 +33,55 @@ pub enum HookSupport {
 /// means supported, any other exit status means unsupported, and a binary
 /// that cannot be started or exceeds [`HOOK_PROBE_TIMEOUT`] is unknown.
 pub fn hook_subcommand_support(bin: &str, subcommand: &str) -> HookSupport {
-    let running = std::env::current_exe().ok();
-    if running
-        .as_deref()
-        .is_some_and(|exe| same_executable(Path::new(bin), exe))
-    {
+    if hook_support_without_launch(bin, subcommand) == HookSupport::Supported {
         return HookSupport::Supported;
     }
     probe_subcommand(bin, subcommand)
+}
+
+/// Confirm the running executable without spawning an external binary.
+pub(crate) fn hook_support_without_launch(bin: &str, _subcommand: &str) -> HookSupport {
+    if std::env::current_exe().is_ok_and(|exe| same_executable(Path::new(bin), &exe)) {
+        HookSupport::Supported
+    } else {
+        HookSupport::Unknown
+    }
+}
+
+/// Capability probe used by installers and diagnostics.
+pub(crate) type HookSupportProbe<'a> = dyn Fn(&str, &str) -> HookSupport + 'a;
+
+/// Cache answers only for this install, repair, or diagnostic operation.
+pub(crate) fn memoized_hook_support() -> impl Fn(&str, &str) -> HookSupport {
+    let answers = RefCell::new(HashMap::new());
+    move |bin: &str, subcommand: &str| {
+        let key = (bin.to_owned(), subcommand.to_owned());
+        if let Some(answer) = answers.borrow().get(&key) {
+            return *answer;
+        }
+        let answer = hook_subcommand_support(bin, subcommand);
+        answers.borrow_mut().insert(key, answer);
+        answer
+    }
+}
+
+/// Prefer the installation's normal binary. It may be a stable symlink to
+/// a different version, so fall back to the running CLI if needed.
+pub(crate) fn compatible_hook_binary(
+    preferred: Option<&str>,
+    subcommand: &str,
+    support: &HookSupportProbe<'_>,
+) -> Option<String> {
+    preferred
+        .filter(|bin| support(bin, subcommand) == HookSupport::Supported)
+        .map(str::to_owned)
+        .or_else(|| {
+            let executable = std::env::current_exe().ok()?;
+            let bin = super::normalize_path_separators(executable.to_str()?);
+            (super::uninstall::is_tokensave_command(Some(&bin))
+                && support(&bin, subcommand) == HookSupport::Supported)
+                .then_some(bin)
+        })
 }
 
 /// True when both paths resolve to the same file after following symlinks,
@@ -143,6 +186,13 @@ mod tests {
             &format!("[ \"$1\" = {SUBCOMMAND} ] && [ \"$2\" = {HOOK_PROBE_HELP_FLAG} ]"),
         );
         assert_eq!(probe_subcommand(&bin, SUBCOMMAND), HookSupport::Supported);
+    }
+
+    #[test]
+    fn a_probe_that_exceeds_the_deadline_is_unknown() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let bin = script(dir.path(), "slow", "[ $# -eq 0 ] || exec sleep 30");
+        assert_eq!(probe_subcommand(&bin, SUBCOMMAND), HookSupport::Unknown);
     }
 
     #[test]

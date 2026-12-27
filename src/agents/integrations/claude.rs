@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::json;
 
-use crate::agents::hook_binary::{hook_subcommand_support, HookSupport};
+use crate::agents::hook_binary::{memoized_hook_support, HookSupport, HookSupportProbe};
 use crate::errors::Result;
 
 use super::*;
@@ -398,12 +398,12 @@ fn install_migrate_old_mcp(settings: &mut serde_json::Value, settings_path: &Pat
 
 /// Add all tokensave hooks (idempotent). Prints progress messages.
 fn install_hook(settings: &mut serde_json::Value, tokensave_bin: &str) {
-    install_hook_inner(settings, tokensave_bin, false, &hook_subcommand_support);
+    install_hook_inner(settings, tokensave_bin, false, &memoized_hook_support());
 }
 
 /// Add all tokensave hooks silently (for post-upgrade migration).
 fn install_hook_quiet(settings: &mut serde_json::Value, tokensave_bin: &str) {
-    install_hook_inner(settings, tokensave_bin, true, &hook_subcommand_support);
+    install_hook_inner(settings, tokensave_bin, true, &memoized_hook_support());
 }
 
 /// True when `bin` exists and its probe rejects `subcommand`. A missing or
@@ -1099,24 +1099,6 @@ fn find_tokensave_hook_matcher(settings: &serde_json::Value, event: &str) -> Opt
 }
 
 /// Check all tokensave hooks in settings.
-/// Probe callback: does this hook binary implement this hook subcommand?
-type HookSupportProbe<'a> = dyn Fn(&str, &str) -> HookSupport + 'a;
-
-/// [`hook_subcommand_support`] with each `(binary, subcommand)` answer kept
-/// for the rest of one doctor run.
-fn memoized_hook_support() -> impl Fn(&str, &str) -> HookSupport {
-    let answers = std::cell::RefCell::new(std::collections::HashMap::new());
-    move |bin: &str, sub: &str| {
-        let key = (bin.to_string(), sub.to_string());
-        if let Some(answer) = answers.borrow().get(&key) {
-            return *answer;
-        }
-        let answer = hook_subcommand_support(bin, sub);
-        answers.borrow_mut().insert(key, answer);
-        answer
-    }
-}
-
 fn doctor_check_hook(
     dc: &mut DoctorCounters,
     settings: &serde_json::Value,
@@ -1204,7 +1186,7 @@ fn doctor_check_single_hook(
 ///   only binary known to implement every subcommand this build registers
 #[cfg(test)]
 fn doctor_fix_hooks(dc: &mut DoctorCounters, settings_path: &Path, settings: &serde_json::Value) {
-    doctor_fix_hooks_with(dc, settings_path, settings, &hook_subcommand_support);
+    doctor_fix_hooks_with(dc, settings_path, settings, &memoized_hook_support());
 }
 
 /// [`doctor_fix_hooks`] with the subcommand probe injected.

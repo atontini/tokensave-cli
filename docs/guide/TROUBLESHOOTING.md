@@ -150,6 +150,22 @@ The AI agent doesn't see tokensave tools.
 
 ### Codex CLI
 
+Install and doctor check that the binary named by a Codex shell hook supports
+`hook-pre-tool-use-codex`. Existing supported hooks keep their path. If an older
+binary rejects the command, install and doctor use a compatible installation
+binary or the running TokenSave executable, preserving the hook's matcher and
+other settings. If a probe cannot start or times out, the existing hook stays
+in place and the command reports the problem. A fresh install skips the hook
+if no compatible binary can be verified. Read-only doctor recognizes the running executable and
+reports other binaries as unverified, without spawning them or rewriting the
+hook file.
+
+The hook check runs at most one subprocess per distinct configured hook binary,
+plus at most one for the preferred replacement. Each waits up to five seconds
+after launch. The running executable is recognized directly, including through
+a symlink. After a repair, use `/hooks` in Codex to review the updated command.
+
+
 Codex starts MCP servers when a session starts and drops any server that has not listed its tools within its startup timeout, which is 10 seconds unless configured. The session then has no `tokensave_*` tools and may show no error. Before `serve` answers, it can build a first index or migrate the index schema, and on a large project that can take longer than 10 seconds.
 
 `tokensave install --agent codex` sets `startup_timeout_sec = 60` in `[mcp_servers.tokensave]` in `~/.codex/config.toml`, unless the table already has a `startup_timeout_sec` or `startup_timeout_ms`. Run `tokensave doctor --agent codex` from an indexed project. Besides the registration and approvals, it checks:

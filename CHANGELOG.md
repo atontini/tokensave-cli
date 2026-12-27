@@ -7,6 +7,10 @@ and this project uses [maintenance-based versioning](TOKENSAVE-VERSIONING.md), n
 
 ## [Unreleased]
 
+### Fixed
+
+- Verify the executable used by Codex shell hooks. Installation and doctor can repair hooks that point to an older binary while preserving their matchers and settings. (Refs #1459)
+
 ## [8.0.0-rc.9] - 2026-12-27
 
 Ninth release candidate for 8.0.0, built on `tokensave-core` 0.1.12 and

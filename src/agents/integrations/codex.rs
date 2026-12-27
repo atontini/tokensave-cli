@@ -3,14 +3,19 @@
 //!
 //! Handles registration of the tokensave MCP server in Codex's config
 //! file (user or project `.codex/config.toml`), per-tool auto-approval settings,
-//! the PreToolUse shell hook, and prompt rules via `AGENTS.md`.
+//! the `PreToolUse` shell hook, and prompt rules via `AGENTS.md`.
 
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde_json::{json, Value};
 
 use crate::agents::fs;
+use crate::agents::hook_binary::{
+    compatible_hook_binary, hook_support_without_launch, memoized_hook_support, HookSupport,
+    HookSupportProbe,
+};
 use crate::errors::{Result, TokenSaveError};
 
 use super::*;
@@ -82,6 +87,7 @@ impl AgentIntegration for CodexIntegration {
         install_shell_hook(
             &codex_dir.join(codex_config::HOOKS_FILE),
             &ctx.tokensave_bin,
+            &memoized_hook_support(),
         )?;
 
         let agents_md = codex_dir.join("AGENTS.md");
@@ -172,7 +178,12 @@ impl AgentIntegration for CodexIntegration {
         }) {
             doctor_check_launch(dc, &server, &ctx.project_path);
         }
-        doctor_check_shell_hook(dc, &codex_dir.join(codex_config::HOOKS_FILE));
+        let hook_path = codex_dir.join(codex_config::HOOKS_FILE);
+        if dc.read_only {
+            doctor_check_shell_hook(dc, &hook_path, &hook_support_without_launch);
+        } else {
+            doctor_check_shell_hook(dc, &hook_path, &memoized_hook_support());
+        }
         doctor_check_prompt(dc, &codex_dir);
     }
 
@@ -731,20 +742,24 @@ fn doctor_check_prompt(dc: &mut DoctorCounters, codex_dir: &Path) {
     check_shared_rules_block(dc, &agents_md, "codex");
 }
 
-fn is_shell_hook(handler: &Value) -> bool {
-    handler["type"] == "command"
-        && handler["command"]
-            .as_str()
-            .and_then(|command| command.rsplit_once(' '))
-            .is_some_and(|(binary, subcommand)| {
-                subcommand == codex_config::SHELL_HOOK
-                    && Path::new(binary.trim_start_matches("& ").trim_matches(['\'', '"']))
-                        .file_stem()
-                        .and_then(|stem| stem.to_str())
-                        .is_some_and(|stem| {
-                            stem.eq_ignore_ascii_case(codex_config::TOKENSAVE_COMMAND_STEM)
-                        })
-            })
+fn shell_hook_binary(handler: &Value) -> Option<Cow<'_, str>> {
+    if handler["type"] != "command" || handler.get("args").is_some() {
+        return None;
+    }
+    let command = handler["command"].as_str()?;
+    if let Some(command) = command.strip_prefix("& '") {
+        // PowerShell's call operator, followed by one single-quoted argument.
+        let (binary, subcommand) = command.rsplit_once("' ")?;
+        if subcommand != codex_config::SHELL_HOOK
+            || binary.split("''").any(|part| part.contains('\''))
+        {
+            return None;
+        }
+        let binary = binary.replace("''", "'");
+        return crate::agents::uninstall::is_tokensave_command(Some(&binary))
+            .then_some(Cow::Owned(binary));
+    }
+    crate::agents::uninstall::tokensave_hook_binary(handler, codex_config::SHELL_HOOK, false)
 }
 
 fn remove_shell_hook(config: &mut Value) -> bool {
@@ -764,7 +779,7 @@ fn remove_shell_hook(config: &mut Value) -> bool {
             return true;
         };
         let before = handlers.len();
-        handlers.retain(|handler| !is_shell_hook(handler));
+        handlers.retain(|handler| shell_hook_binary(handler).is_none());
         let removed = handlers.len() != before;
         changed |= removed;
         !removed || !handlers.is_empty()
@@ -772,9 +787,86 @@ fn remove_shell_hook(config: &mut Value) -> bool {
     changed
 }
 
-fn install_shell_hook(path: &Path, binary: &str) -> Result<()> {
+fn shell_hook_command(binary: &str) -> String {
+    let quoted = if cfg!(windows) {
+        format!("& '{}'", binary.replace('\'', "''"))
+    } else {
+        super::super::hooks::shell_quote(binary)
+    };
+    format!("{quoted} {}", codex_config::SHELL_HOOK)
+}
+
+/// Probe only recognized `TokenSave` handlers and rewrite incompatible commands
+/// in place, keeping the surrounding matcher and any user-supplied fields.
+fn check_shell_handlers(
+    config: &mut Value,
+    support: &HookSupportProbe<'_>,
+    replacement: impl Fn() -> Option<String>,
+    mut report: impl FnMut(&str, HookSupport, bool),
+) -> (bool, bool) {
+    let mut found = false;
+    let mut changed = false;
+    let groups = config
+        .get_mut(codex_config::HOOKS_KEY)
+        .and_then(|hooks| hooks.get_mut(codex_config::PRE_TOOL_USE))
+        .and_then(Value::as_array_mut);
+    for group in groups.into_iter().flatten() {
+        let handlers = group
+            .get_mut(codex_config::HOOKS_KEY)
+            .and_then(Value::as_array_mut);
+        for handler in handlers.into_iter().flatten() {
+            let Some(binary) = shell_hook_binary(handler) else {
+                continue;
+            };
+            found = true;
+            let status = support(&binary, codex_config::SHELL_HOOK);
+            let new_binary = if status == HookSupport::Unsupported {
+                replacement()
+            } else {
+                None
+            };
+            report(&binary, status, new_binary.is_some());
+            if let Some(binary) = new_binary {
+                handler["command"] = json!(shell_hook_command(&binary));
+                changed = true;
+            }
+        }
+    }
+    (found, changed)
+}
+
+fn install_shell_hook(path: &Path, binary: &str, support: &HookSupportProbe<'_>) -> Result<()> {
     let mut config = load_json_file_strict(path)?;
-    remove_shell_hook(&mut config);
+    let replacement = || compatible_hook_binary(Some(binary), codex_config::SHELL_HOOK, support);
+    let (found, changed) = check_shell_handlers(
+        &mut config,
+        support,
+        replacement,
+        |bin, status, repaired| {
+            if repaired {
+                crate::agent_note!("Replaced incompatible Codex hook binary {bin}");
+            } else if status != HookSupport::Supported {
+                crate::agent_note!(
+                    "Warning: could not verify a compatible Codex hook binary for {bin}; \
+                     existing hook kept. Install a current TokenSave and rerun `tokensave install --agent codex`."
+                );
+            }
+        },
+    );
+    if found {
+        return if changed {
+            write_json_file(path, &config)
+        } else {
+            Ok(())
+        };
+    }
+    let Some(binary) = replacement() else {
+        crate::agent_note!(
+            "Warning: could not verify a compatible Codex hook binary; hook skipped. \
+             Install a current TokenSave and rerun `tokensave install --agent codex`."
+        );
+        return Ok(());
+    };
     let invalid = || TokenSaveError::Config {
         message: format!("Invalid Codex hook configuration in {}", path.display()),
     };
@@ -790,40 +882,63 @@ fn install_shell_hook(path: &Path, binary: &str) -> Result<()> {
         .or_insert_with(|| json!([]))
         .as_array_mut()
         .ok_or_else(invalid)?;
-    let quoted = if cfg!(windows) {
-        format!("& '{}'", binary.replace('\'', "''"))
-    } else {
-        format!("'{}'", binary.replace('\'', "'\\''"))
-    };
-    let command = format!("{quoted} {}", codex_config::SHELL_HOOK);
     groups.push(json!({
         "matcher": codex_config::SHELL_MATCHER,
-        "hooks": [{"type": "command", "command": command}]
+        "hooks": [{"type": "command", "command": shell_hook_command(&binary)}]
     }));
     write_json_file(path, &config)
 }
 
-fn doctor_check_shell_hook(dc: &mut DoctorCounters, path: &Path) {
-    match load_json_file_strict(path) {
-        Ok(config) => {
-            let configured = config[codex_config::HOOKS_KEY][codex_config::PRE_TOOL_USE]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .any(|group| {
-                    group["matcher"] == codex_config::SHELL_MATCHER
-                        && group[codex_config::HOOKS_KEY]
-                            .as_array()
-                            .is_some_and(|handlers| handlers.iter().any(is_shell_hook))
-                });
-            if configured {
-                dc.pass("Codex PreToolUse shell hook configured");
-                dc.info("Use /hooks in Codex to confirm it is enabled and trusted");
-            } else {
-                dc.warn("Codex PreToolUse shell hook missing; run tokensave install --agent codex");
-            }
+fn doctor_check_shell_hook(dc: &mut DoctorCounters, path: &Path, support: &HookSupportProbe<'_>) {
+    let mut config = match load_json_file_strict(path) {
+        Ok(config) => config,
+        Err(error) => {
+            dc.fail(&format!("Codex hook configuration: {error}"));
+            return;
         }
-        Err(error) => dc.fail(&format!("Codex hook configuration: {error}")),
+    };
+    let read_only = dc.read_only;
+    let replacement = || {
+        if read_only {
+            return None;
+        }
+        let preferred = crate::agents::which_tokensave();
+        compatible_hook_binary(preferred.as_deref(), codex_config::SHELL_HOOK, support)
+    };
+    let (found, changed) = check_shell_handlers(
+        &mut config,
+        support,
+        replacement,
+        |bin, status, repaired| {
+            match status {
+            HookSupport::Supported => dc.pass("Codex PreToolUse shell hook configured"),
+            HookSupport::Unsupported if repaired => {
+                dc.info(&format!("Codex hook binary {bin} rejects {}", codex_config::SHELL_HOOK));
+            }
+            HookSupport::Unsupported => dc.fail(&format!(
+                "Codex hook binary {bin} rejects {}; run `tokensave install --agent codex` from a current TokenSave",
+                codex_config::SHELL_HOOK
+            )),
+            HookSupport::Unknown if read_only => dc.warn(&format!(
+                "Codex hook binary {bin} is unverified; run `tokensave doctor --agent codex` to check compatibility"
+            )),
+            HookSupport::Unknown => dc.warn(&format!(
+                "Could not verify that Codex hook binary {bin} supports {}; check that it is installed and responds to --help",
+                codex_config::SHELL_HOOK
+            )),
+        }
+        },
+    );
+    if changed {
+        match write_json_file(path, &config) {
+            Ok(()) => dc.pass("Repaired the Codex hook binary"),
+            Err(error) => dc.fail(&format!("Could not repair Codex hooks: {error}")),
+        }
+    }
+    if found {
+        dc.info("Use /hooks in Codex to confirm the TokenSave hook is enabled and trusted");
+    } else {
+        dc.warn("Codex PreToolUse shell hook missing; run tokensave install --agent codex");
     }
 }
 
@@ -844,13 +959,116 @@ mod tests {
             }
         });
         write_json_file(&path, &original)?;
-        install_shell_hook(&path, "path with spaces/tokensave")?;
+        install_shell_hook(&path, "path with spaces/tokensave", &|_, _| {
+            HookSupport::Supported
+        })?;
         let first = load_json_file_strict(&path)?;
-        install_shell_hook(&path, "path with spaces/tokensave")?;
+        install_shell_hook(&path, "path with spaces/tokensave", &|_, _| {
+            HookSupport::Supported
+        })?;
         let mut second = load_json_file_strict(&path)?;
         assert_eq!(first, second);
         assert!(remove_shell_hook(&mut second));
         assert_eq!(second, original);
         Ok(())
+    }
+    #[test]
+    fn reinstall_repairs_the_binary_and_keeps_a_custom_matcher() -> Result<()> {
+        let dir = tempfile::tempdir().map_err(|error| TokenSaveError::Config {
+            message: error.to_string(),
+        })?;
+        let path = dir.path().join(codex_config::HOOKS_FILE);
+        let old_bin = "old version/tokensave";
+        let new_bin = "new owner's bin/tokensave";
+        let config_for = |bin| {
+            json!({"hooks": {"PreToolUse": [{
+                "matcher": "^(shell_command|CustomTool)$",
+                "hooks": [
+                    {"type": "command", "command": shell_hook_command(bin), "timeout": 12},
+                    {"type": "command", "command": "custom-hook"},
+                ],
+            }]}})
+        };
+        write_json_file(&path, &config_for(old_bin))?;
+        let probe = |bin: &str, subcommand: &str| {
+            assert_eq!(subcommand, codex_config::SHELL_HOOK);
+            match bin {
+                bin if bin == old_bin => HookSupport::Unsupported,
+                bin if bin == new_bin => HookSupport::Supported,
+                _ => panic!("unexpected binary {bin}"),
+            }
+        };
+        install_shell_hook(&path, new_bin, &probe)?;
+        assert_eq!(load_json_file_strict(&path)?, config_for(new_bin));
+        install_shell_hook(&path, old_bin, &probe)?;
+        assert_eq!(load_json_file_strict(&path)?, config_for(new_bin));
+        Ok(())
+    }
+
+    #[test]
+    fn install_skips_an_unverified_binary_and_keeps_unverified_hooks() -> Result<()> {
+        let dir = tempfile::tempdir().map_err(|error| TokenSaveError::Config {
+            message: error.to_string(),
+        })?;
+        let path = dir.path().join(codex_config::HOOKS_FILE);
+        let probe = |_: &str, _: &str| HookSupport::Unknown;
+        install_shell_hook(&path, "missing/tokensave", &probe)?;
+        assert!(!path.exists());
+        let original = json!({"hooks": {"PreToolUse": [{
+            "matcher": "shell_command",
+            "hooks": [{"type": "command", "command": shell_hook_command("missing/tokensave")}],
+        }]}});
+        write_json_file(&path, &original)?;
+        install_shell_hook(&path, "new/tokensave", &|bin, _| {
+            if bin == "new/tokensave" {
+                HookSupport::Supported
+            } else {
+                HookSupport::Unknown
+            }
+        })?;
+        assert_eq!(load_json_file_strict(&path)?, original);
+        Ok(())
+    }
+
+    #[test]
+    fn read_only_doctor_reports_incompatible_and_unverifiable_handlers_without_rewriting(
+    ) -> Result<()> {
+        let dir = tempfile::tempdir().map_err(|error| TokenSaveError::Config {
+            message: error.to_string(),
+        })?;
+        let path = dir.path().join(codex_config::HOOKS_FILE);
+        let original = json!({"hooks": {"PreToolUse": [{
+            "matcher": "shell_command",
+            "hooks": [
+                {"type": "command", "command": shell_hook_command("old/tokensave")},
+                {"type": "command", "command": shell_hook_command("missing/tokensave")},
+            ],
+        }]}});
+        write_json_file(&path, &original)?;
+        let mut doctor = DoctorCounters {
+            read_only: true,
+            ..DoctorCounters::default()
+        };
+        doctor_check_shell_hook(&mut doctor, &path, &|bin, _| match bin {
+            "old/tokensave" => HookSupport::Unsupported,
+            "missing/tokensave" => HookSupport::Unknown,
+            _ => panic!("unexpected replacement probe for {bin}"),
+        });
+        assert_eq!(doctor.issues, 1);
+        assert_eq!(doctor.warnings, 1);
+        assert_eq!(load_json_file_strict(&path)?, original);
+        Ok(())
+    }
+
+    #[test]
+    fn recognizes_quoted_windows_hook_paths() {
+        let handler = json!({
+            "type": "command",
+            "command": format!("& 'C:/someone''s folder/tokensave.exe' {}", codex_config::SHELL_HOOK),
+        });
+        assert_eq!(
+            shell_hook_binary(&handler).as_deref(),
+            Some("C:/someone's folder/tokensave.exe")
+        );
     }
 }
