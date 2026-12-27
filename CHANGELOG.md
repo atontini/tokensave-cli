@@ -19,7 +19,8 @@ not rebuilt. The next full `tokensave sync` reads all C, C++, CUDA, Metal,
 JavaScript, Vue, Python, Rust and Rattle files of a project again once. In projects
 with Rust packages, it also resolves all references again. That sync can take much
 longer than usual. Until then, those files keep the symbols and calls that rc.8
-recorded.
+recorded. An installed Git hook or the Kiro hook can start this sync in the
+background, so on a large project run `tokensave sync` in a terminal first.
 
 Release candidates keep their index in `.tokensave/beta/`, separate from the
 7.x index, which stays unchanged. If you come from 7.x, run `tokensave init` in
@@ -40,7 +41,7 @@ each project. The final 8.0.0 will rebuild 7.x indexes in place.
 - Monitor charts estimated cost and recorded tokens over time beside provider coverage in wide terminals, using the range last chosen in History. Project share bars also appear in narrower tables, and missing values say whether they are loading, unavailable, or have no estimate. (Refs #1445)
 - `tokensave discover` fails with an error when recorded turns cannot be read, instead of reporting lower totals. (Refs #1502)
 - `tokensave_read` accepts `file_path`, `offset` and `limit`, the parameters of Claude Code's `Read` tool. Agents that guessed them got an error before (tokensave-dev/tokensave-mcp#84).
-- When `tokensave_search` or `tokensave_files` answers for several projects, every result names its project in `graph_root` (tokensave-dev/tokensave-mcp#91).
+- When `tokensave_search` or `tokensave_files` answers for several projects, `graph_root` names the project of each JSON result, and of each project's block in text output (tokensave-dev/tokensave-mcp#91).
 
 ### Removed
 
@@ -54,14 +55,15 @@ each project. The final 8.0.0 will rebuild 7.x indexes in place.
 - Separate the language counts from the node kinds in the Ratatui Status view, which were printed without a gap. (Refs #1444)
 - Keep the previous Quality Diff report and selection when a rerun fails or is cancelled. (Refs #1520)
 - Fix published wiki links with code in their labels, including the CLI settings and local build instructions. (Refs #1500)
+- The terminal app detects whether the terminal supports enhanced keyboard input, uses it for the Escape key, and restores the terminal on exit, error or panic. (Refs #1540)
 - C: a parse error no longer hides the rest of a file, and a macro before the return type no longer hides the function's name (tokensave-dev/tokensave-core#134).
 - C++: functions defined outside their class keep the class in their name, and calls to overloaded functions use the number of arguments (tokensave-dev/tokensave-core#133).
 - JavaScript: `extends` is recorded, also for a base class that comes from an import or `require`, and class expressions are indexed (tokensave-dev/tokensave-core#135).
 - Python: calls and base classes that use an import alias link to the declaration (tokensave-dev/tokensave-core#131).
 - Rust: functions and types declared inside a macro call are indexed (tokensave-dev/tokensave-core#130). A call to a standard library method no longer links to an unrelated crate of the same repository (tokensave-dev/tokensave-core#136), and names of associated types no longer count as return types.
 - Files that a submodule tracks under `build`, `target`, `vendor`, `out` or a top-level `bin` are indexed with the parent project (tokensave-dev/tokensave-core#137).
-- `tokensave sync` waits while another process writes to the index, instead of failing at once with "database is locked" (tokensave-dev/tokensave-core#140).
-- `tokensave_search` and `tokensave_search_batch` with a path, language or `queryignore` filter no longer lose matches that rank low in the whole project (tokensave-dev/tokensave-core#86).
+- `tokensave sync` waits, by default up to 120 seconds, while another process writes to the index, instead of failing at once with "database is locked" (tokensave-dev/tokensave-core#140).
+- `tokensave_search` and `tokensave_search_batch` with a path, language or `queryignore` filter, or limited to a subfolder, no longer lose matches that rank low in the whole project (tokensave-dev/tokensave-core#86).
 - An MCP answer over the size limit keeps part of a large match and says how much is left out. Before, `tokensave_callers` could answer with no matches for a symbol that has many callers (tokensave-dev/tokensave-mcp#92).
 
 ## [8.0.0-rc.8] - 2026-12-23

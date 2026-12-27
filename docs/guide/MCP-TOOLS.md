@@ -98,8 +98,9 @@ federate one request across several graphs. A multi-root array may include the
 project already served by the MCP server; that project participates as a
 read-only member of the federation. Unusable roots are reported as skipped
 when at least one root succeeds, and worktrees of the same repository are
-collapsed with the omitted paths reported. From 8.0.0-rc.9, each result names
-its project in `graph_root`. For a single-project call on the
+collapsed with the omitted paths reported. From 8.0.0-rc.9,
+`graph_root` names the project of each JSON result, and of each project's block
+in text output. For a single-project call on the
 served project, pass a scalar root or omit `graph_root`. A one-element array
 that names the served project is invalid.
 
