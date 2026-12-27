@@ -98,7 +98,9 @@ federate one request across several graphs. A multi-root array may include the
 project already served by the MCP server; that project participates as a
 read-only member of the federation. Unusable roots are reported as skipped
 when at least one root succeeds, and worktrees of the same repository are
-collapsed with the omitted paths reported. For a single-project call on the
+collapsed with the omitted paths reported. From 8.0.0-rc.9,
+`graph_root` names the project of each JSON result, and of each project's block
+in text output. For a single-project call on the
 served project, pass a scalar root or omit `graph_root`. A one-element array
 that names the served project is invalid.
 
@@ -238,7 +240,7 @@ Writer tools that let agents modify files without regex or shell-quoting hazards
 
 Symlinks and `..` are resolved before the check, so neither can point an edit outside those directories. There is one exception. The indexer follows a symlink inside the root into a directory outside it, so a file the index tracks under such a link (a plain path with no `..`) stays editable through it. Paths inside `.git` and tokensave's own state directory are refused as well. A refused edit fails with a `refusing to edit` error and leaves the file untouched. A rename that would touch a refused file is blocked as a whole. The check and the write are not atomic, so a symlink swapped in between them is followed.
 
-**Read arguments.** `tokensave_read` accepts `file` (alias `path`), `mode`, `lines`, `start` (alias `start_line`), `end` (alias `end_line`), `if_digest`, `force`, `format`, and the graph selectors `graph_root`/`graph_branch`. For a 1-based inclusive range, pass `lines: "40-75"`, `start: 40, end: 75`, or `start_line: 40, end_line: 75`. You can mix spellings, and omitting both end spellings reads to the end of the file. If you send both spellings for the same bound, they must resolve to the same line number, such as `start: 40, start_line: "40"`. A range infers `mode: "lines"` unless a mode is explicit. In lines mode, `lines` takes precedence over the numeric bounds. Unknown parameters such as `offset` and `limit` are rejected by name.
+**Read arguments.** `tokensave_read` accepts `file` (aliases `path` and `file_path`), `mode`, `lines`, `start` (aliases `start_line` and `offset`), `end` (alias `end_line`), `limit`, `if_digest`, `force`, `format`, and the graph selectors `graph_root`/`graph_branch`. For a 1-based inclusive range, pass `lines: "40-75"`, `start: 40, end: 75`, or `start_line: 40, end_line: 75`. You can mix spellings, and omitting both end spellings reads to the end of the file. If you send both spellings for the same bound, they must resolve to the same line number, such as `start: 40, start_line: "40"`. A range infers `mode: "lines"` unless a mode is explicit. In lines mode, `lines` takes precedence over the numeric bounds. `limit` is a number of lines from the start, so `file_path`, `offset` and `limit` work as in the `Read` tool of Claude Code. A `limit` that contradicts `end` is an error. Other unknown parameters are rejected by name.
 
 **What `tokensave_read` reads.** `tokensave_read` reads any file inside the project root, whether the index tracks it or not. That includes files matched by `.gitignore` or by the `exclude` list, such as `vendor/`. The index-backed tools (search, context, symbol, graph and file-listing tools) never return those files, because they are never indexed. `tokensave_read` refuses paths inside `.git`, since `.git/config` can hold credentials, and paths that resolve outside the root (#636, #866).
 
