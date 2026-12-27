@@ -28,9 +28,11 @@ When `tokensave serve` starts, it picks a default project:
 Each tool call then answers from the first of these that applies:
 
 1. **`graph_root`**, when the call passes it. An explicit `graph_root` always wins. See [Query another initialized project](#query-another-initialized-project).
-2. **The default project.** A server that has one never looks at the client's roots.
-3. **The client's roots**, when there is no default project and the client declared the MCP `roots` capability in `initialize`. During the call the server sends `roots/list` to the client. A root can be a project root or any folder inside one, and the server answers from the indexed project that contains the roots. The call then behaves as if it had passed that project as `graph_root`: the graph is opened read-only, node IDs are graph-qualified, no savings are recorded, and only tools that take `graph_root` can answer this way. The call is refused, with the reason, when the roots lie in no indexed project or in several, or when the client reports no roots. Pass `graph_root` in those cases.
+2. **The client's roots**, if the client declared the MCP `roots` capability in `initialize`. For read-only graph calls, the server asks for the client's current roots using `roots/list` when it starts without a default project or after the client sends `notifications/roots/list_changed`. A root can be a project root or a folder inside one. A call that selects a different project opens its graph read-only and returns graph-qualified node IDs.
+3. **The default project**, when the call has no explicit graph selector and workspace routing does not apply.
 4. **Otherwise** the call is refused with the list of registered projects to pass as `graph_root`. `tokensave_status` answers with the same explanation instead of refusing.
+
+After a workspace change, if roots are unavailable, unindexed, empty, or span several projects, TokenSave reports the problem and how to continue. Pass an explicit `graph_root` to select an indexed project. If the intended checkout has no index yet, initialize it, then retry. Clients that cannot send workspace changes should pass `graph_root` when switching projects.
 
 A server with no default project also lists `tokensave_init` and names it in its `initialize` instructions, so an agent can index a project without the CLI and then query it with `graph_root`. See [Project lifecycle](#project-lifecycle).
 
@@ -39,16 +41,14 @@ A server with no default project also lists `tokensave_init` and names it in its
 An MCP proxy (aggregator or gateway), such as [MCPProxy](https://github.com/smart-mcp-proxy/mcpproxy-go), can run one tokensave process for every client: several Claude Code sessions in different repositories, an editor, and so on. They share one MCP session, so the server cannot have a single right default project. Instead, start it with no default project and let each call's roots choose:
 
 - Configure the proxy to run `tokensave serve` without `--path`, from a folder that is in no indexed project. The proxy's install folder is a common choice.
-- The proxy must declare the `roots` capability to tokensave and forward a `roots/list` request sent during a tool call to the client that made that call. tokensave asks again on every call and caches nothing, so the proxy does not need to forward `notifications/roots/list_changed`. tokensave never asks outside a tool call, where a proxy has no caller to forward to.
+- The proxy must declare the `roots` capability to tokensave and forward a `roots/list` request sent during a tool call to the client that made that call. tokensave asks again on every call and caches nothing, so a proxy started without a default project does not need to forward `notifications/roots/list_changed`. tokensave never asks outside a tool call, where a proxy has no caller to forward to.
 
 Limits:
 
 - A call whose caller has no roots is refused unless it passes `graph_root`. This covers REST or CLI calls through the proxy, a client without the `roots` capability, and any call the proxy cannot attribute to a client (MCPProxy cannot when several calls to the same stdio server are in flight). The proxy answers such calls with an empty list. tokensave waits up to 5 seconds for an answer and then refuses the call the same way.
 - A call answered from the roots reads its project like a `graph_root` call. The [on-demand staleness check and catch-up sync](INDEXING.md#index-freshness) run only for a default project, so keep these projects fresh with the git hooks that `tokensave install` offers, or with `tokensave sync`.
 - Tools without a `graph_root` parameter, such as the edit, git and session-memory tools, need a default project.
-- If only one project is registered, `serve` started outside every project uses it as the default project (step 3 above), and roots are not consulted.
-
-A client that launches tokensave inside its own project is unaffected: that project is the default, and the server never sends `roots/list`.
+- If only one project is registered, `serve` started outside every project uses it as the default project (step 3 above), and the default remains active until the server receives a workspace-change notification.
 
 ## Query another initialized project
 
