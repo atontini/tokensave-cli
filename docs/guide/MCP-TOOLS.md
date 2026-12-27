@@ -197,6 +197,11 @@ A type's declarations are its first declaration plus every declaration that reop
 
 Call `tokensave_more` with `{"area":"analysis"}` to discover `tokensave_verify` in the core toolset. Pass `project_root` as the absolute root of the served or registered project. Omit it to use the default project or the project selected by the MCP client's roots. The response includes the project root, an exit code, and a report with diagnostics and suggested actions.
 
+To see the last saved database integrity check, call `tokensave_status` for the
+same graph. When a report is available, `last_integrity_check` includes the
+check timestamps, outcome, and recent diagnostics. The report describes the
+previous check. To verify the current index, use `tokensave_verify`.
+
 ### Code-Health Analytics
 
 Five tools surface structural quality signals from the existing graph. The composite score uses a geometric mean over independent dimensions so no single one can be gamed.
