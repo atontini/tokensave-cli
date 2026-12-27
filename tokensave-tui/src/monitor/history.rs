@@ -15,6 +15,7 @@ const SECONDS_PER_DAY: u64 = 86_400;
 const DETAIL_MIN_ROWS: u16 = 3;
 /// Caption columns that line up both charts in the live view.
 const TREND_CAPTION_WIDTH: usize = 21;
+const TREND_ESTIMATED_USD: &str = "Est. USD";
 const SPARKLINE_LEVELS: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
 const ASCII_LEVELS: [char; 8] = ['_', '-', '~', ':', '=', '+', '*', '#'];
 
@@ -323,9 +324,18 @@ pub(super) fn trend_lines(history: &HistoryView, width: u16, theme: Theme) -> Ve
     let caption_width = TREND_CAPTION_WIDTH;
     plot(
         &mut lines,
-        "Est. USD",
+        TREND_ESTIMATED_USD,
         &costs,
-        usd,
+        |cost| {
+            let amount = usd(cost);
+            let room =
+                width.saturating_sub(costs.len() + TREND_ESTIMATED_USD.len() + " peak   ".len());
+            if amount.len() > room {
+                format!("${cost:.1e}")
+            } else {
+                amount
+            }
+        },
         (caption_width, width),
         theme,
     );
@@ -616,6 +626,23 @@ mod tests {
             "1d bins, 1970-01-01 00:00 to 1970-01-31 00:00 UTC"
         );
         assert_eq!(lines[3], ". none, 0 zero | coverage unmeasured");
+        let last = history.report.as_mut().unwrap().buckets.last_mut().unwrap();
+        last.end_unix_seconds_exclusive -= SECONDS_PER_HOUR;
+        last.usage.estimated_cost_usd = Some(12_000_000_000.0);
+        let lines: Vec<_> = trend_lines(&history, 55, Theme::Monochrome)
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        assert_eq!(lines.len(), 4, "{lines:?}");
+        assert!(lines.iter().all(|line| line.len() <= 55), "{lines:?}");
+        let chart = lines[0]
+            .strip_prefix("Est. USD peak $1.2e10")
+            .unwrap()
+            .trim();
+        assert_eq!(chart.len(), 30);
+        assert!(chart.ends_with('#'));
+        assert!(lines[3].contains("last bin partial | coverage unmeasured"));
+
         history.report.as_mut().unwrap().buckets.truncate(10);
         let lines = trend_lines(&history, 55, Theme::Monochrome);
         assert_eq!(lines[0].to_string().len(), lines[1].to_string().len());

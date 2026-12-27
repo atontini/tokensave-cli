@@ -474,8 +474,11 @@ impl VulnReachabilityView {
     }
 
     pub(crate) fn render(&mut self, frame: &mut Frame<'_>, area: Rect, theme: Theme) {
+        // When the previous report has no rows, there may be no room in
+        // the summary for the new error. Give its warning the first row.
+        let show_title = area.height > 2 || (self.reload_error.is_some() && area.height > 0);
         let [title, body, footer] = Layout::vertical([
-            Constraint::Length(u16::from(area.height > 2)),
+            Constraint::Length(u16::from(show_title)),
             Constraint::Min(0),
             Constraint::Length(u16::from(area.height > 1)),
         ])
@@ -1127,6 +1130,10 @@ pub(crate) mod tests {
         none.findings.clear();
         clean.poll(|request| Some((request, Ok(none))));
         reload(&mut clean, Err("the index is locked".to_owned()));
+        for height in [1, 2, 3] {
+            let text = draw(&mut clean, 36, height);
+            assert!(text.contains("CHECK FAILED, OLD REPORT"), "{text}");
+        }
         assert!(draw(&mut clean, 44, 4).contains("CHECK FAILED"));
         if let Some(Ok(report)) = &mut clean.report {
             report.borrowed_index = Some("main".to_owned());

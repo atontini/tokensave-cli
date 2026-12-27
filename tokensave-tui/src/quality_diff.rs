@@ -9,6 +9,7 @@ use ratatui::widgets::{Paragraph, Wrap};
 use crate::theme::Theme;
 
 mod constants {
+    pub(super) const COMPACT_REPORT_HEIGHT: u16 = 10;
     pub(super) const DETAIL_PANEL_WIDTH: u16 = 92;
     pub(super) const ALL_CONTROLS_WIDTH: u16 = 72;
     pub(super) const MAX_SEARCH_BYTES: usize = 256;
@@ -638,24 +639,35 @@ impl QualityDiffView {
         let narrowed = matches!(self.step, Step::Search)
             || !self.search.is_empty()
             || self.filter != Filter::Changes;
-        let mut lines = vec![
-            verdict,
-            Line::raw(format!(
-                "{} ({}) -> {} ({}) | Branch tips",
-                report.base,
-                short(&report.base_commit),
-                report.target,
-                short(&report.target_commit)
-            )),
-            Line::raw(counts.join(" | ")),
-            Line::raw(format!("Project: {}", report.project)),
-        ];
-        lines.insert(if narrowed { 1 } else { 3 }, Line::raw(shown));
-        let summary = Paragraph::new(lines).wrap(Wrap { trim: true });
+        let compact = narrowed && area.height < constants::COMPACT_REPORT_HEIGHT;
+        let summary = if compact {
+            // Reserve a row for the active search or filter even if the
+            // verdict itself would wrap at this width.
+            Paragraph::new(vec![verdict, Line::raw(shown)])
+        } else {
+            let mut lines = vec![
+                verdict,
+                Line::raw(format!(
+                    "{} ({}) -> {} ({}) | Branch tips",
+                    report.base,
+                    short(&report.base_commit),
+                    report.target,
+                    short(&report.target_commit)
+                )),
+                Line::raw(counts.join(" | ")),
+                Line::raw(format!("Project: {}", report.project)),
+            ];
+            lines.insert(if narrowed { 1 } else { 3 }, Line::raw(shown));
+            Paragraph::new(lines).wrap(Wrap { trim: true })
+        };
         let height = u16::try_from(summary.line_count(area.width)).unwrap_or(u16::MAX);
+        let available = if compact {
+            area.height.min(2)
+        } else {
+            area.height.saturating_sub(2).max(1)
+        };
         let [header, content] = Layout::vertical([
-            // The verdict stays above the findings at every height.
-            Constraint::Length(height.min(area.height.saturating_sub(2).max(1))),
+            Constraint::Length(height.min(available)),
             Constraint::Min(0),
         ])
         .areas(area);
@@ -1073,6 +1085,25 @@ mod tests {
             ));
             None
         });
+    }
+
+    #[test]
+    fn short_reports_keep_the_active_search_or_filter_below_the_verdict() {
+        let mut view = view(Some("main"));
+        assert!(view.poll(|_| Some(Ok(report(false, all_statuses())))));
+        press(&mut view, KeyCode::Char('f'));
+        for height in [3, 5, 9] {
+            let text = screen(&mut view, 28, height);
+            assert!(text.contains("INCOMPLETE"), "{text}");
+            assert!(text.contains("Filter: New"), "{text}");
+        }
+        press(&mut view, KeyCode::Char('/'));
+        press(&mut view, KeyCode::Char('n'));
+        for height in [3, 5, 9] {
+            let text = screen(&mut view, 28, height);
+            assert!(text.contains("INCOMPLETE"), "{text}");
+            assert!(text.contains("Search: n"), "{text}");
+        }
     }
 
     #[test]

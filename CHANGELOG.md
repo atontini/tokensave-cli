@@ -7,6 +7,10 @@ and this project uses [maintenance-based versioning](TOKENSAVE-VERSIONING.md), n
 
 ## [Unreleased]
 
+### Fixed
+
+- Keep active Quality Diff filters visible in short terminal windows, show Explore symbol names before long file paths, and fit both Monitor trends when estimated cost peaks need longer captions, and keep vulnerability reload failures visible. (Refs #1520, #1445)
+
 ## [8.0.0-rc.9] - 2026-12-27
 
 Ninth release candidate for 8.0.0, built on `tokensave-core` 0.1.12 and

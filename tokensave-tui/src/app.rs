@@ -392,6 +392,10 @@ impl Navigation {
         self.section_views[self.section]
     }
 
+    fn monitor_is_shown(&self) -> bool {
+        self.view() == Some(View::Monitor) && matches!(self.overlay, Overlay::None)
+    }
+
     fn open(&mut self, view: View) {
         self.section = view.section();
         self.section_views[self.section] = Some(view);
@@ -767,7 +771,7 @@ pub fn run_app(options: AppOptions, host: &mut impl AppHost) -> io::Result<()> {
             }
         }
         if let Some(feed) = &mut activity {
-            let shown = on_monitor && matches!(navigation.overlay, Overlay::None);
+            let shown = navigation.monitor_is_shown();
             dirty |= monitor.refresh(feed, shown) && shown;
         }
 
@@ -1392,6 +1396,24 @@ mod tests {
         assert_eq!(nav.view(), Some(View::Cost));
         nav.handle(key(KeyCode::Char(']')));
         assert_eq!(nav.view(), Some(View::Monitor));
+    }
+
+    #[test]
+    fn monitor_refresh_visibility_follows_the_selected_view_and_overlays() {
+        let mut navigation = Navigation::new(View::Monitor);
+        let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+        assert!(navigation.monitor_is_shown());
+        navigation.handle(key(KeyCode::Char('?')));
+        assert!(!navigation.monitor_is_shown());
+        navigation.handle(key(KeyCode::Esc));
+        assert!(navigation.monitor_is_shown());
+        navigation.handle(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL));
+        assert!(!navigation.monitor_is_shown());
+        navigation.handle(key(KeyCode::Esc));
+        assert!(navigation.monitor_is_shown());
+        navigation.handle(key(KeyCode::Char(']')));
+        assert_eq!(navigation.view(), Some(View::Gain));
+        assert!(!navigation.monitor_is_shown());
     }
 
     #[test]

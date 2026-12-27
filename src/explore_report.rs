@@ -586,13 +586,38 @@ pub(crate) mod presentation {
 
     impl From<Symbol> for ExploreRow {
         fn from(symbol: Symbol) -> Self {
+            // The location already displays the path. Keep the qualified
+            // symbol within the file at the start of the row.
+            let title = symbol
+                .qualified_name
+                .strip_prefix(symbol.file.as_str())
+                .and_then(|suffix| suffix.strip_prefix("::"))
+                .filter(|title| !title.is_empty())
+                .map(str::to_owned)
+                .unwrap_or(symbol.qualified_name);
             Self {
                 id: symbol.id,
-                title: symbol.qualified_name,
+                title,
                 location: format!("{}:{}  {}", symbol.file, symbol.line, symbol.kind),
                 evidence: None,
             }
         }
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn explore_title_keeps_the_symbol_visible_when_the_qualified_name_starts_with_a_path() {
+        let file = "src/an/unusually/long/and/deep/absolute-looking/path/example.rs";
+        let row: ExploreRow = Symbol {
+            id: "symbol-id".to_owned(),
+            qualified_name: format!("{file}::Workspace::load"),
+            kind: "method",
+            file: file.to_owned(),
+            line: 42,
+        }
+        .into();
+        assert_eq!(row.title, "Workspace::load");
+        assert_eq!(row.location, format!("{file}:42  method"));
     }
 
     impl From<Relationship> for ExploreRow {
