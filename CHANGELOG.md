@@ -109,6 +109,7 @@ each project. The final 8.0.0 will rebuild 7.x indexes in place.
 - Processes started by the MCP server no longer inherit its input, which could make `tokensave_init` hang on Windows (tokensave-dev/tokensave-mcp#78).
 - Preserve introductory notes and uncategorized entries when merging Unreleased into an existing release.
 - Claude Code's managed rules and SessionStart hook now use callable TokenSave MCP names. When TokenSave MCP can query the project, the rules direct Claude to start code research with TokenSave and include TokenSave guidance in requested Explore agents. The rules stay within their 1,381-byte limit. To refresh an existing installation, run `tokensave install --agent claude` (add `--local` for a project install) and start a new Claude Code session. (Refs tokensave-dev/tokensave-benchmarks#3)
+- Fix published wiki links with code in their labels, including the CLI settings and local build instructions.
 
 ## [8.0.0-rc.7] - 2026-12-18
 
