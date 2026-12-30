@@ -1210,12 +1210,6 @@ struct SessionFile {
     len: u64,
 }
 
-/// Write backend used during Claude session ingestion.
-enum ClaudeBackend<'a> {
-    Batch(&'a ClaudeBatchStore),
-    GlobalDb(&'a GlobalDb),
-}
-
 /// Flush pending parsed files through `store`, updating totals only after commit.
 async fn flush_claude_batch(
     store: &ClaudeBatchStore,
@@ -1243,32 +1237,6 @@ async fn flush_claude_batch(
     }
     pending_batch.clear();
     *pending_turns = 0;
-}
-
-/// Persists a single completed file through the per-row `GlobalDb` API fallback.
-async fn write_file_via_global_db(
-    gdb: &GlobalDb,
-    file: PendingFile,
-    total_inserted: &mut u64,
-    total_cost: &mut f64,
-    total_tokens: &mut u64,
-) {
-    for turn in &file.turns {
-        let turn_cost = turn.cost_usd;
-        let turn_tokens = turn.input_tokens + turn.output_tokens;
-        if gdb.insert_turn(turn).await {
-            *total_inserted += 1;
-            *total_cost += turn_cost;
-            *total_tokens += turn_tokens;
-        }
-    }
-    for (message_id, tokens) in &file.tool_result_deltas {
-        if *tokens > 0 {
-            gdb.add_tool_result_tokens(message_id, *tokens).await;
-        }
-    }
-    gdb.set_parse_offset(&file.path_str, file.complete_offset, file.mtime)
-        .await;
 }
 
 /// Collect metadata once per discovered JSONL file, optionally newest-first.
@@ -1312,8 +1280,8 @@ fn collect_session_files_with_meta(
 /// With `budget`, handle newest files first and check the deadline at file and
 /// record boundaries after making forward progress. Discovery and database I/O
 /// can take additional time.
-async fn ingest_claude_with_backend(
-    backend: ClaudeBackend<'_>,
+async fn ingest_claude_with_store(
+    store: &ClaudeBatchStore,
     home: &Path,
     budget: Option<Duration>,
 ) -> IngestStats {
@@ -1322,28 +1290,23 @@ async fn ingest_claude_with_backend(
     let (session_files, claude_sessions, mut had_errors) =
         collect_session_files_with_meta(home, newest_first);
 
-    let mut preloaded_offsets = match backend {
-        ClaudeBackend::Batch(store) => {
-            let discovered: HashSet<&str> = session_files
-                .iter()
-                .map(|file| file.path_str.as_str())
-                .collect();
-            match store.load_offsets(&discovered).await {
-                Ok(offsets) => Some(offsets),
-                Err(error) => {
-                    eprintln!("[tokensave] failed to read Claude parse offsets: {error}");
-                    return IngestStats {
-                        coverage: vec![SourceCoverage {
-                            agent: "claude",
-                            state: CoverageState::Partial,
-                            sessions: claude_sessions,
-                        }],
-                        ..IngestStats::empty()
-                    };
-                }
-            }
+    let discovered: HashSet<&str> = session_files
+        .iter()
+        .map(|file| file.path_str.as_str())
+        .collect();
+    let mut offsets = match store.load_offsets(&discovered).await {
+        Ok(offsets) => offsets,
+        Err(error) => {
+            eprintln!("[tokensave] failed to read Claude parse offsets: {error}");
+            return IngestStats {
+                coverage: vec![SourceCoverage {
+                    agent: "claude",
+                    state: CoverageState::Partial,
+                    sessions: claude_sessions,
+                }],
+                ..IngestStats::empty()
+            };
         }
-        ClaudeBackend::GlobalDb(_) => None,
     };
 
     let mut total_inserted = 0u64;
@@ -1362,23 +1325,14 @@ async fn ingest_claude_with_backend(
             break;
         }
 
-        let (prev_entry, saved_issuing_turns) = match (&backend, &mut preloaded_offsets) {
-            (_, Some(offsets)) => offsets.remove(&file.path_str).map_or_else(
-                || (None, HashMap::new()),
-                |saved| (Some(saved.cursor), saved.issuing_turns),
-            ),
-            (ClaudeBackend::GlobalDb(gdb), None) => {
-                (gdb.get_parse_offset(&file.path_str).await, HashMap::new())
-            }
-            (ClaudeBackend::Batch(_), None) => (None, HashMap::new()),
-        };
+        let (prev_entry, saved_issuing_turns) = offsets.remove(&file.path_str).map_or_else(
+            || (None, HashMap::new()),
+            |saved| (Some(saved.cursor), saved.issuing_turns),
+        );
         let has_prev_offset = prev_entry.is_some();
         let (prev_offset, prev_mtime) = prev_entry.unwrap_or((0, 0));
 
-        if matches!(backend, ClaudeBackend::Batch(_))
-            && prev_offset > 0
-            && (file.len < prev_offset || file.mtime < prev_mtime)
-        {
+        if prev_offset > 0 && (file.len < prev_offset || file.mtime < prev_mtime) {
             // Replaying the prefix can add already-counted result tokens again.
             // Leave this cursor in place and report incomplete coverage.
             had_errors = true;
@@ -1394,11 +1348,8 @@ async fn ingest_claude_with_backend(
             continue;
         }
 
-        let seek_to = if file.len >= prev_offset && file.mtime >= prev_mtime {
-            prev_offset
-        } else {
-            0
-        };
+        // A rewound file was skipped above, so the stored offset is valid.
+        let seek_to = prev_offset;
 
         let (project_hash, session_id) = extract_path_parts(&file.path);
 
@@ -1445,14 +1396,12 @@ async fn ingest_claude_with_backend(
                 }
                 Ok(n) => {
                     current_offset += n as u64;
-                    let complete = line.ends_with(b"\n");
-                    if complete {
-                        complete_offset = current_offset;
-                    } else if matches!(backend, ClaudeBackend::Batch(_)) {
+                    if !line.ends_with(b"\n") {
                         // A trailing record, even valid JSON, waits for its newline
                         // so its deltas can be committed with the cursor.
                         break;
                     }
+                    complete_offset = current_offset;
                     if let Ok(trimmed) = std::str::from_utf8(&line).map(str::trim) {
                         if !trimmed.is_empty() {
                             match parse_transcript_line(
@@ -1484,7 +1433,7 @@ async fn ingest_claude_with_backend(
                             }
                         }
                     } else {
-                        had_errors |= complete;
+                        had_errors = true;
                     }
 
                     lines_since_check += 1;
@@ -1524,33 +1473,19 @@ async fn ingest_claude_with_backend(
                 tool_result_deltas,
                 issuing_turns: issuing_turn,
             };
-            match backend {
-                ClaudeBackend::Batch(store) => {
-                    pending_turns += pending.turns.len();
-                    pending_batch.push(pending);
-                    if pending_turns >= CLAUDE_TX_BATCH_TURNS {
-                        flush_claude_batch(
-                            store,
-                            &mut pending_batch,
-                            &mut pending_turns,
-                            &mut total_inserted,
-                            &mut total_cost,
-                            &mut total_tokens,
-                            &mut had_errors,
-                        )
-                        .await;
-                    }
-                }
-                ClaudeBackend::GlobalDb(gdb) => {
-                    write_file_via_global_db(
-                        gdb,
-                        pending,
-                        &mut total_inserted,
-                        &mut total_cost,
-                        &mut total_tokens,
-                    )
-                    .await;
-                }
+            pending_turns += pending.turns.len();
+            pending_batch.push(pending);
+            if pending_turns >= CLAUDE_TX_BATCH_TURNS {
+                flush_claude_batch(
+                    store,
+                    &mut pending_batch,
+                    &mut pending_turns,
+                    &mut total_inserted,
+                    &mut total_cost,
+                    &mut total_tokens,
+                    &mut had_errors,
+                )
+                .await;
             }
         }
 
@@ -1559,18 +1494,16 @@ async fn ingest_claude_with_backend(
         }
     }
 
-    if let ClaudeBackend::Batch(store) = backend {
-        flush_claude_batch(
-            store,
-            &mut pending_batch,
-            &mut pending_turns,
-            &mut total_inserted,
-            &mut total_cost,
-            &mut total_tokens,
-            &mut had_errors,
-        )
-        .await;
-    }
+    flush_claude_batch(
+        store,
+        &mut pending_batch,
+        &mut pending_turns,
+        &mut total_inserted,
+        &mut total_cost,
+        &mut total_tokens,
+        &mut had_errors,
+    )
+    .await;
 
     let claude_state = if had_errors || deferred {
         CoverageState::Partial
@@ -1590,16 +1523,6 @@ async fn ingest_claude_with_backend(
             state: claude_state,
             sessions: claude_sessions,
         }],
-    }
-}
-
-/// Ingest Claude sessions with the same checkpoints as Stop for file-backed databases.
-async fn ingest_claude_from_home(gdb: &GlobalDb, home: &Path) -> IngestStats {
-    if let Some(db_path) = gdb.database_path() {
-        ingest_claude_from_home_at(db_path, home, None).await
-    } else {
-        // An in-memory database cannot share checkpoints with another connection.
-        ingest_claude_with_backend(ClaudeBackend::GlobalDb(gdb), home, None).await
     }
 }
 
@@ -1627,13 +1550,7 @@ async fn ingest_claude_from_home_at(
             };
         }
     };
-    ingest_claude_with_backend(ClaudeBackend::Batch(&store), home, budget).await
-}
-
-/// Ingest Claude, Droid, Copilot and Pi sessions from `home`.
-pub(crate) async fn ingest_from_home(gdb: &GlobalDb, home: &Path) -> IngestStats {
-    let claude = ingest_claude_from_home(gdb, home).await;
-    ingest_non_claude_from_home(gdb, home, claude).await
+    ingest_claude_with_store(&store, home, budget).await
 }
 
 /// Ingest all session sources from `home`, using batched transactions at `db_path`
@@ -1715,12 +1632,13 @@ async fn ingest_pi_from_home(gdb: &GlobalDb, home: &Path) -> IngestStats {
 
 /// Ingest only Claude Code session files, skipping any Droid scan.
 ///
-/// File-backed handles use the same atomic checkpoints as the CLI Stop hook.
-pub async fn ingest_claude_only(gdb: &GlobalDb) -> IngestStats {
+/// `db_path` must already have been opened and migrated via `GlobalDb`. It
+/// uses the same atomic checkpoints as the CLI Stop hook.
+pub async fn ingest_claude_only(db_path: &Path) -> IngestStats {
     let Some(home) = crate::agents::home_dir() else {
         return IngestStats::empty();
     };
-    ingest_claude_from_home(gdb, &home).await
+    ingest_claude_from_home_at(db_path, &home, None).await
 }
 
 /// Ingest Claude Code session files for `tokensave hook-stop` using batched
@@ -1764,17 +1682,9 @@ pub(crate) fn has_local_sources(home: &Path) -> bool {
 /// Ingest all session files from every supported agent into the global DB.
 /// Uses offset tracking to only parse new lines since the last run.
 ///
-/// File-backed handles keep pending tool uses with the cursor, including when
-/// sharing the database with the CLI Stop hook.
-pub async fn ingest(gdb: &GlobalDb) -> IngestStats {
-    let Some(home) = crate::agents::home_dir() else {
-        return IngestStats::empty();
-    };
-    ingest_from_home(gdb, &home).await
-}
-
-/// Like [`ingest`], but writes Claude Code turns through batched transactions
-/// at `db_path` (which must already have been opened/migrated via `GlobalDb`).
+/// `db_path` must be the file `gdb` was opened from. Claude Code turns are
+/// written there in batched transactions that keep pending tool uses with the
+/// cursor, as the CLI Stop hook does.
 pub async fn ingest_at(gdb: &GlobalDb, db_path: &Path) -> IngestStats {
     let Some(home) = crate::agents::home_dir() else {
         return IngestStats::empty();
@@ -1788,20 +1698,24 @@ mod tests {
     use super::*;
     use tempfile::TempDir;
 
+    fn test_db_path(tmp: &TempDir) -> PathBuf {
+        tmp.path().join(".tokensave").join("global.db")
+    }
+
     async fn open_test_db(tmp: &TempDir) -> GlobalDb {
-        let db_path = tmp.path().join(".tokensave").join("global.db");
+        let db_path = test_db_path(tmp);
         std::fs::create_dir_all(db_path.parent().unwrap()).unwrap();
         GlobalDb::open_at(&db_path).await.unwrap()
     }
 
-    /// `ingest_claude_from_home` must not populate Droid coverage or `turns_updated`.
+    /// `ingest_claude_from_home_at` must not populate Droid coverage or `turns_updated`.
     #[tokio::test]
     async fn claude_only_ingest_has_no_droid_coverage() {
         let home_tmp = TempDir::new().unwrap();
         let db_tmp = TempDir::new().unwrap();
-        let gdb = open_test_db(&db_tmp).await;
+        let _gdb = open_test_db(&db_tmp).await;
 
-        let stats = ingest_claude_from_home(&gdb, home_tmp.path()).await;
+        let stats = ingest_claude_from_home_at(&test_db_path(&db_tmp), home_tmp.path(), None).await;
 
         assert_eq!(
             stats.turns_updated, 0,
@@ -1839,7 +1753,7 @@ mod tests {
         partial.extend_from_slice(&next.as_bytes()[..split]);
         fs::write(&file, partial).unwrap();
 
-        let initial = ingest_claude_from_home(&gdb, home.path()).await;
+        let initial = ingest_claude_from_home_at(&test_db_path(&db), home.path(), None).await;
         assert_eq!(initial.turns_inserted, 1);
         assert_eq!(initial.coverage[0].state, CoverageState::Complete);
         assert_eq!(
@@ -1855,20 +1769,20 @@ mod tests {
             .set_modified(mtime)
             .unwrap();
         assert_eq!(
-            ingest_claude_from_home(&gdb, home.path())
+            ingest_claude_from_home_at(&test_db_path(&db), home.path(), None)
                 .await
                 .turns_inserted,
             0
         );
         assert_eq!(
-            ingest_claude_from_home(&gdb, home.path())
+            ingest_claude_from_home_at(&test_db_path(&db), home.path(), None)
                 .await
                 .turns_inserted,
             0
         );
         fs::write(&file, format!("{prefix}{next}\n")).unwrap();
         assert_eq!(
-            ingest_claude_from_home(&gdb, home.path())
+            ingest_claude_from_home_at(&test_db_path(&db), home.path(), None)
                 .await
                 .turns_inserted,
             1
@@ -1903,7 +1817,7 @@ mod tests {
         std::fs::write(session_dir.join("sess.jsonl"), FIXTURE).unwrap();
         let gdb = open_test_db(&db_tmp).await;
 
-        let stats = ingest_claude_from_home(&gdb, home_tmp.path()).await;
+        let stats = ingest_claude_from_home_at(&test_db_path(&db_tmp), home_tmp.path(), None).await;
         assert_eq!(stats.turns_inserted, 10);
 
         let rows = gdb.nav_turns_since(0).await;
@@ -1990,9 +1904,9 @@ mod tests {
             projects.join("broken.jsonl"),
         )
         .unwrap();
-        let gdb = open_test_db(&db_tmp).await;
+        let _gdb = open_test_db(&db_tmp).await;
 
-        let stats = ingest_claude_from_home(&gdb, home_tmp.path()).await;
+        let stats = ingest_claude_from_home_at(&test_db_path(&db_tmp), home_tmp.path(), None).await;
 
         assert_eq!(stats.coverage[0].state, CoverageState::Partial);
         assert_eq!(stats.coverage[0].sessions, 1);
@@ -2394,7 +2308,7 @@ mod tests {
 
         let advanced = format!("{initial}{{}}\n");
         fs::write(&file, &advanced).unwrap();
-        let full = ingest_from_home(&gdb, home.path()).await;
+        let full = ingest_from_home_at(&gdb, &db_path, home.path()).await;
         assert_eq!(full.coverage[0].state, CoverageState::Complete);
         assert_eq!(
             gdb.get_parse_offset(path).await.unwrap().0,
@@ -2407,7 +2321,7 @@ mod tests {
         assert_eq!(stop.coverage[0].state, CoverageState::Complete);
         assert_eq!(gdb.nav_turns_since(0).await, [("Read".to_owned(), 5)]);
 
-        ingest_claude_from_home(&gdb, home.path()).await;
+        ingest_claude_from_home_at(&db_path, home.path(), None).await;
         assert_eq!(gdb.nav_turns_since(0).await, [("Read".to_owned(), 5)]);
     }
 

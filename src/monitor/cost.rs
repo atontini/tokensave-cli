@@ -238,17 +238,6 @@ pub(super) async fn collect_cost() -> CostCache {
     cache
 }
 
-#[cfg(test)]
-pub(super) async fn refresh_cost_cache_from_home(
-    cache: &mut CostCache,
-    gdb: &crate::global_db::GlobalDb,
-    home: &Path,
-    now_epoch: u64,
-) {
-    let stats = crate::accounting::parser::ingest_from_home(gdb, home).await;
-    update_cost_cache(cache, gdb, stats, now_epoch).await;
-}
-
 async fn refresh_cost_cache_from_home_at(
     cache: &mut CostCache,
     gdb: &crate::global_db::GlobalDb,
@@ -403,7 +392,7 @@ mod tests {
         let gdb = GlobalDb::open_at(&db_path).await.unwrap();
         let mut cache = CostCache::new();
 
-        refresh_cost_cache_from_home(&mut cache, &gdb, &home, 0).await;
+        refresh_cost_cache_from_home_at(&mut cache, &gdb, &db_path, &home, 0).await;
 
         assert_eq!(cache.copilot_state, CoverageState::Complete);
         assert_eq!(cache.week_aiu, Some(900_000_000_000));
@@ -411,7 +400,7 @@ mod tests {
         assert!(cost_panel_lines(&cache)[1].contains("Copilot: 900 AIU"));
 
         fs::remove_dir_all(home.join(".copilot")).unwrap();
-        refresh_cost_cache_from_home(&mut cache, &gdb, &home, 0).await;
+        refresh_cost_cache_from_home_at(&mut cache, &gdb, &db_path, &home, 0).await;
 
         assert_eq!(cache.copilot_state, CoverageState::Absent);
         assert_eq!(cache.week_aiu, None);
@@ -436,7 +425,7 @@ mod tests {
         let gdb = GlobalDb::open_at(&db_path).await.unwrap();
         let mut cache = CostCache::new();
 
-        refresh_cost_cache_from_home(&mut cache, &gdb, &home, 0).await;
+        refresh_cost_cache_from_home_at(&mut cache, &gdb, &db_path, &home, 0).await;
 
         assert!((cache.today_cost - 1.25).abs() < 1e-12);
         assert!(
@@ -463,9 +452,9 @@ mod tests {
         let gdb = GlobalDb::open_at(&db_path).await.unwrap();
         let mut cache = CostCache::new();
 
-        refresh_cost_cache_from_home(&mut cache, &gdb, &home, 0).await;
+        refresh_cost_cache_from_home_at(&mut cache, &gdb, &db_path, &home, 0).await;
         fs::remove_dir_all(home.join(".augment")).unwrap();
-        refresh_cost_cache_from_home(&mut cache, &gdb, &home, 0).await;
+        refresh_cost_cache_from_home_at(&mut cache, &gdb, &db_path, &home, 0).await;
 
         assert!(cache.today_cost.abs() < 1e-12);
         assert!(
@@ -507,9 +496,8 @@ mod tests {
         use crate::types::CostTurn;
 
         let dir = TempDir::new().unwrap();
-        let db = GlobalDb::open_at(&dir.path().join("global.db"))
-            .await
-            .unwrap();
+        let db_path = dir.path().join("global.db");
+        let db = GlobalDb::open_at(&db_path).await.unwrap();
         let turn = CostTurn {
             message_id: "yesterday".into(),
             model: "model".into(),
@@ -535,12 +523,12 @@ mod tests {
         };
         assert!(db.insert_turn(&pi_turn).await);
         let mut cache = CostCache::new();
-        refresh_cost_cache_from_home(&mut cache, &db, dir.path(), 1).await;
+        refresh_cost_cache_from_home_at(&mut cache, &db, &db_path, dir.path(), 1).await;
         assert_eq!(cache.top_model, "model");
         let report = cache.report().unwrap();
         assert_eq!(report.today_utc.estimated_cost_usd, Some(1.0));
         assert_eq!(report.today_utc.reported_pi_cost_usd, Some(8.0));
-        refresh_cost_cache_from_home(&mut cache, &db, dir.path(), 86_400).await;
+        refresh_cost_cache_from_home_at(&mut cache, &db, &db_path, dir.path(), 86_400).await;
         assert_eq!(cache.top_model, "");
         assert_eq!(cache.top_model_cost, 0.0);
     }

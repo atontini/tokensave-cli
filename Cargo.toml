@@ -305,8 +305,6 @@ path = "tests/core_default_host_version_test.rs"
 # copy once a libsql release carries the #704 fix;
 # `tests/vendored_libsql_test.rs` fails if the two drift apart.
 [patch.crates-io]
-# Temporary for PR #1538 until the database-path API ships in tokensave-mcp.
-tokensave-mcp = { git = "https://github.com/atontini/tokensave-mcp.git", rev = "b4ad2119dae8d1994ef52a783b7b138d1f5e9653" }
 libsql = { path = "vendor/libsql" }
 
 # Faster test compilation, reduced debuginfo bloat (216.7 MiB vs 395.3 MiB per test binary, -45%),
