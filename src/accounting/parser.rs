@@ -1593,12 +1593,14 @@ async fn ingest_claude_with_backend(
     }
 }
 
-/// Ingest only Claude Code session files from `home`, skipping any Droid scan.
-///
-/// Shared by the Claude Stop hook and the full coordinated ingest. Keeping this
-/// as a helper avoids duplicating the offset-tracking loop.
+/// Ingest Claude sessions with the same checkpoints as Stop for file-backed databases.
 async fn ingest_claude_from_home(gdb: &GlobalDb, home: &Path) -> IngestStats {
-    ingest_claude_with_backend(ClaudeBackend::GlobalDb(gdb), home, None).await
+    if let Some(db_path) = gdb.database_path() {
+        ingest_claude_from_home_at(db_path, home, None).await
+    } else {
+        // An in-memory database cannot share checkpoints with another connection.
+        ingest_claude_with_backend(ClaudeBackend::GlobalDb(gdb), home, None).await
+    }
 }
 
 /// Ingest Claude Code session files from `home` into `db_path` using batched
@@ -1713,9 +1715,7 @@ async fn ingest_pi_from_home(gdb: &GlobalDb, home: &Path) -> IngestStats {
 
 /// Ingest only Claude Code session files, skipping any Droid scan.
 ///
-/// This legacy writer takes a caller-owned database handle without a path.
-/// Use a separate database from the CLI Stop hook. Advancing a shared cursor
-/// through this API can drop pending tool-result attribution.
+/// File-backed handles use the same atomic checkpoints as the CLI Stop hook.
 pub async fn ingest_claude_only(gdb: &GlobalDb) -> IngestStats {
     let Some(home) = crate::agents::home_dir() else {
         return IngestStats::empty();
@@ -1764,9 +1764,8 @@ pub(crate) fn has_local_sources(home: &Path) -> bool {
 /// Ingest all session files from every supported agent into the global DB.
 /// Uses offset tracking to only parse new lines since the last run.
 ///
-/// This legacy writer takes a caller-owned database handle without a path.
-/// Use [`ingest_at`] with the matching database path when sharing a database
-/// with the CLI Stop hook, so both calls keep pending tool uses with the cursor.
+/// File-backed handles keep pending tool uses with the cursor, including when
+/// sharing the database with the CLI Stop hook.
 pub async fn ingest(gdb: &GlobalDb) -> IngestStats {
     let Some(home) = crate::agents::home_dir() else {
         return IngestStats::empty();
@@ -1859,7 +1858,7 @@ mod tests {
             ingest_claude_from_home(&gdb, home.path())
                 .await
                 .turns_inserted,
-            1
+            0
         );
         assert_eq!(
             ingest_claude_from_home(&gdb, home.path())
@@ -1872,7 +1871,7 @@ mod tests {
             ingest_claude_from_home(&gdb, home.path())
                 .await
                 .turns_inserted,
-            0
+            1
         );
         assert_eq!(
             gdb.get_parse_offset(path).await.unwrap().0,
@@ -2366,7 +2365,7 @@ mod tests {
         let prefix = format!("{CHECKPOINT_ASSISTANT}\n{CHECKPOINT_RESULT}\n");
         fs::write(&file, format!("{prefix}{{}}\n")).unwrap();
         ingest_claude_from_home_at(&db_path, home.path(), None).await;
-        let original_cursor = gdb.get_parse_offset(path).await.expect("initial cursor");
+        let original_cursor = gdb.get_parse_offset(path).await.unwrap();
         assert_eq!(gdb.nav_turns_since(0).await, [("Read".to_string(), 5)]);
 
         fs::write(&file, prefix).unwrap();
@@ -2374,6 +2373,42 @@ mod tests {
         assert_eq!(stats.coverage[0].state, CoverageState::Partial);
         assert_eq!(gdb.get_parse_offset(path).await, Some(original_cursor));
         assert_eq!(gdb.nav_turns_since(0).await, [("Read".to_string(), 5)]);
+    }
+
+    #[tokio::test]
+    async fn full_ingest_preserves_pending_tool_uses_between_stop_calls() {
+        let home = TempDir::new().unwrap();
+        let db = TempDir::new().unwrap();
+        let db_path = db.path().join("custom-global.db");
+        let gdb = GlobalDb::open_at(&db_path).await.unwrap();
+        let dir = home.path().join(".claude").join("projects").join("repo");
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("session.jsonl");
+        let path = file.to_str().unwrap();
+
+        let initial = format!("{CHECKPOINT_ASSISTANT}\n");
+        fs::write(&file, &initial).unwrap();
+        let stop =
+            ingest_claude_from_home_at(&db_path, home.path(), Some(CLAUDE_HOOK_STOP_BUDGET)).await;
+        assert_eq!(stop.turns_inserted, 1);
+
+        let advanced = format!("{initial}{{}}\n");
+        fs::write(&file, &advanced).unwrap();
+        let full = ingest_from_home(&gdb, home.path()).await;
+        assert_eq!(full.coverage[0].state, CoverageState::Complete);
+        assert_eq!(
+            gdb.get_parse_offset(path).await.unwrap().0,
+            advanced.len() as u64
+        );
+
+        fs::write(&file, format!("{advanced}{CHECKPOINT_RESULT}\n")).unwrap();
+        let stop =
+            ingest_claude_from_home_at(&db_path, home.path(), Some(CLAUDE_HOOK_STOP_BUDGET)).await;
+        assert_eq!(stop.coverage[0].state, CoverageState::Complete);
+        assert_eq!(gdb.nav_turns_since(0).await, [("Read".to_owned(), 5)]);
+
+        ingest_claude_from_home(&gdb, home.path()).await;
+        assert_eq!(gdb.nav_turns_since(0).await, [("Read".to_owned(), 5)]);
     }
 
     #[tokio::test]
