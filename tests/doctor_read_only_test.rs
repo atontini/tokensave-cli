@@ -181,7 +181,6 @@ fn read_only_doctor_does_not_create_missing_user_state() {
 #[tokio::test]
 async fn tui_doctor_quits_promptly_while_git_check_is_in_flight() {
     use std::os::unix::fs::PermissionsExt;
-    use std::time::{Duration, Instant};
 
     let temp = tempfile::tempdir().expect("create fixture");
     let home = temp.path().join("home");
@@ -189,6 +188,7 @@ async fn tui_doctor_quits_promptly_while_git_check_is_in_flight() {
     let config_dir = home.join("config");
     let bin_dir = temp.path().join("bin");
     let started_marker = temp.path().join("git-started");
+    let completed_marker = temp.path().join("git-completed");
     fs::create_dir_all(&config_dir).expect("create config dir");
     fs::create_dir_all(&bin_dir).expect("create bin dir");
 
@@ -208,10 +208,7 @@ async fn tui_doctor_quits_promptly_while_git_check_is_in_flight() {
     let fake_git = bin_dir.join("git");
     fs::write(
         &fake_git,
-        format!(
-            "#!/bin/sh\nif [ \"$1\" = \"rev-parse\" ]; then\n  : > '{}'\n  sleep 4\nfi\nexit 1\n",
-            started_marker.display()
-        ),
+        "#!/bin/sh\nif [ \"$1\" = \"rev-parse\" ]; then\n  : > \"$DOCTOR_GIT_STARTED\"\n  sleep 8\n  : > \"$DOCTOR_GIT_COMPLETED\"\nfi\nexit 1\n",
     )
     .expect("write fake git");
     let mut perms = fs::metadata(&fake_git)
@@ -229,7 +226,9 @@ async fn tui_doctor_quits_promptly_while_git_check_is_in_flight() {
     let driver = r#"
 import fcntl, os, pty, re, select, struct, subprocess, sys, termios, time
 
-exe, project, home, config_dir, marker = sys.argv[1:6]
+exe, project, home, config_dir = sys.argv[1:5]
+marker = os.environ["DOCTOR_GIT_STARTED"]
+completed = os.environ["DOCTOR_GIT_COMPLETED"]
 master, slave = pty.openpty()
 fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 8, 36, 0, 0))
 original_mode = termios.tcgetattr(slave)
@@ -280,6 +279,7 @@ try:
     assert exit_screen in buf, f"terminal alternate screen was not restored; screen={buf!r}"
     rc = proc.wait(timeout=max(0, quit_deadline - time.monotonic()))
     assert rc == 0, f"unexpected exit status {rc}"
+    assert not os.path.exists(completed), "quit waited for the fake git check"
     assert termios.tcgetattr(slave) == original_mode, "terminal mode was not restored"
 finally:
     if proc.poll() is None:
@@ -289,7 +289,6 @@ finally:
     os.close(master)
 "#;
 
-    let started = Instant::now();
     let output = Command::new("python3")
         .arg("-c")
         .arg(driver)
@@ -297,7 +296,8 @@ finally:
         .arg(&project)
         .arg(&home)
         .arg(&config_dir)
-        .arg(&started_marker)
+        .env("DOCTOR_GIT_STARTED", &started_marker)
+        .env("DOCTOR_GIT_COMPLETED", &completed_marker)
         .env("PATH", path_env)
         .output()
         .expect("run python3 PTY harness");
@@ -306,10 +306,5 @@ finally:
         "PTY quit test failed: stdout={} stderr={}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
-    );
-    assert!(
-        started.elapsed() < Duration::from_secs(3),
-        "test should finish before the 4s fake git sleep: {:?}",
-        started.elapsed()
     );
 }
