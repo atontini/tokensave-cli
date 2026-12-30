@@ -637,7 +637,7 @@ impl ExploreView {
         if self.panel == Panel::DeadCode {
             lines.extend(
                 [
-                    "Non-public functions, no trait methods",
+                    "Non-public fns, no trait methods",
                     "Dynamic use is not covered",
                 ]
                 .map(|line| Line::styled(line, theme.accent())),
@@ -1077,9 +1077,12 @@ mod tests {
             ExploreRequest::DeadCode,
             ExploreUpdate::DeadCode(rows(vec![row("unused")])),
         );
-        for width in [40, 100] {
+        for width in [36, 40, 100] {
             let list = draw(&mut view, width);
-            assert!(list.contains("no trait methods"), "{width}\n{list}");
+            assert!(
+                list.contains("Non-public fns, no trait methods"),
+                "{width}\n{list}"
+            );
             assert!(
                 list.contains("Dynamic use is not covered"),
                 "{width}\n{list}"

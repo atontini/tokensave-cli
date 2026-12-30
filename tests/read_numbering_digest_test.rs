@@ -391,9 +391,9 @@ async fn missing_arguments_name_both_spellings() {
 async fn unknown_read_parameters_are_named_before_range_or_file_errors() {
     let (_dir, cg) = setup().await;
     for args in [
-        json!({ "path": "missing.md", "mode": "lines", "offset": 40, "limit": 35 }),
-        json!({ "path": "src/main.rs", "start_line": 5, "end_line": 6, "offset": 5, "limit": 2 }),
-        json!({ "path": "src/main.rs", "mode": "full", "offset": 5, "limit": 2 }),
+        json!({ "path": "missing.md", "mode": "lines", "first": 40, "count": 35 }),
+        json!({ "path": "src/main.rs", "start_line": 5, "end_line": 6, "first": 5, "count": 2 }),
+        json!({ "path": "src/main.rs", "mode": "full", "first": 5, "count": 2 }),
     ] {
         let message = read_err(&cg, args).await;
         let (_, details) = message
@@ -403,11 +403,11 @@ async fn unknown_read_parameters_are_named_before_range_or_file_errors() {
             .split_once(';')
             .expect("unknown parameters should precede accepted parameters");
         assert!(
-            matches!(unknown, "offset, limit" | "limit, offset"),
+            matches!(unknown, "first, count" | "count, first"),
             "{message}"
         );
         assert!(
-            message.contains("'lines'") && message.contains("'start'/'end'"),
+            message.contains("'lines'") && message.contains("'start'/'end'/'limit'"),
             "{message}"
         );
         assert!(!message.contains("requires"), "{message}");
@@ -415,13 +415,39 @@ async fn unknown_read_parameters_are_named_before_range_or_file_errors() {
     let digest = text_digest(&read(&cg, json!({ "file": "src/main.rs" })).await);
     let message = read_err(
         &cg,
-        json!({ "file": "src/main.rs", "if_digest": digest, "offset": 5, "limit": 2 }),
+        json!({ "file": "src/main.rs", "if_digest": digest, "first": 5, "count": 2 }),
     )
     .await;
     assert!(
-        message.contains("offset") && message.contains("limit"),
+        message.contains("first, count") || message.contains("count, first"),
         "{message}"
     );
+}
+
+#[tokio::test]
+async fn parameters_of_claude_codes_read_tool_are_accepted() {
+    let (_dir, cg) = setup().await;
+    let expected = read_json(&cg, json!({ "file": "src/main.rs", "start": 5, "end": 6 })).await;
+    let result = read_json(
+        &cg,
+        json!({ "file_path": "src/main.rs", "offset": 5, "limit": 2 }),
+    )
+    .await;
+    assert_eq!(result["mode"], "lines");
+    assert_eq!(result["body"], expected["body"]);
+    // The same range in both spellings is no conflict.
+    let result = read_json(
+        &cg,
+        json!({ "path": "src/main.rs", "start_line": 5, "end_line": 6, "offset": 5, "limit": 2, "force": true }),
+    )
+    .await;
+    assert_eq!(result["body"], expected["body"]);
+    let message = read_err(
+        &cg,
+        json!({ "file_path": "src/main.rs", "offset": 5, "limit": 2, "end": 9 }),
+    )
+    .await;
+    assert!(message.contains("limit"), "{message}");
 }
 
 #[tokio::test]

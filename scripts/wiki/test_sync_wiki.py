@@ -145,6 +145,52 @@ class BuildTest(unittest.TestCase):
         self.assertIn("(https://example.com)", page)
         self.assertIn('src="https://raw.githubusercontent.com/owner/repo/main/src/logo.png"', page)
 
+    def test_code_labels_keep_their_text_and_get_wiki_targets(self):
+        source = (
+            '[`CLI` settings](SECOND.md#details "Read more") and '
+            '[`scripts/dev-build` runner](../../CONTRIBUTING.md)\n'
+            '![`logo`](../../src/logo.png) and [`x[y]` or `z`](SECOND.md)'
+        )
+        self.assertEqual(
+            sync_wiki.Converter(self.fixture.root, "owner/repo", "main").convert(source),
+            '[`CLI` settings](Second#details "Read more") and '
+            '[`scripts/dev-build` runner](https://github.com/owner/repo/blob/main/CONTRIBUTING.md)\n'
+            '![`logo`](https://raw.githubusercontent.com/owner/repo/main/src/logo.png) and '
+            '[`x[y]` or `z`](Second)',
+        )
+
+    def test_examples_in_code_stay_literal_even_inside_a_label(self):
+        source = (
+            '`[bad](MISSING.md)` [see ``[a](FIRST.md) and `b` here``](SECOND.md) '
+            '`<img src="MISSING.png">` <a href="FIRST.md">first</a>'
+        )
+        self.assertEqual(
+            list(sync_wiki.links(source)),
+            [(1, "SECOND.md", False), (1, "FIRST.md", False)],
+        )
+        self.assertEqual(
+            sync_wiki.Converter(self.fixture.root, "owner/repo", "main").convert(source),
+            source.replace('](SECOND.md)', '](Second)').replace('href="FIRST.md"', 'href="First-Page"'),
+        )
+
+    def test_escaped_and_unmatched_backticks_do_not_hide_links(self):
+        converter = sync_wiki.Converter(self.fixture.root, "owner/repo", "main")
+        for source in (
+            r"\` [page](SECOND.md) \` `[example](MISSING.md)`",
+            "unmatched `` [page](SECOND.md) `[example](MISSING.md)`",
+            r"\\`[example](MISSING.md)` [page](SECOND.md)",
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(list(sync_wiki.links(source)), [(1, "SECOND.md", False)])
+                self.assertEqual(converter.convert(source), source.replace("SECOND.md", "Second"))
+
+    def test_validation_catches_a_broken_link_with_code_in_the_label(self):
+        source = '[`[` and `]` characters](MISSING.md) [`help`](FIRST.md#missing)'
+        self.assertEqual(
+            list(sync_wiki.links(source)),
+            [(1, "MISSING.md", False), (1, "FIRST.md#missing", False)],
+        )
+
     def test_code_is_left_alone(self):
         page = self.read("First-Page.md")
         self.assertIn("`[inline](NOT-A-LINK.md)`", page)
