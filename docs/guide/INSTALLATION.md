@@ -250,6 +250,32 @@ cargo clippy --workspace --all-targets --locked
 Development commands use debug builds; installation uses optimized release output
 only (`cargo install --path . --locked`). `target/debug` is never an installation input.
 
+### Source installs with limited temporary space
+
+If a native compiler reports `Disk quota exceeded` or runs out of space while
+creating temporary files, choose a writable volume with enough free space for
+both temporary files and build artifacts. For a Linux or macOS checkout:
+
+```bash
+build_dir=/path/on/a/larger/volume/tokensave-build
+mkdir -p "$build_dir/tmp" "$build_dir/target"
+TMPDIR="$build_dir/tmp" CARGO_TARGET_DIR="$build_dir/target" CARGO_BUILD_JOBS=2 \
+  cargo install --path . --locked
+```
+
+`TMPDIR` moves temporary compiler output on Unix. On Windows, set `TEMP` and
+`TMP` in the build shell. `CARGO_TARGET_DIR` places build artifacts on the chosen
+volume and allows Cargo to reuse compatible artifacts on the next build. If you
+configure `CARGO_BUILD_BUILD_DIR` separately, put it on a volume with enough
+space too. `CARGO_BUILD_JOBS` limits concurrent compilation jobs. These settings
+also apply to source installs using `--git`; keep the same source, features and
+installation root when retrying. [Cargo install](https://doc.rust-lang.org/cargo/commands/cargo-install.html)
+
+The language tier controls which extractors TokenSave ships. The engine's
+current grammar bundle can still compile native parsers outside the selected
+tier. A [prebuilt archive](https://github.com/tokensave-dev/tokensave-cli/releases/latest)
+avoids local compiler and build-artifact storage.
+
 For local development on Linux and macOS, the optional
 [`scripts/dev-build` runner](../../CONTRIBUTING.md#optional-blaze-for-local-builds-and-tests)
 prefers Blaze when it is installed and usable, with Cargo fallback.
