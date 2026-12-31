@@ -80,6 +80,11 @@ jobs:
             cli_source: &cli_source
               - 'src/**'
 
+            # Documentation that CLI unit tests read with include_str!. Keep in
+            # step with is_non_code in .github/scripts/non-code-only.sh.
+            cli_test_docs: &cli_test_docs
+              - 'docs/guide/AGENT-INTEGRATIONS.md'
+
             audit:
               - *ci
               - 'Cargo.toml'
@@ -107,6 +112,7 @@ jobs:
               - *workspace
               - *cli_build
               - *cli_source
+              - *cli_test_docs
               - 'tests/**/*.rs'
               - 'examples/**'
               - 'benches/**'
@@ -118,6 +124,7 @@ jobs:
               - *workspace
               - *cli_build
               - *cli_source
+              - *cli_test_docs
               - 'tests/**'
               - 'examples/**'
               - 'benches/**'

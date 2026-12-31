@@ -9,6 +9,7 @@ and this project uses [maintenance-based versioning](TOKENSAVE-VERSIONING.md), n
 
 ### Changed
 
+- Guide agents back to TokenSave after a targeted native fallback, and keep direct database inspection in the advanced troubleshooting guide. (Refs #1272)
 - Scope the CLI's direct grammar dependencies to developer targets and document source installation on systems with limited temporary disk space. (Refs #1477)
 
 ## [8.0.0-rc.9] - 2026-12-27

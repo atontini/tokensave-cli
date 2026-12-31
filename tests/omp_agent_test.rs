@@ -971,7 +971,10 @@ fn registry_and_rules_expose_omp_independently_from_pi() {
     assert!(omp.contains("scout"));
     assert!(omp.contains("graph_root"));
     assert!(omp.contains("graph_branch"));
-    assert!(omp.contains("SQL fallback"));
+    // Direct database inspection lives in the integration guide (#1272); the
+    // installed rules send a failed lookup to a native tool and back.
+    assert!(!omp.contains("SQL fallback"));
+    assert!(omp.contains("resume TokenSave for subsequent indexed work"));
     assert!(omp.contains("Tool gaps"));
     assert!(!omp.contains("NEVER use Agent(subagent_type=Explore)"));
 }

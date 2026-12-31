@@ -173,6 +173,23 @@ TokenSave uses a nonempty `COPILOT_HOME` for Copilot CLI setup, health checks,
 uninstall, and session statistics. The default is `~/.copilot`. VS Code and
 JetBrains use their own configuration directories.
 
+## When a graph lookup cannot answer
+
+Use context for broad exploration, search for a known symbol or exact text, and
+read for a known file range. If a call fails or returns insufficient results,
+finish that lookup with a scoped native read or search. Resume TokenSave for
+the next indexed lookup. If the tools are absent, run
+`tokensave install --agent <agent-id>` with the ID of the current integration,
+run `tokensave init` in the project, and reconnect the agent.
+
+For advanced troubleshooting, locate the active branch database through the
+`db_file` field in `branch-meta.json` in the project's state directory. A
+non-branch index uses `tokensave.db`. Release candidates use the `beta/`
+namespace inside that state directory. Open an existing database with
+`sqlite3 -readonly /path/to/active/tokensave.db` and inspect its schema first.
+The schema can change between versions. Use native source inspection when the
+index is missing, stale, or cannot establish the answer.
+
 ## Codex CLI shell hook
 
 Run `tokensave install --agent codex` to register the shell hook in

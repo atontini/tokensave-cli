@@ -282,8 +282,11 @@ fn test_install_creates_managed_rules_file() {
         rules.contains("tokensave_context"),
         "managed rules file should mention tokensave tools"
     );
-    assert!(
-        rules.contains("Spawn code exploration agents only at the user's request."),
+    assert_eq!(
+        rules
+            .matches("Spawn exploration agents only at the user's request.")
+            .count(),
+        1,
         "managed rules file should contain the single no-explore-agent rule (#604)"
     );
     assert!(

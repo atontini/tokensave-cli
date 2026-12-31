@@ -16,6 +16,8 @@ is_non_code() {
     # Tests, fixtures and build inputs may read any file under these.
     tokensave-tui/src/* | tokensave-tui/tests/* | tokensave-tui/examples/* | tokensave-tui/benches/*) return 1 ;;
     src/* | tests/* | build/* | build.rs | vendor/* | examples/* | benchmarks/* | scripts/*) return 1 ;;
+    # src/agents/rules.rs tests read this guide with include_str!.
+    docs/guide/AGENT-INTEGRATIONS.md) return 1 ;;
     *.md | docs/* | assets/* | LICENSE | LICENSE-* | LICENSE.*) return 0 ;;
     .github/ISSUE_TEMPLATE/* | .github/PULL_REQUEST_TEMPLATE* | .github/CODEOWNERS) return 0 ;;
     *) return 1 ;;
