@@ -32,7 +32,7 @@ integration tests. See [the integration guide](../TOKENSAVE-CORE.md).
 
 ## Setup and environment
 
-- Rust 1.100.1 pinned via `rust-toolchain.toml`.
+- Rust 1.101.0 pinned via `rust-toolchain.toml`.
 - `.cargo/config.toml` sets `CFLAGS`/`CXXFLAGS=-DNDEBUG` (disable C/C++ assertions in vendored grammars), isolates `core.hooksPath` for tests that create real git repos, and reserves an 8 MB main-thread stack on Windows MSVC.
 - Env-var policy: tokensave-owned variables must start with `TOKENSAVE_`; enforced by `tests/env_var_namespace_test.rs`. External (OS/Cargo/git/agent) vars need an explicit allowlist rationale. Never print env-var values (some carry auth material).
 - `TOKENSAVE_LOG` controls structured stderr diagnostics (off by default). `--log-level` and `--debug` override it. Keep fields allowlisted and review hook and MCP stdout isolation when adding events. See [Debug diagnostics](../guide/TROUBLESHOOTING.md#debug-diagnostics).
