@@ -48,15 +48,6 @@ def install_from_source(source, work, target, install):
         packaged_tui = unpack(tui_archive, extracted)
         path_config = json.dumps(str(packaged_tui), ensure_ascii=False)
         patch = ["--config", f"patch.crates-io.tokensave-tui.path={path_config}"]
-        # Temporary for #1559 until tokensave-mcp#124 ships. Cargo strips
-        # workspace patches from the crate. Keep release runs registry-only
-        # for MCP and exercise the same pinned revision as CI on this PR.
-        if os.environ.get("GITHUB_EVENT_NAME") == "pull_request":
-            mcp = manifest["patch"]["crates-io"].get("tokensave-mcp")
-            if mcp:
-                for key in ("git", "rev"):
-                    value = json.dumps(mcp[key])
-                    patch.extend(["--config", f"patch.crates-io.tokensave-mcp.{key}={value}"])
         tui_version = tui_archive.stem.removeprefix("tokensave-tui-")
         # Switch the TUI source in the extracted lockfile before the locked
         # install. The version and source tree come from the packaged crate.

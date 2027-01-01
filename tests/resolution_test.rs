@@ -501,30 +501,42 @@ async fn test_resolve_all_self_qualified_call_not_dropped() {
 /// #141 cross-language: Python/TS extractors emit the full dotted callee
 /// (`obj.helper`) with no bare-name ref. The resolver must fall back to the
 /// trailing method name so the call edge still forms.
-#[tokio::test]
-async fn test_resolve_all_dotted_method_call() {
-    let (_dir, db) = setup_db_with_nodes().await;
-    let all_nodes = db.get_all_nodes().await.unwrap();
-    let resolver = ReferenceResolver::from_nodes(&all_nodes);
+#[test]
+fn test_resolve_all_dotted_method_call() {
+    use tokensave::extraction::{LanguageExtractor, TypeScriptExtractor};
 
-    let refs = vec![UnresolvedRef {
-        from_node_id: generate_node_id("src/main.rs", &NodeKind::Function, "main", 1),
+    let extractor = TypeScriptExtractor;
+    let caller = extractor.extract("src/main.ts", "function main() {}");
+    let callee = extractor.extract("src/utils.ts", "export function helper() {}");
+    let main = caller
+        .nodes
+        .iter()
+        .find(|node| node.name == "main")
+        .unwrap();
+    let helper = callee
+        .nodes
+        .iter()
+        .find(|node| node.name == "helper")
+        .unwrap();
+    let refs = [UnresolvedRef {
+        from_node_id: main.id.clone(),
         reference_name: "obj.helper".to_string(),
         reference_kind: EdgeKind::Calls,
         line: 3,
         column: 12,
-        file_path: "src/main.rs".to_string(),
+        file_path: main.file_path.clone(),
     }];
+    let helper_id = helper.id.clone();
+    let mut nodes = caller.nodes;
+    nodes.extend(callee.nodes);
+    let resolver = ReferenceResolver::from_nodes(&nodes);
 
     let result = resolver.resolve_all(&refs);
     assert_eq!(
         result.resolved_count, 1,
         "obj.helper should resolve to `helper` via the dotted-call fallback"
     );
-    assert_eq!(
-        result.resolved[0].target_node_id,
-        generate_node_id("src/utils.rs", &NodeKind::Function, "helper", 1),
-    );
+    assert_eq!(result.resolved[0].target_node_id, helper_id);
 }
 
 #[tokio::test]

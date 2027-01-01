@@ -840,10 +840,14 @@ fn use_foo() {
         ref_names.contains(&"Foo::new"),
         "expected Foo::new call, got: {ref_names:?}"
     );
-    // f.bar() should also produce "bar" (method-name hint).
+    // The inferred receiver type identifies the method without a bare-name call.
     assert!(
-        ref_names.contains(&"bar"),
-        "expected 'bar' method-name ref from f.bar(), got: {ref_names:?}"
+        ref_names.contains(&"Foo::bar"),
+        "expected receiver-qualified Foo::bar call, got: {ref_names:?}"
+    );
+    assert!(
+        !ref_names.contains(&"bar"),
+        "a bare call could resolve to an unrelated free function: {ref_names:?}"
     );
 }
 
