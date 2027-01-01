@@ -19,7 +19,9 @@ use serde_json::Value;
 use walkdir::WalkDir;
 
 use crate::accounting::classifier;
-use crate::accounting::parser::{parse_timestamp, CoverageState, SourceCoverage};
+use crate::accounting::parser::{
+    parse_timestamp, session_resume_offset, CoverageState, SourceCoverage,
+};
 use crate::global_db::GlobalDb;
 use crate::types::CostTurn;
 
@@ -189,6 +191,13 @@ fn project_hash_of(path: &Path) -> String {
         .to_string()
 }
 
+/// The generic offset setter is best-effort. Verify that a retry can
+/// actually resume here without setting the Claude-specific tracking flag.
+async fn save_offset(gdb: &GlobalDb, path: &str, offset: u64, mtime: u64) -> bool {
+    gdb.set_parse_offset(path, offset, mtime).await;
+    gdb.get_parse_offset(path).await == Some((offset, mtime))
+}
+
 /// Ingests every Pi session file below `root`.
 ///
 /// Coverage is `Absent` when there is nothing to read, `Partial` when a walk,
@@ -213,19 +222,24 @@ pub(crate) async fn ingest_dir(gdb: &GlobalDb, root: &Path) -> PiIngestResult {
             .ok()
             .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
             .map_or(0, |duration| duration.as_secs());
-        let (previous_offset, previous_mtime) =
-            gdb.get_parse_offset(&path_str).await.unwrap_or((0, 0));
-        // mtimes have one-second granularity: an append landing in the same
-        // second as the previous ingest does not change the stored mtime, so
-        // also require that the file has not grown past the stored offset.
-        if mtime == previous_mtime && previous_offset > 0 && metadata.len() <= previous_offset {
+        // This fallible reader uses the shared parse_offsets table. Pi
+        // ignores the Claude call-tracking flag.
+        let Ok(cursor) = gdb.claude_cursor(&path_str).await else {
+            had_errors = true;
+            continue;
+        };
+        let Some(seek_to) =
+            session_resume_offset(metadata.len(), mtime, cursor.offset, cursor.mtime)
+        else {
+            continue;
+        };
+
+        // Invalidate a stale cursor before a failed scan and subsequent
+        // regrowth can hide the replacement records.
+        if seek_to == 0 && cursor.offset > 0 && !save_offset(gdb, &path_str, 0, mtime).await {
+            had_errors = true;
             continue;
         }
-        let seek_to = if mtime == previous_mtime || (previous_mtime > 0 && mtime > previous_mtime) {
-            previous_offset
-        } else {
-            0
-        };
 
         let Ok(file) = fs::File::open(file_path) else {
             had_errors = true;
@@ -246,7 +260,7 @@ pub(crate) async fn ingest_dir(gdb: &GlobalDb, root: &Path) -> PiIngestResult {
         // completes it, so the stored offset stops before it.
         let mut complete_offset = seek_to;
         let mut line = Vec::new();
-        let mut read_failed = false;
+        let mut scan_failed = false;
 
         loop {
             line.clear();
@@ -254,7 +268,7 @@ pub(crate) async fn ingest_dir(gdb: &GlobalDb, root: &Path) -> PiIngestResult {
                 Ok(0) => break,
                 Err(_) => {
                     had_errors = true;
-                    read_failed = true;
+                    scan_failed = true;
                     break;
                 }
                 Ok(bytes) => {
@@ -276,7 +290,15 @@ pub(crate) async fn ingest_dir(gdb: &GlobalDb, root: &Path) -> PiIngestResult {
                     let Some(turn) = parse_line(trimmed, &project_hash, &session_id) else {
                         continue;
                     };
-                    if gdb.insert_turn(&turn).await {
+                    // With no calls this delegates only to the fallible turn
+                    // insert, preserving Pi's agent and distinguishing a
+                    // duplicate from a failed write. insert_turn conflates them.
+                    let Ok(inserted) = gdb.record_claude_turn(&turn, &[]).await else {
+                        had_errors = true;
+                        scan_failed = true;
+                        break;
+                    };
+                    if inserted {
                         turns_inserted += 1;
                         cost_usd += turn.cost_usd;
                         tokens_consumed += turn.input_tokens + turn.output_tokens;
@@ -285,9 +307,8 @@ pub(crate) async fn ingest_dir(gdb: &GlobalDb, root: &Path) -> PiIngestResult {
             }
         }
 
-        if !read_failed {
-            gdb.set_parse_offset(&path_str, complete_offset, mtime)
-                .await;
+        if !scan_failed && !save_offset(gdb, &path_str, complete_offset, mtime).await {
+            had_errors = true;
         }
     }
 
@@ -368,6 +389,93 @@ mod tests {
         let turn = parse_line(line, "p", "s").unwrap();
         assert_eq!(turn.category, "testing");
         assert_eq!(turn.tool_names, "bash");
+    }
+
+    #[tokio::test]
+    async fn pi_retries_failed_rewind_after_regrowth_and_failed_appends() {
+        use crate::accounting::parser::tests::fail_turn_inserts;
+
+        let home = TempDir::new().unwrap();
+        let db = TempDir::new().unwrap();
+        let gdb = open_test_db(&db).await;
+        let root = home.path();
+        let file = write_session(
+            root,
+            "--proj--",
+            "sess.jsonl",
+            &[ASSISTANT_LINE, ASSISTANT_LINE],
+        );
+        let path = file.to_str().unwrap();
+        let modified = file.metadata().unwrap().modified().unwrap();
+        assert_eq!(ingest_dir(&gdb, root).await.turns_inserted, 1);
+        let next = ASSISTANT_LINE.replace("9bc9f5b6", "9bc9f5b7");
+        let last = ASSISTANT_LINE.replace("9bc9f5b6", "9bc9f5b8");
+        let restored = format!("{next}\n{next}\n");
+        let appended = format!("{restored}{last}\n");
+        for (failing, retry, offset) in [
+            (format!("{next}\n"), &restored, 0),
+            (appended.clone(), &appended, restored.len() as u64),
+        ] {
+            fail_turn_inserts(&db, true).await;
+            fs::write(&file, failing).unwrap();
+            let stats = ingest_dir(&gdb, root).await;
+            assert_eq!(stats.coverage.state, CoverageState::Partial);
+            assert_eq!(gdb.get_parse_offset(path).await.unwrap().0, offset);
+
+            fail_turn_inserts(&db, false).await;
+            fs::write(&file, retry).unwrap();
+            fs::File::options()
+                .write(true)
+                .open(&file)
+                .unwrap()
+                .set_modified(modified)
+                .unwrap();
+            for expected in [1, 0] {
+                let stats = ingest_dir(&gdb, root).await;
+                assert_eq!(stats.turns_inserted, expected);
+                assert_eq!(stats.coverage.state, CoverageState::Complete);
+                assert_eq!(
+                    gdb.get_parse_offset(path).await.unwrap().0,
+                    retry.len() as u64
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn ingest_recovers_from_truncated_sessions() {
+        for advance in [0, 10] {
+            let home = TempDir::new().unwrap();
+            let db = TempDir::new().unwrap();
+            let gdb = open_test_db(&db).await;
+            let root = home.path().join("sessions");
+            let file = write_session(
+                &root,
+                "--proj--",
+                "sess.jsonl",
+                &[ASSISTANT_LINE, ASSISTANT_LINE],
+            );
+            let next = ASSISTANT_LINE.replace("9bc9f5b6", "9bc9f5b7");
+            let path = file.to_str().unwrap();
+            assert_eq!(ingest_dir(&gdb, &root).await.turns_inserted, 1);
+            let (offset, mtime) = gdb.get_parse_offset(path).await.unwrap();
+            let shorter = format!("{next}\n");
+            assert!((shorter.len() as u64) < offset);
+            fs::write(&file, &shorter).unwrap();
+            let modified = std::time::UNIX_EPOCH + std::time::Duration::from_secs(mtime + advance);
+            let writer = fs::File::options().write(true).open(&file).unwrap();
+            writer.set_modified(modified).unwrap();
+            assert_eq!(ingest_dir(&gdb, &root).await.turns_inserted, 1);
+            assert_eq!(
+                gdb.get_parse_offset(path).await,
+                Some((shorter.len() as u64, mtime + advance))
+            );
+
+            writer.set_len(0).unwrap();
+            writer.set_modified(modified).unwrap();
+            assert_eq!(ingest_dir(&gdb, &root).await.turns_inserted, 0);
+            assert_eq!(gdb.get_parse_offset(path).await.unwrap().0, 0);
+        }
     }
 
     #[tokio::test]

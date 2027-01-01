@@ -308,6 +308,8 @@ path = "tests/core_default_host_version_test.rs"
 # `tests/vendored_libsql_test.rs` fails if the two drift apart.
 [patch.crates-io]
 libsql = { path = "vendor/libsql" }
+# Temporary for PR #1559 only. Replace with the exact crates.io release before merge.
+tokensave-mcp = { git = "https://github.com/tokensave-dev/tokensave-mcp", rev = "e087e37f3b9782769af6b0e8094d1a32799fcaf3" }
 
 # Faster test compilation, reduced debuginfo bloat (216.7 MiB vs 395.3 MiB per test binary, -45%),
 # while preserving line tables for backtraces and panic locations.

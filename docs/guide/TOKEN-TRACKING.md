@@ -64,6 +64,17 @@ tokensave cost --export csv        # CSV export to stdout
 
 Parses Claude Code session transcripts (`~/.claude/projects/**/*.jsonl`) and prices each API turn with model pricing, reads Pi sessions (`~/.pi/agent/sessions/**/*.jsonl`) using the cost Pi already reports per message, and ingests Factory Droid session settings in credits. It also reads local GitHub Copilot CLI checkpoints from `~/.copilot/session-state/**/events.jsonl`; those checkpoints provide cumulative AIU, not token counts, a USD price, or turn-level data. In `cost --by-agent`, Copilot's human-readable credits are shown as whole AIU, while JSON and CSV keep the exact nano-AIU value. Copilot's date bucket uses the selected checkpoint timestamp, so a later cumulative checkpoint can move the usage into a later range. Malformed JSONL lines or checkpoint records make Copilot coverage partial; valid non-checkpoint events are ignored. Copilot token fields are currently zero; its USD value is `n/a` in the table, `null` in JSON, and blank in CSV. Usage is stored in `~/.tokensave/global.db` for fast aggregate queries. Available turn-level session data is classified into one of 13 task categories. Pricing is refreshed from [LiteLLM](https://github.com/BerriAI/litellm) every 24 hours and falls back to an embedded table when offline.
 
+Claude Code and Pi resume at the last complete line. If a transcript shrinks
+below that position, accounting reads it from the beginning. Claude Code
+records a digest of each tool-use ID scoped to the project and session, the
+issuing message ID and the result size in the local database. This lets a
+later scan match a pending call and count each result once. The first change
+to a transcript imported by an older version triggers one pass over its
+earlier records. For each message, accounting keeps the larger of the old
+total and the total reconstructed from distinct tool results. If older
+results are missing, new results may leave the displayed total unchanged
+until the reconstructed count exceeds the old total.
+
 Codex local rollouts (`~/.codex/sessions/**/rollout-*.jsonl`) provide cumulative
 native token totals. Cached input is billed at the cache-read rate; native output
 already includes reasoning, so reasoning is not added a second time. USD is an
