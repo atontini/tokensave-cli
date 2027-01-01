@@ -17,6 +17,12 @@ up to five seconds on a busy database lock, including during compatibility check
 The [user guide](../USER-GUIDE.md#your-first-index) covers skipped folders,
 `.gitignore` handling, forced re-indexing, and diagnosing slow syncs.
 
+When indexing a nested Git checkout, TokenSave reads its `.gitignore` rules
+from the checkout root down, even if a rule in the outer repository ignores
+the entire checkout. After upgrading from a version that indexed ignored
+files in the nested checkout, run `tokensave sync --force` there to rebuild
+its index with the corrected rules.
+
 ## Keeping state outside the repository
 
 By default the index and the rest of a project's state live in `.tokensave/` at the project root, which `init` adds to `.git/info/exclude`. To create nothing inside your repositories, set a base state directory:

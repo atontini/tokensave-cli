@@ -15,6 +15,7 @@ and this project uses [maintenance-based versioning](TOKENSAVE-VERSIONING.md), n
 ### Fixed
 
 - Resume accounting after Claude Code or Pi session files shrink. Claude Code accounting also avoids counting restored tool results twice and credits new calls split across records. (Refs #1558)
+- Honor a nested Git checkout’s `.gitignore` even when its enclosing repository ignores the checkout. (Refs #1554)
 
 ## [8.0.0-rc.9] - 2026-12-27
 

@@ -175,6 +175,12 @@ A type's declarations are its first declaration plus every declaration that reop
 
 **Complete caller evidence.** Direct `tokensave_callers` results do not stop at resolved edges. For every extracted call whose trailing name matches the requested symbol, the containing caller has a `references` entry labelled `confirmed`, `other`, `ambiguous`, or `unresolved`. `other` names the same-named definition the resolver selected. An ambiguous entry reports its candidate count and whether the requested definition is among them. Ambiguous and unresolved entries carry `to_read: true`; their receiver text is included when the reference had one. The tool keeps the existing caller grouping, graph depth, dispatch and provenance fields. `limit` also bounds the reference evidence; a cut reports `reference_count`, `reference_total`, and `references_truncated` instead of silently omitting sites.
 
+**Rust enum variants.** `tokensave_callers` and `tokensave_impact` include a
+`note` when querying a Rust enum variant. The index omits some uses, including
+match patterns, struct-like constructions, and unit values. Search the source
+text for the variant name to find those uses. With a variant `node_id`, `tokensave_callers`
+returns an object with `callers` and `note`.
+
 **Paths between two symbols.** `tokensave_call_chain` answers "how does A reach B?". Pass `from` and `to` as symbol names, or `from_id` and `to_id` as node IDs; an ID wins over a name. A name must match one symbol. When it matches several, or none, the tool does not pick one: it returns `found: false` and lists the candidates under `unresolved`, and you call again with the node ID of one of them. With `follow: "calls"` (the default) the path follows outgoing `calls` edges only, so it is a chain of execution. With `follow: "any"` the path follows every stored edge kind in either direction, which shows how two symbols are connected when neither calls the other; each step then reports `edge_direction` (`forward`: from the previous step to this one, `reverse`: the opposite). `max_depth` limits the path length (default 8, maximum 20). A `follow: "any"` search runs from both ends and meets in the middle, so a well-connected node near one end costs little. It also stops after it has read the edges of a fixed number of nodes. The result then has `budget_exhausted: true` and a message that gives that number; this means "not found within the budget" and not "not connected".
 
 ### Code Quality

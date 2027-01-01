@@ -203,6 +203,47 @@ fn independent_nested_repository_gets_its_own_index() {
 }
 
 #[test]
+fn nested_repository_honors_its_own_gitignore() {
+    let fx = Fixture::new();
+    let outer = fx.dir(&["outer"]);
+    let parent = fx.dir(&["outer", "sub"]);
+    let nested = fx.dir(&["outer", "sub", "project"]);
+    let dist = fx.dir(&["outer", "sub", "project", "dist"]);
+    for dir in [&outer, &nested] {
+        let status = Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(dir)
+            .status()
+            .expect("git must be on PATH for this test");
+        assert!(status.success());
+    }
+
+    std::fs::write(parent.join(".gitignore"), "*\n").unwrap();
+    std::fs::write(nested.join(".gitignore"), "dist/\n").unwrap();
+    std::fs::write(nested.join("app.js"), "export function kept() {}\n").unwrap();
+    std::fs::write(dist.join("bundle.js"), "export function built() {}\n").unwrap();
+    let status = Command::new("git")
+        .args(["add", "."])
+        .current_dir(&nested)
+        .status()
+        .expect("stage the nested repository files");
+    assert!(status.success());
+
+    for args in [&["init"][..], &["sync", "--force"]] {
+        let out = fx.tokensave(&nested, args);
+        assert!(out.status.success(), "{args:?}: {}", stderr(&out));
+        assert!(db_path(&nested).is_file());
+
+        let kept = fx.tokensave(&nested, &["tool", "search", "kept"]);
+        assert!(kept.status.success(), "stderr: {}", stderr(&kept));
+        assert!(stdout(&kept).contains("app.js"), "{}", stdout(&kept));
+        let built = fx.tokensave(&nested, &["tool", "search", "built"]);
+        assert!(built.status.success(), "stderr: {}", stderr(&built));
+        assert!(!stdout(&built).contains("bundle.js"), "{}", stdout(&built));
+    }
+}
+
+#[test]
 fn non_git_project_is_discovered_from_a_subdirectory() {
     let fx = Fixture::new();
     let root = fx.dir(&["plain project"]);
